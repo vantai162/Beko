@@ -60,10 +60,52 @@ apps.
 - Naming: TypeScript `camelCase`, C# standard .NET conventions (`PascalCase` for types and members). JSON over SignalR
   and REST is `camelCase` (the ASP.NET Core default); never rename on one side only.
 - The SignalR message contract (method names, payload shapes) is declared in one place per side
-  (`server/.../Hubs`, `web/src/.../room.contract.ts`); change both sides in the same change.
+  (`server/.../Hubs`, `web/src/modules/room/room.types.ts`); change both sides in the same change.
 - Media connectivity sits behind one interface (`MediaTransport`) so swapping LiveKit for another SFU does not touch
   the UI.
-- Web: Prettier `printWidth` 120, 2 spaces, double quotes, semicolons.
+
+## Frontend (web/)
+
+### Layout
+
+```
+web/src/
+├── modules/<feature>/     room, publisher, viewer, dashboard
+│   ├── components/        one component per file
+│   ├── <feature>.hooks.ts all custom hooks of the feature
+│   └── <feature>.types.ts types and contracts of the feature
+├── lib/                   pure TS logic, no React: clock sync, sync thresholds, QR decoding, MediaTransport
+├── shared/                reusable UI components and hooks used by several features
+└── app/                   entry point, routes, providers
+```
+
+### Components
+
+- **One component per file.** The file name is the component name in `PascalCase` (`ViewerPlayer.tsx`).
+- Named exports only, no `export default`.
+- Props are typed with a `type <Name>Props`. No `any`.
+- A component renders and wires events. Logic that is more than a few lines goes into a hook or `lib/`.
+
+### Hooks
+
+- **All custom hooks of a feature live in one file**, `<feature>.hooks.ts`. Never declare a custom hook inside a
+  component file. Split the file only when it grows hard to read, and then into `hooks/` inside the feature.
+- Hooks connect React to `lib/`; the rules themselves (offset math, threshold decisions) stay in `lib/` as plain
+  functions so they can be unit tested without React.
+- Keep `react-hooks/rules-of-hooks` and `react-hooks/exhaustive-deps` on as errors. Never silence them with a comment
+  to hide a missing dependency.
+
+
+### State and performance
+
+- Start with local `useState`. Room-wide state (connection, role, participants, current preset) lives in one context
+  per feature; no extra state library.
+- Values that change every frame or every few milliseconds (measured delay, jitter buffer target, frame timestamps)
+  go in `useRef`, not state. Push them to the UI at a throttled rate (a few times per second).
+
+### Style
+
+- Prettier `printWidth` 120, 2 spaces, double quotes, semicolons.
 
 ## Time and sync
 
