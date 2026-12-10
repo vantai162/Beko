@@ -12,7 +12,7 @@ time. The current scope is a minimal build done in 2 weeks:
 - A **React + Vite + TypeScript** web app for the publisher, the viewers and the latency dashboard.
 
 Out of scope, do not add unless asked: a custom SFU (Go + Pion), WHIP/WHEP, coturn, Caddy/nginx, Redis, a database,
-CI, chart libraries.
+chart libraries.
 
 ## Layout
 
@@ -22,6 +22,7 @@ web/      React + Vite + TS: publisher, viewer, dashboard; livekit-client, @micr
 tools/    test video generation (ffmpeg, QR/clock burned into every frame), measurement scripts
 deploy/   LiveKit config (livekit.yaml) and packaging files
 docs/     design notes, measurement results
+.github/  CI: web-ci.yml runs on every PR into main and every push to main
 docker-compose.yml   (at the root) runs livekit + server with one command
 ```
 
@@ -92,8 +93,8 @@ web/src/
   component file. Split the file only when it grows hard to read, and then into `hooks/` inside the feature.
 - Hooks connect React to `lib/`; the rules themselves (offset math, threshold decisions) stay in `lib/` as plain
   functions so they can be unit tested without React.
-- Keep `react-hooks/rules-of-hooks` and `react-hooks/exhaustive-deps` on as errors. Never silence them with a comment
-  to hide a missing dependency.
+- Keep `react/rules-of-hooks` and `react/exhaustive-deps` on as errors (`.oxlintrc.json`). Never silence them with a
+  comment to hide a missing dependency.
 
 
 ### State and performance
@@ -103,9 +104,25 @@ web/src/
 - Values that change every frame or every few milliseconds (measured delay, jitter buffer target, frame timestamps)
   go in `useRef`, not state. Push them to the UI at a throttled rate (a few times per second).
 
-### Style
+### UI library and design tokens
+
+- UI is Ant Design 6. Build layout with its components (`Layout`, `Flex`, `Space`, `Card`, `Typography`...) before
+  writing custom CSS. No Tailwind, no CSS-in-JS library other than what antd ships.
+- Every color, font and radius comes from `src/shared/theme/tokens.ts`:
+  - `antdTheme` is passed to `ConfigProvider` once in `AppProviders`; antd components pick it up automatically.
+  - Inside a component, read theme values with `theme.useToken()` (`token.colorPrimary`, `token.colorTextSecondary`).
+  - Values antd has no token for (`syncColors`, `tabularNums`) are exported from `tokens.ts` and imported directly.
+- Never write a raw hex or `rgb()` in a component; add it to `tokens.ts` instead.
+- `style` holds layout values (width, margin, gap) and runtime values (a bar width from a measured delay), never colors.
+- Use `tabularNums` on numbers that update live (delays, offsets) so they do not jitter.
+- Use `App.useApp()` for `message`, `notification` and `modal`, not the static `message.success(...)` functions,
+  so they follow the theme.
+
+### Format and lint
 
 - Prettier `printWidth` 120, 2 spaces, double quotes, semicolons.
+- Lint with oxlint (`.oxlintrc.json`): no `any`, `type` over `interface`, no default exports, no `console.log`.
+- Import from `src` with the `~/` alias (`~/shared/theme/tokens`).
 
 ## Time and sync
 
@@ -134,9 +151,14 @@ Update this section as each part is scaffolded.
 ```bash
 docker compose up                 # livekit + server
 cd server && dotnet run           # server dev
-cd web && npm run dev             # web dev (Vite)
-cd web && npm run ci              # format:check + lint + type-check
+cd web && npm install            # Node 22+
+cd web && npm run dev             # Vite on :5173, proxies /api and /hubs to the server (BEKO_SERVER_URL, default :5080)
+cd web && npm run ci              # format:check + lint + type-check + test; run before asking to commit
+cd web && npm run build           # production build in web/dist
 ```
+
+CI (`.github/workflows/web-ci.yml`) runs the same checks as `npm run ci`, then `npm run build`. A check added to
+one goes into the other in the same change.
 
 ## Keep the rules alive
 

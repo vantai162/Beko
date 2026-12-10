@@ -1,0 +1,41 @@
+{
+  "name": "beko-web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "lint": "oxlint --deny-warnings src vite.config.ts",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "type-check": "tsc -b",
+    "test": "vitest run --passWithNoTests",
+    "ci": "npm run format:check && npm run lint && npm run type-check && npm run test"
+  },
+  "dependencies": {
+    "@ant-design/icons": "^6.3.4",
+    "@microsoft/signalr": "^11.0.0",
+    "antd": "^6.7.3",
+    "jsqr": "^1.4.0",
+    "livekit-client": "^2.26.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.4"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "oxlint": "^1.94.0",
+    "prettier": "^3.10.2",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
