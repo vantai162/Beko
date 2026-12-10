@@ -22,7 +22,7 @@ web/      React + Vite + TS: publisher, viewer, dashboard; livekit-client, @micr
 tools/    test video generation (ffmpeg, QR/clock burned into every frame), measurement scripts
 deploy/   LiveKit config (livekit.yaml) and packaging files
 docs/     design notes, measurement results
-.github/  CI: web-ci.yml runs on PRs and pushes to main that touch web/
+.github/  CI: web-ci.yml runs on every PR into main and every push to main
 docker-compose.yml   (at the root) runs livekit + server with one command
 ```
 
