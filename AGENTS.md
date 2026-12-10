@@ -1,0 +1,102 @@
+# AGENTS.md
+
+Rules for agents (Claude, Codex, Copilot...) and humans working in this repo. Read all of it before changing code.
+
+## Project
+
+Beko is a self-hosted, low-latency watch party: one publisher, many viewers, everyone sees the same frame at the same
+time. The current scope is a minimal build done in 2 weeks:
+
+- The SFU is **LiveKit** (we do not write our own SFU).
+- One **ASP.NET Core** app issues LiveKit tokens, hosts the SignalR hub for sync, and serves the web build.
+- A **React + Vite + TypeScript** web app for the publisher, the viewers and the latency dashboard.
+
+Out of scope, do not add unless asked: a custom SFU (Go + Pion), WHIP/WHEP, coturn, Caddy/nginx, Redis, a database,
+CI, chart libraries.
+
+## Layout
+
+```
+server/   ASP.NET Core: POST /api/token, SignalR hub (/hubs/room), serves the web build from wwwroot
+web/      React + Vite + TS: publisher, viewer, dashboard; livekit-client, @microsoft/signalr, jsQR
+tools/    test video generation (ffmpeg, QR/clock burned into every frame), measurement scripts
+deploy/   LiveKit config (livekit.yaml) and packaging files
+docs/     design notes, measurement results
+docker-compose.yml   (at the root) runs livekit + server with one command
+```
+
+Publisher and viewers share one web app. The role comes from the token the backend issues; do not split it into two
+apps.
+
+## Git
+
+- **Never commit, push or open a PR unless the user has allowed it.** Each permission covers that one time only.
+- Never commit on `main`. Branch as `feat/<slug>`, `fix/<slug>` or `chore/<slug>`.
+- Commit message:
+
+  ```
+  <what>(<where>): <short description>
+
+  - detail if needed
+  ```
+
+  - `<what>` is one of `feat`, `fix`, `chore`.
+  - `<where>` is the area touched: `server`, `web`, `tools`, `deploy`, `docs`, `root`.
+  - Lowercase, imperative, no trailing period. Example: `feat(web): add viewer page`.
+  - The body says *why* when the diff alone does not.
+- A PR description stands on its own: summarize the scope inline, state what is out of scope, never cite a gitignored
+  file.
+
+## Secrets and config
+
+- Never put a secret (LiveKit API key/secret, tokens) in code, a commit message or a diff.
+- Real files (`.env`, `appsettings.Development.json` with secrets) are gitignored; commit the matching `.example`.
+  Real values come from environment variables.
+
+## Code
+
+- **Don't over-comment.** Comment only when needed: one short line that explains *why*, not *what*.
+- Keep it small and simple. No new abstraction, library or service without a real need.
+- Naming: TypeScript `camelCase`, C# standard .NET conventions (`PascalCase` for types and members). JSON over SignalR
+  and REST is `camelCase` (the ASP.NET Core default); never rename on one side only.
+- The SignalR message contract (method names, payload shapes) is declared in one place per side
+  (`server/.../Hubs`, `web/src/.../room.contract.ts`); change both sides in the same change.
+- Media connectivity sits behind one interface (`MediaTransport`) so swapping LiveKit for another SFU does not touch
+  the UI.
+- Web: Prettier `printWidth` 120, 2 spaces, double quotes, semicolons.
+
+## Time and sync
+
+This is the core of the project; getting it wrong breaks the whole point.
+
+- Every timestamp sent over the network is **UTC epoch milliseconds** (a number), never a local time string.
+- The clock is an input: sync and measurement logic takes a `now()` function (already corrected by the server
+  offset) instead of calling `Date.now()` / `performance.now()` / `DateTime.UtcNow` directly, so tests can pin time.
+- Sync thresholds (dead zone, adjustment step, jump threshold, target delay) are named constants in one place, never
+  magic numbers scattered through the code.
+
+## Testing
+
+- Pure logic (clock offset estimation, target delay selection, threshold-based adjustment) must have unit tests.
+- Each behaviour has exactly one test owner; do not write tests that only check "A calls B".
+- A bug fix comes with the test that failed before it.
+
+## Scripts
+
+- Bash, idempotent, non-destructive by default. Take arguments instead of hard-coding paths.
+
+## Commands
+
+Update this section as each part is scaffolded.
+
+```bash
+docker compose up                 # livekit + server
+cd server && dotnet run           # server dev
+cd web && npm run dev             # web dev (Vite)
+cd web && npm run ci              # format:check + lint + type-check
+```
+
+## Keep the rules alive
+
+When code and a rule disagree, fix one of them in the same change. A rule nobody follows is worse than none.
+Update this file when the folder layout or the commands change.

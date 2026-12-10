@@ -1,0 +1,32 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+
+# Secrets
+.env
+.env.*
+!.env.example
+appsettings.*.local.json
+appsettings.Development.json
+
+# .NET
+bin/
+obj/
+*.user
+server/**/wwwroot/
+
+# Node / web
+node_modules/
+dist/
+*.tsbuildinfo
+coverage/
+
+# Media test files
+tools/out/
+*.mp4
+*.mkv
+*.webm
