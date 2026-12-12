@@ -1,0 +1,13 @@
+# Research
+
+Kết quả nghiên cứu đã làm, giữ lại làm nền cho code. Mỗi khẳng định có nguồn `[Sx]` ở cuối file; con số tự suy ra được
+ghi rõ là *suy ra*. Research mới của team theo [quy trình issue nghiên cứu](../process/research-issues.md) và đặt ở đây,
+tên file `<slug>.md`.
+
+| File | Nội dung |
+|---|---|
+| [skew-budget.md](skew-budget.md) | Ngân sách Skew chống spoil |
+| [drift-and-resync.md](drift-and-resync.md) | Drift và resync |
+| [jellyfin-syncplay.md](jellyfin-syncplay.md) | Mổ xẻ Jellyfin SyncPlay |
+| [audio-quality-model.md](audio-quality-model.md) | Mô hình chất lượng âm thanh (Spotify, YouTube) |
+| [native-app-audio.md](native-app-audio.md) | App native: codec âm thanh và lợi ích so với web |

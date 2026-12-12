@@ -1,13 +1,34 @@
 # Beko
 
-A self-hosted, low-latency watch party: everyone in the room sees the same frame at the same time.
+Watch party tự host cho nhóm nhỏ (4–5 người): mọi người thấy **cùng một frame cùng lúc** (Synchronized Playout), để
+phản ứng của người này không spoil cảnh đó cho người khác. Voice/text chat dùng Discord, Meet hoặc Teams.
 
-| Folder | Content |
-|---|---|
-| `server/` | ASP.NET Core: LiveKit tokens, SignalR sync hub, serves the web build |
-| `web/` | React + Vite + TS: publisher, viewer, latency dashboard |
-| `tools/` | Test video generation, measurement scripts |
-| `deploy/` | LiveKit config and packaging |
-| `docs/` | Design notes, measurement results |
+**Đọc trước:** [`CONTEXT.md`](CONTEXT.md) (glossary) → [`docs/README.md`](docs/README.md) (tài liệu nghiệp vụ, research,
+quy trình) → [`AGENTS.md`](AGENTS.md) (quy tắc làm việc trong repo).
 
-Working rules: [AGENTS.md](AGENTS.md).
+## Kiến trúc đã chốt
+
+| Phần | Công nghệ | Vai trò |
+|---|---|---|
+| Media server | Go + Pion | SFU tự viết, tối ưu cho phòng nhỏ và độ trễ *bằng nhau*; Server Stream, Virtual Browser, Host Screen |
+| Coordinator | C# / ASP.NET Core | Room, quyền, playhead, Sync Policy, signaling |
+| Web client | React + Vite + TypeScript | Chỉ Chrome/Edge desktop |
+| Triển khai | `docker compose` | Chỉ self-host, coturn tuỳ chọn, admin password qua env, không tài khoản |
+
+Ranh giới giữa các service và việc có cần DB/Redis hay không do issue nghiên cứu quyết (xem backlog trên GitHub, epic
+"Kiến trúc nền tảng").
+
+## Thư mục
+
+| Thư mục | Nội dung | Trạng thái |
+|---|---|---|
+| `web/` | React + Vite + TS | Đã có khung, CI |
+| `server/` | Coordinator ASP.NET Core | Chưa có |
+| `media/` | Media server Go + Pion | Chưa có |
+| `docs/` | Tài liệu nghiệp vụ, research, quy trình | Có |
+| `.github/` | CI, template issue (epic, user story, issue nghiên cứu) | Có |
+
+## Đóng góp
+
+Việc được giao qua GitHub Issues (epic → story / issue nghiên cứu). Mỗi issue có quyết định nghiệp vụ liên quan,
+acceptance criteria và mục "Khi có câu hỏi"; đọc mục đó trước khi hỏi domain expert.
