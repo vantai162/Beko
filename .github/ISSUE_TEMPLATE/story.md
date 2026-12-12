@@ -33,7 +33,7 @@ Blocked by: <!-- issue nghiên cứu / story -->
 - [ ] Thao tác bị khoá được hiện kèm lý do, không ẩn.
 - [ ] Nếu đụng tới một cặp (Delivery Mode, Source): `docs/scenarios.md` được cập nhật.
 - [ ] Một thành viên khác review rồi merge; **không chờ domain expert duyệt**.
-- [ ] PR có bằng chứng (video hoặc ảnh chụp, số đo lab, test) để dùng trong buổi demo epic với domain expert.
+- [ ] PR có mục "Tóm tắt cho domain expert" (theo template PR): đã làm gì, mỗi quyết định nghiệp vụ được làm ở đâu trong code và kiểm bằng gì.
 
 ## Khi có câu hỏi (đọc trước khi hỏi domain expert)
 

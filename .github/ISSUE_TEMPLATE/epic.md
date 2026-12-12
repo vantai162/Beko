@@ -16,9 +16,10 @@ labels: epic
 
 - [ ] <!-- điều kiện kiểm được: số đo trong docs/scenarios.md, test e2e, tài liệu -->
 
-## Demo
+## Feedback của domain expert
 
-Khi xong epic (hoặc một phần đáng xem), team demo cho domain expert bằng bằng chứng trong các PR. Feedback thành issue mới trong epic; không có bước duyệt nào chặn việc giữa chừng.
+Không có buổi demo và không dừng lại chờ. Mỗi PR trong epic có mục "Tóm tắt cho domain expert"; domain expert đối chiếu
+tóm tắt với implementation thật khi rảnh. Feedback thành issue mới trong epic, team làm tiếp.
 
 ## Thứ tự
 

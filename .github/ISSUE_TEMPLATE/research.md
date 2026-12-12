@@ -33,7 +33,7 @@ labels: research
 - [ ] Quyết định khó đảo ngược có ADR.
 - [ ] Story tiếp theo được tạo hoặc cập nhật, link ở đây.
 - [ ] Một thành viên làn khác review rồi merge PR. **Không chờ domain expert duyệt**: làm xong, chọn, làm tiếp.
-- [ ] Sau khi merge: gửi domain expert tóm tắt ngắn (kết luận, phương án đã chọn, câu hỏi còn mở kèm mặc định đang dùng), hoặc trình bày trong buổi demo epic. Feedback của domain expert (nếu có) thành issue sửa mới, không chặn việc đang làm.
+- [ ] PR có mục "Tóm tắt cho domain expert" (theo template PR): kết luận, phương án đã chọn và lý do, xem ở đâu (tài liệu, code), câu hỏi còn mở kèm mặc định đang dùng. Domain expert đối chiếu sau; feedback thành issue mới, không chặn việc đang làm.
 
 ## Timebox
 
