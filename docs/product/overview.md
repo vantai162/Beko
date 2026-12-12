@@ -78,7 +78,7 @@ Research đã làm (nền tảng kỹ thuật): xem [`docs/research/`](../resear
 ## Phần chưa chốt
 
 Không đem đi hỏi thêm: mỗi mục là một issue nghiên cứu label `needs-proposal`. Team nghiên cứu, tự
-chọn một phương án và làm tiếp; domain expert xem kết quả sau (tóm tắt hoặc demo) và feedback, không chặn tiến độ.
+chọn một phương án và làm tiếp; domain expert đối chiếu tóm tắt trong PR với implementation và feedback, không chặn tiến độ.
 
 - **Phân quyền chi tiết** (nhóm người được điều khiển, thay vì chỉ Host Only / Everyone): [#44](https://github.com/vantai162/Beko/issues/44).
 - **Quyền điều khiển Virtual Browser** (ai cầm chuột/bàn phím, chuyển quyền): [#88](https://github.com/vantai162/Beko/issues/88).

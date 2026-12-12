@@ -35,8 +35,8 @@ Tự quyết trước, chỉ hỏi domain expert khi thật cần. Quy tắc đ�
   tắc ...".
 - Chỉ hỏi khi câu trả lời đổi điều sản phẩm hứa, ai được làm gì, hoặc điều không bao giờ được xảy ra. Gom câu hỏi
   trong issue, kèm mặc định, và làm tiếp theo mặc định.
-- **Không chờ domain expert duyệt.** Làm xong hẳn, người khác review rồi merge; gửi domain expert tóm tắt hoặc demo
-  khi xong epic. Feedback thành issue mới.
+- **Không chờ domain expert duyệt.** Làm xong hẳn, người khác review rồi merge. PR có mục "Tóm tắt cho domain expert"
+  (template PR); domain expert đối chiếu tóm tắt với code thật sau, feedback thành issue mới. Không có buổi demo.
 
 ## Bố cục
 
