@@ -37,5 +37,6 @@
 - Quyết định nghiệp vụ mới hoặc thay đổi: sửa đúng file trong `product/`, ghi trong PR và báo domain expert; domain expert
   xem sau, không chặn merge.
 - Research mới: theo [`process/research-issues.md`](process/research-issues.md), đặt ở `research/<slug>.md`.
-- Quyết định kỹ thuật khó đảo ngược: ADR trong `docs/adr/NNNN-<slug>.md`.
+- Quyết định kỹ thuật khó đảo ngược: ADR trong [`docs/adr/`](adr/), tên `NNNN-<slug>.md`, số tăng dần. Đầu tiên:
+  [0001](adr/0001-coordinator-owns-room-state.md) (ranh giới service).
 - Ma trận kịch bản `docs/scenarios.md` được tạo và cập nhật qua backlog (epic "Ma trận kịch bản, tài liệu và báo cáo").
