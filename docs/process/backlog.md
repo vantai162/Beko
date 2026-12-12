@@ -38,7 +38,12 @@
 
 ## Gợi ý cho team (không khoá)
 
-- Một GitHub Project (board) xếp theo epic, cột Todo/In progress/Review/Done; tạo khi team muốn, không bắt buộc.
+- Bảng [GitHub Project Beko](https://github.com/users/LyyHua/projects/1) (public, thuộc tài khoản LyyHua nên không gắn được vào tab Projects của repo). Trường:
+  - **Status**: Todo → In Progress → Done. Kéo thẻ khi bắt đầu và khi merge.
+  - **Làn**: X · Sync và Playback (vantai162), Y · Room và Trải nghiệm (tlee2100), Z · Nền tảng và Media live (curyhao123).
+    Chia theo tính năng: mỗi người code trọn tính năng qua Go, C# và React. Review chéo X kiểm Y, Y kiểm Z, Z kiểm X.
+  - **Đợt**: 1–7, độ sâu trong đồ thị blocked-by; issue chỉ bắt đầu khi mọi issue chặn nó đã xong. Epic không có Đợt.
+  - Issue mới (kể cả issue tạo từ feedback của domain expert): thêm vào bảng và điền Làn, Đợt.
 
 ## Label
 

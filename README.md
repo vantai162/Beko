@@ -32,3 +32,6 @@ Ranh giới giữa các service và việc có cần DB/Redis hay không do issu
 
 Việc được giao qua GitHub Issues (epic → story / issue nghiên cứu). Mỗi issue có quyết định nghiệp vụ liên quan,
 acceptance criteria và mục "Khi có câu hỏi"; đọc mục đó trước khi hỏi domain expert.
+
+Ai đang làm gì, ở đợt nào: bảng [GitHub Project Beko](https://github.com/users/LyyHua/projects/1) (trường Làn X/Y/Z, Đợt 1–7, Status).
+Kéo thẻ sang In Progress khi bắt đầu, Done khi merge. Cách chia làn: [`docs/process/backlog.md`](docs/process/backlog.md).
