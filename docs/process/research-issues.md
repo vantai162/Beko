@@ -20,7 +20,7 @@ Tài liệu này chia hai phần như [quality](../product/quality.md): **Quyế
    - Dùng đúng thuật ngữ của `CONTEXT.md`; cần thuật ngữ mới thì đề xuất sửa glossary trong cùng PR.
    - Quyết định khó đảo ngược → **ADR**.
    - Tạo hoặc cập nhật story tiếp theo (link trong issue).
-   - Một thành viên làn khác review rồi merge PR. **Không chờ domain expert duyệt.**
+   - Tự merge PR của mình, không cần ai review. PR cực kỳ quan trọng (ADR, contract giữa các service, đổi điều sản phẩm hứa) thì thêm LyyHua làm reviewer; có góp ý thì xử lý xong rồi tự merge, **không chờ approve**.
 4. **Domain expert không phải cổng chặn** (đổi ngày 2026-12-12): team làm xong hẳn (research, chọn phương án, implement tiếp), PR có mục "Tóm tắt cho domain expert" (template PR). Không có buổi demo: domain expert đối chiếu tóm tắt với implementation thật khi rảnh, feedback thành issue sửa mới, team làm tiếp, không dừng lại chờ. Sửa sau khi làm sai rẻ hơn để cả team chờ duyệt. Không có bước đáp án đối chiếu bằng research AI.
 5. **Phần chưa chốt không đem đi hỏi thêm** (xem [overview](../product/overview.md)) mà thành issue nghiên cứu label `needs-proposal` (chưa chốt — team tự nghiên cứu, chọn và làm; domain expert xem sau"): team nghiên cứu, tự chọn một phương án (ghi lý do), làm tiếp; domain expert xem kết quả sau.
 6. Không tạo issue cho M1–M5 (cần thiết bị đo và người thật); vào báo cáo mục "Giới hạn và hướng mở rộng".

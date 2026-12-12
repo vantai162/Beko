@@ -32,7 +32,7 @@ labels: research
 - [ ] Đúng thuật ngữ `CONTEXT.md`; thuật ngữ mới đề xuất trong cùng PR.
 - [ ] Quyết định khó đảo ngược có ADR.
 - [ ] Story tiếp theo được tạo hoặc cập nhật, link ở đây.
-- [ ] Một thành viên làn khác review rồi merge PR. **Không chờ domain expert duyệt**: làm xong, chọn, làm tiếp.
+- [ ] Tự merge PR của mình, không cần ai review. PR cực kỳ quan trọng (ADR, contract giữa các service, đổi điều sản phẩm hứa) thì thêm LyyHua làm reviewer; có góp ý thì xử lý xong rồi tự merge, **không chờ approve**. Làm xong, chọn, làm tiếp.
 - [ ] PR có mục "Tóm tắt cho domain expert" (theo template PR): kết luận, phương án đã chọn và lý do, xem ở đâu (tài liệu, code), câu hỏi còn mở kèm mặc định đang dùng. Domain expert đối chiếu sau; feedback thành issue mới, không chặn việc đang làm.
 
 ## Timebox
