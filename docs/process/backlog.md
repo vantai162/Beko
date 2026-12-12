@@ -40,10 +40,20 @@
 
 - Bảng [GitHub Project Beko](https://github.com/users/LyyHua/projects/1) (public, thuộc tài khoản LyyHua nên không gắn được vào tab Projects của repo). Trường:
   - **Status**: Todo → In Progress → Done. Kéo thẻ khi bắt đầu và khi merge.
-  - **Làn**: X · Sync và Playback (vantai162), Y · Room và Trải nghiệm (tlee2100), Z · Nền tảng và Media live (curyhao123).
-    Chia theo tính năng: mỗi người code trọn tính năng qua Go, C# và React. Review chéo X kiểm Y, Y kiểm Z, Z kiểm X.
-  - **Đợt**: 1–7, độ sâu trong đồ thị blocked-by; issue chỉ bắt đầu khi mọi issue chặn nó đã xong. Epic không có Đợt.
-  - Issue mới (kể cả issue tạo từ feedback của domain expert): thêm vào bảng và điền Làn, Đợt.
+  - **Đợt**: mỗi đợt 2 ngày, từ 13/12/2026. Lịch chỉ để định hướng, không phải deadline. Epic không có Đợt.
+  - **Slice**: phần việc của một người trong một đợt, gồm cả research lẫn code.
+  - Issue mới (kể cả issue tạo từ feedback của domain expert): thêm vào bảng, điền Đợt và Slice.
+- Cách chia việc: **lõi trước, rồi slice song song.**
+  - Đợt 1 chỉ vantai162 code phần lõi: clock sync, đo Skew, contract giữa các service, state, khung repo (#28 #29 #19 #4
+    #30 #31 #8 #20). Không ai khác code phần dùng chung lúc này, nên không có va chạm.
+  - Từ đợt 2, mỗi người một slice ở vùng code riêng, đi qua contract đã chốt ở lõi. Trong một đợt, không issue nào chờ
+    issue của người khác.
+    - vantai162: lõi và sync (Drift, Joining, phát Media File, Sync Policy, lab, Server Stream qua Pion).
+    - tlee2100: Room và trải nghiệm (Room, điều khiển phát, trạng thái phòng, External URL, báo cáo cuối, App native,
+      Host Screen).
+    - curyhao123: media và chất lượng (Media File và pipeline, chất lượng theo từng Viewer, self-host, Virtual Browser).
+  - Review chéo: vantai162 kiểm tlee2100, tlee2100 kiểm curyhao123, curyhao123 kiểm vantai162.
+  - Chỉ khi gần deadline mới tính tới chuyện nhiều người làm chung một phần.
 
 ## Label
 
