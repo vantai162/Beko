@@ -52,7 +52,8 @@
     - tlee2100: Room và trải nghiệm (Room, điều khiển phát, trạng thái phòng, External URL, báo cáo cuối, App native,
       Host Screen).
     - curyhao123: media và chất lượng (Media File và pipeline, chất lượng theo từng Viewer, self-host, Virtual Browser).
-  - Review chéo: vantai162 kiểm tlee2100, tlee2100 kiểm curyhao123, curyhao123 kiểm vantai162.
+  - Không review chéo (đổi 2026-12-12): ai làm thì tự merge. PR cực kỳ quan trọng (ADR, contract giữa các service, đổi
+    điều sản phẩm hứa) thì thêm LyyHua làm reviewer; có góp ý thì xử lý xong rồi tự merge, không chờ approve.
   - Chỉ khi gần deadline mới tính tới chuyện nhiều người làm chung một phần.
 
 ## Label

@@ -32,7 +32,7 @@ Blocked by: <!-- issue nghiên cứu / story -->
 - [ ] Ngưỡng và con số là named constant có nguồn (issue nghiên cứu hoặc số đo); con số là lựa chọn UX thì ghi rõ "lựa chọn UX".
 - [ ] Thao tác bị khoá được hiện kèm lý do, không ẩn.
 - [ ] Nếu đụng tới một cặp (Delivery Mode, Source): `docs/scenarios.md` được cập nhật.
-- [ ] Một thành viên khác review rồi merge; **không chờ domain expert duyệt**.
+- [ ] Tự merge PR của mình, không cần ai review. PR cực kỳ quan trọng (ADR, contract giữa các service, đổi điều sản phẩm hứa) thì thêm LyyHua làm reviewer; có góp ý thì xử lý xong rồi tự merge, **không chờ approve**.
 - [ ] PR có mục "Tóm tắt cho domain expert" (theo template PR): đã làm gì, mỗi quyết định nghiệp vụ được làm ở đâu trong code và kiểm bằng gì.
 
 ## Khi có câu hỏi (đọc trước khi hỏi domain expert)
