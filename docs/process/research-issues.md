@@ -20,9 +20,9 @@ Tài liệu này chia hai phần như [quality](../product/quality.md): **Quyế
    - Dùng đúng thuật ngữ của `CONTEXT.md`; cần thuật ngữ mới thì đề xuất sửa glossary trong cùng PR.
    - Quyết định khó đảo ngược → **ADR**.
    - Tạo hoặc cập nhật story tiếp theo (link trong issue).
-   - **Domain expert duyệt** PR chứa tài liệu.
-4. **Đáp án đối chiếu bằng research AI** cho issue nghiên cứu quan trọng (label `ai-crosscheck`): domain expert chạy research AI độc lập, giữ kín tới khi team nộp, rồi so; chỗ khác nhau phải được giải thích trong tài liệu trước khi đóng issue. Áp cho: đo Skew tự động, Synchronized Playout của hai Delivery Mode, giải phẫu SFU, ranh giới service, state và persistence, prototype Pion fan-out.
-5. **Phần chưa chốt không đem đi hỏi thêm** (xem [overview](../product/overview.md)) mà thành issue nghiên cứu label `needs-proposal` ("chưa chốt — team đề xuất, domain expert duyệt"): team nghiên cứu, viết đề xuất có phương án; domain expert chỉ duyệt.
+   - Một thành viên làn khác review rồi merge PR. **Không chờ domain expert duyệt.**
+4. **Domain expert không phải cổng chặn** (đổi ngày 2026-12-12): team làm xong hẳn (research, chọn phương án, implement tiếp), rồi gửi domain expert tóm tắt ngắn hoặc trình bày trong buổi demo epic. Domain expert feedback; feedback thành issue sửa mới, team làm tiếp. Sửa sau khi làm sai rẻ hơn để cả team chờ duyệt. Không có bước đáp án đối chiếu bằng research AI.
+5. **Phần chưa chốt không đem đi hỏi thêm** (xem [overview](../product/overview.md)) mà thành issue nghiên cứu label `needs-proposal` (chưa chốt — team tự nghiên cứu, chọn và làm; domain expert xem sau"): team nghiên cứu, tự chọn một phương án (ghi lý do), làm tiếp; domain expert xem kết quả sau.
 6. Không tạo issue cho M1–M5 (cần thiết bị đo và người thật); vào báo cáo mục "Giới hạn và hướng mở rộng".
 
 **Danh sách issue nghiên cứu ban đầu** (gộp từ danh sách dự kiến; ID cục bộ, đổi sang số issue khi tạo)

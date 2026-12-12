@@ -32,8 +32,8 @@ labels: research
 - [ ] Đúng thuật ngữ `CONTEXT.md`; thuật ngữ mới đề xuất trong cùng PR.
 - [ ] Quyết định khó đảo ngược có ADR.
 - [ ] Story tiếp theo được tạo hoặc cập nhật, link ở đây.
-- [ ] Câu hỏi cho domain expert (nếu có) được gom trong PR, mỗi câu kèm mặc định; không câu nào làm dừng tiến độ.
-- [ ] Domain expert duyệt PR. Nếu issue có label `ai-crosscheck`: chỗ khác với đáp án đối chiếu được giải thích trong tài liệu.
+- [ ] Một thành viên làn khác review rồi merge PR. **Không chờ domain expert duyệt**: làm xong, chọn, làm tiếp.
+- [ ] Sau khi merge: gửi domain expert tóm tắt ngắn (kết luận, phương án đã chọn, câu hỏi còn mở kèm mặc định đang dùng), hoặc trình bày trong buổi demo epic. Feedback của domain expert (nếu có) thành issue sửa mới, không chặn việc đang làm.
 
 ## Timebox
 

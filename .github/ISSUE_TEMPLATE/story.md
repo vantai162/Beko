@@ -32,6 +32,8 @@ Blocked by: <!-- issue nghiên cứu / story -->
 - [ ] Ngưỡng và con số là named constant có nguồn (issue nghiên cứu hoặc số đo); con số là lựa chọn UX thì ghi rõ "lựa chọn UX".
 - [ ] Thao tác bị khoá được hiện kèm lý do, không ẩn.
 - [ ] Nếu đụng tới một cặp (Delivery Mode, Source): `docs/scenarios.md` được cập nhật.
+- [ ] Một thành viên khác review rồi merge; **không chờ domain expert duyệt**.
+- [ ] PR có bằng chứng (video hoặc ảnh chụp, số đo lab, test) để dùng trong buổi demo epic với domain expert.
 
 ## Khi có câu hỏi (đọc trước khi hỏi domain expert)
 
