@@ -16,6 +16,10 @@ labels: epic
 
 - [ ] <!-- điều kiện kiểm được: số đo trong docs/scenarios.md, test e2e, tài liệu -->
 
+## Demo
+
+Khi xong epic (hoặc một phần đáng xem), team demo cho domain expert bằng bằng chứng trong các PR. Feedback thành issue mới trong epic; không có bước duyệt nào chặn việc giữa chừng.
+
 ## Thứ tự
 
 Sub-issue xếp theo mức độ quan trọng; thứ tự làm do quan hệ blocked-by quyết.
