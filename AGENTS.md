@@ -1,166 +1,183 @@
 # AGENTS.md
 
-Rules for agents (Claude, Codex, Copilot...) and humans working in this repo. Read all of it before changing code.
+Quy tắc cho agent (Claude, Codex, Copilot...) và người làm việc trong repo này. Đọc hết trước khi sửa code.
 
-## Project
+## Đọc trước khi làm bất cứ việc gì
 
-Beko is a self-hosted, low-latency watch party: one publisher, many viewers, everyone sees the same frame at the same
-time. The current scope is a minimal build done in 2 weeks:
+1. [`CONTEXT.md`](CONTEXT.md): glossary. Dùng đúng thuật ngữ ở đó trong code, issue, PR, tài liệu; cần thuật ngữ mới
+   thì sửa glossary trong cùng PR.
+2. [`docs/README.md`](docs/README.md) rồi [`docs/product/overview.md`](docs/product/overview.md): Beko là gì, quyết
+   định nền tảng, nguyên tắc thường trực.
+3. Tài liệu nghiệp vụ của phần đang làm trong [`docs/product/`](docs/product/). Phần **Quyết định nghiệp vụ** là ràng
+   buộc; phần **Gợi ý cho team** đổi được nếu có lý do.
+4. Issue đang làm trên GitHub: acceptance criteria và mục "Khi có câu hỏi".
 
-- The SFU is **LiveKit** (we do not write our own SFU).
-- One **ASP.NET Core** app issues LiveKit tokens, hosts the SignalR hub for sync, and serves the web build.
-- A **React + Vite + TypeScript** web app for the publisher, the viewers and the latency dashboard.
+## Dự án
 
-Out of scope, do not add unless asked: a custom SFU (Go + Pion), WHIP/WHEP, coturn, Caddy/nginx, Redis, a database,
-chart libraries.
+Beko là watch party tự host cho nhóm 4–5 người. Bài toán lõi là **Synchronized Playout**: mọi Viewer thấy cùng một
+frame cùng lúc. Đây là đồ án nặng nghiên cứu: phần lõi (sync) làm kỹ, mọi con số có nguồn hoặc đo được bằng code.
 
-## Layout
+- Media server tự viết bằng **Go + Pion** (không dùng LiveKit làm thành phần; LiveKit, Neko chỉ là tài liệu tham khảo).
+- Coordinator **C# / ASP.NET Core**: Room, quyền, playhead, Sync Policy, signaling.
+- Web client **React + Vite + TypeScript**, chỉ Chrome/Edge desktop.
+- Chỉ self-host bằng `docker compose`; không tài khoản; admin password qua env.
+
+Ngoài phạm vi, không thêm: voice/text chat, livestream thường, Safari/Firefox/mobile, multi-tenant SaaS (chỉ tài liệu
+định hướng). Xem [`docs/product/overview.md`](docs/product/overview.md).
+
+## Khi có câu hỏi
+
+Tự quyết trước, chỉ hỏi domain expert khi thật cần. Quy tắc đầy đủ ở
+[`docs/process/backlog.md`](docs/process/backlog.md), tóm tắt:
+
+- Câu hỏi kỹ thuật, UI, câu chữ, con số ngưỡng, công cụ, thư viện: tự quyết, ghi lý do trong PR hoặc tài liệu.
+- Câu hỏi nghiệp vụ: tra `docs/product/` và áp nguyên tắc thường trực trong `overview.md`; ghi "giả định theo nguyên
+  tắc ...".
+- Chỉ hỏi khi câu trả lời đổi điều sản phẩm hứa, ai được làm gì, hoặc điều không bao giờ được xảy ra. Gom câu hỏi
+  trong issue, kèm mặc định, và làm tiếp theo mặc định.
+
+## Bố cục
 
 ```
-server/   ASP.NET Core: POST /api/token, SignalR hub (/hubs/room), serves the web build from wwwroot
-web/      React + Vite + TS: publisher, viewer, dashboard; livekit-client, @microsoft/signalr, jsQR
-tools/    test video generation (ffmpeg, QR/clock burned into every frame), measurement scripts
-deploy/   LiveKit config (livekit.yaml) and packaging files
-docs/     design notes, measurement results
-.github/  CI: web-ci.yml runs on every PR into main and every push to main
-docker-compose.yml   (at the root) runs livekit + server with one command
+server/   Coordinator ASP.NET Core (chưa có)
+media/    Media server Go + Pion (chưa có)
+web/      React + Vite + TS
+docs/     product/ (quyết định nghiệp vụ), research/, process/; adr/ khi có ADR đầu tiên; scenarios.md
+.github/  CI (web-ci.yml), template issue (epic, user story, issue nghiên cứu)
+CONTEXT.md  glossary
 ```
 
-Publisher and viewers share one web app. The role comes from the token the backend issues; do not split it into two
-apps.
+Ranh giới giữa các service do issue nghiên cứu "Ranh giới service C# / Go / web" quyết và ghi thành ADR. Khi `server/`
+và `media/` được dựng, cập nhật mục này và mục Lệnh.
 
 ## Git
 
-- **Never commit, push or open a PR unless the user has allowed it.** Each permission covers that one time only.
-- Never commit on `main`. Branch as `feat/<slug>`, `fix/<slug>` or `chore/<slug>`.
+- **Không commit, push hay mở PR khi chưa được người dùng cho phép.** Mỗi lần cho phép chỉ áp cho lần đó.
+- Không commit trên `main`. Đặt nhánh `feat/<slug>`, `fix/<slug>`, `chore/<slug>` hoặc `docs/<slug>`.
 - Commit message:
 
   ```
-  <what>(<where>): <short description>
+  <loại>(<vùng>): <mô tả ngắn>
 
-  - detail if needed
+  - chi tiết nếu cần
   ```
 
-  - `<what>` is one of `feat`, `fix`, `chore`.
-  - `<where>` is the area touched: `server`, `web`, `tools`, `deploy`, `docs`, `root`.
-  - Lowercase, imperative, no trailing period. Example: `feat(web): add viewer page`.
-  - The body says *why* when the diff alone does not.
-- A PR description stands on its own: summarize the scope inline, state what is out of scope, never cite a gitignored
-  file.
+  - `<loại>`: `feat`, `fix`, `chore`, `docs`.
+  - `<vùng>`: `server`, `media`, `web`, `deploy`, `docs`, `root`.
+  - Chữ thường, mệnh lệnh, không dấu chấm cuối. Ví dụ: `feat(web): add viewer page`.
+  - Body nói *vì sao* khi diff không tự nói được.
+- Mô tả PR tự đứng được: tóm tắt phạm vi, nói rõ cái gì ngoài phạm vi, không trích file bị gitignore. PR đóng issue
+  nào thì ghi `Closes #N`.
 
-## Secrets and config
+## Secret và cấu hình
 
-- Never put a secret (LiveKit API key/secret, tokens) in code, a commit message or a diff.
-- Real files (`.env`, `appsettings.Development.json` with secrets) are gitignored; commit the matching `.example`.
-  Real values come from environment variables.
+- Không đưa secret (admin password, token, key) vào code, commit message hay diff.
+- File thật (`.env`, `appsettings.Development.json` có secret) bị gitignore; commit file `.example` tương ứng. Giá trị
+  thật lấy từ biến môi trường.
 
 ## Code
 
-- **Don't over-comment.** Comment only when needed: one short line that explains *why*, not *what*.
-- Keep it small and simple. No new abstraction, library or service without a real need.
-- Naming: TypeScript `camelCase`, C# standard .NET conventions (`PascalCase` for types and members). JSON over SignalR
-  and REST is `camelCase` (the ASP.NET Core default); never rename on one side only.
-- The SignalR message contract (method names, payload shapes) is declared in one place per side
-  (`server/.../Hubs`, `web/src/modules/room/room.types.ts`); change both sides in the same change.
-- Media connectivity sits behind one interface (`MediaTransport`) so swapping LiveKit for another SFU does not touch
-  the UI.
+- **Không comment thừa.** Chỉ comment khi cần: một dòng ngắn giải thích *vì sao*, không phải *cái gì*.
+- Giữ nhỏ và đơn giản. Không thêm abstraction, thư viện hay service khi chưa có nhu cầu thật.
+- Đặt tên: TypeScript `camelCase`; C# theo chuẩn .NET (`PascalCase` cho type và member); Go theo chuẩn Go. JSON qua
+  SignalR và REST là `camelCase` (mặc định của ASP.NET Core); không đổi tên ở một phía.
+- Contract message giữa các service (tên method, payload) khai báo ở một chỗ mỗi phía; đổi cả hai phía trong cùng một
+  thay đổi.
+
+## Thời gian và đồng bộ
+
+Đây là lõi của dự án; sai ở đây là hỏng mục đích của Beko.
+
+- Mọi timestamp gửi qua mạng là **UTC epoch milliseconds** (số), không bao giờ là chuỗi giờ địa phương.
+- Đồng hồ là đầu vào: logic sync và đo đạc nhận một hàm `now()` (đã cộng offset so với server) thay vì gọi thẳng
+  `Date.now()` / `performance.now()` / `DateTime.UtcNow`, để test cố định được thời gian.
+- Mọi ngưỡng (dead zone, bước chỉnh, ngưỡng nhảy, delay mục tiêu, ngưỡng của Sync Policy) là **named constant** ở một
+  chỗ, có comment dẫn nguồn (issue nghiên cứu hoặc số đo). Con số là lựa chọn UX thì ghi rõ "lựa chọn UX".
+- Skew được đo bằng code và ghi lại; không chấp nhận "nhìn thấy khớp".
 
 ## Frontend (web/)
 
-### Layout
+### Bố cục
 
 ```
 web/src/
-├── modules/<feature>/     room, publisher, viewer, dashboard
-│   ├── components/        one component per file
-│   ├── <feature>.hooks.ts all custom hooks of the feature
-│   └── <feature>.types.ts types and contracts of the feature
-├── lib/                   pure TS logic, no React: clock sync, sync thresholds, QR decoding, MediaTransport
-├── shared/                reusable UI components and hooks used by several features
-└── app/                   entry point, routes, providers
+├── modules/<feature>/     mỗi tính năng một thư mục (room, player, settings...)
+│   ├── components/        mỗi component một file
+│   ├── <feature>.hooks.ts mọi custom hook của tính năng
+│   └── <feature>.types.ts type và contract của tính năng
+├── lib/                   logic TS thuần, không React: clock sync, ngưỡng sync, đo Skew
+├── shared/                component và hook dùng chung
+└── app/                   entry point, route, provider
 ```
 
-### Components
+### Component
 
-- **One component per file.** The file name is the component name in `PascalCase` (`ViewerPlayer.tsx`).
-- Named exports only, no `export default`.
-- Props are typed with a `type <Name>Props`. No `any`.
-- A component renders and wires events. Logic that is more than a few lines goes into a hook or `lib/`.
+- **Mỗi component một file.** Tên file là tên component dạng `PascalCase` (`ViewerPlayer.tsx`).
+- Chỉ named export, không `export default`.
+- Props khai báo bằng `type <Name>Props`. Không `any`.
+- Component chỉ render và nối event. Logic dài hơn vài dòng vào hook hoặc `lib/`.
 
-### Hooks
+### Hook
 
-- **All custom hooks of a feature live in one file**, `<feature>.hooks.ts`. Never declare a custom hook inside a
-  component file. Split the file only when it grows hard to read, and then into `hooks/` inside the feature.
-- Hooks connect React to `lib/`; the rules themselves (offset math, threshold decisions) stay in `lib/` as plain
-  functions so they can be unit tested without React.
-- Keep `react/rules-of-hooks` and `react/exhaustive-deps` on as errors (`.oxlintrc.json`). Never silence them with a
-  comment to hide a missing dependency.
+- **Mọi custom hook của một tính năng nằm trong một file** `<feature>.hooks.ts`. Không khai báo custom hook trong file
+  component. Chỉ tách khi file khó đọc, và khi đó tách vào `hooks/` trong tính năng.
+- Hook nối React với `lib/`; luật (tính offset, quyết định theo ngưỡng) nằm trong `lib/` dạng hàm thuần để unit test
+  không cần React.
+- Giữ `react/rules-of-hooks` và `react/exhaustive-deps` là error (`.oxlintrc.json`). Không tắt bằng comment để che
+  dependency thiếu.
 
+### State và hiệu năng
 
-### State and performance
+- Bắt đầu bằng `useState` cục bộ. State của cả Room nằm trong một context mỗi tính năng; không thêm thư viện state.
+- Giá trị đổi mỗi frame hoặc vài ms (delay đo được, jitter buffer target, timestamp frame) để trong `useRef`, không
+  để trong state. Đẩy lên UI với tần suất thấp (vài lần mỗi giây).
 
-- Start with local `useState`. Room-wide state (connection, role, participants, current preset) lives in one context
-  per feature; no extra state library.
-- Values that change every frame or every few milliseconds (measured delay, jitter buffer target, frame timestamps)
-  go in `useRef`, not state. Push them to the UI at a throttled rate (a few times per second).
+### UI library và design token
 
-### UI library and design tokens
+- UI dùng Ant Design 6. Dựng layout bằng component của nó (`Layout`, `Flex`, `Space`, `Card`, `Typography`...) trước
+  khi viết CSS riêng. Không Tailwind, không thư viện CSS-in-JS nào khác ngoài cái antd có sẵn.
+- Mọi màu, font, radius lấy từ `src/shared/theme/tokens.ts`:
+  - `antdTheme` truyền vào `ConfigProvider` một lần trong `AppProviders`; component antd tự nhận.
+  - Trong component, đọc giá trị theme bằng `theme.useToken()` (`token.colorPrimary`, `token.colorTextSecondary`).
+  - Giá trị antd không có token (`syncColors`, `tabularNums`) export từ `tokens.ts` và import thẳng.
+- Không viết hex hay `rgb()` trong component; thêm vào `tokens.ts`.
+- `style` chỉ chứa giá trị layout (width, margin, gap) và giá trị runtime (độ rộng thanh theo delay đo được), không
+  chứa màu.
+- Dùng `tabularNums` cho số cập nhật liên tục (delay, offset) để không nhảy chữ.
+- Dùng `App.useApp()` cho `message`, `notification`, `modal`, không dùng hàm tĩnh `message.success(...)`, để theo theme.
 
-- UI is Ant Design 6. Build layout with its components (`Layout`, `Flex`, `Space`, `Card`, `Typography`...) before
-  writing custom CSS. No Tailwind, no CSS-in-JS library other than what antd ships.
-- Every color, font and radius comes from `src/shared/theme/tokens.ts`:
-  - `antdTheme` is passed to `ConfigProvider` once in `AppProviders`; antd components pick it up automatically.
-  - Inside a component, read theme values with `theme.useToken()` (`token.colorPrimary`, `token.colorTextSecondary`).
-  - Values antd has no token for (`syncColors`, `tabularNums`) are exported from `tokens.ts` and imported directly.
-- Never write a raw hex or `rgb()` in a component; add it to `tokens.ts` instead.
-- `style` holds layout values (width, margin, gap) and runtime values (a bar width from a measured delay), never colors.
-- Use `tabularNums` on numbers that update live (delays, offsets) so they do not jitter.
-- Use `App.useApp()` for `message`, `notification` and `modal`, not the static `message.success(...)` functions,
-  so they follow the theme.
+### Format và lint
 
-### Format and lint
+- Prettier `printWidth` 120, 2 dấu cách, nháy kép, có dấu chấm phẩy.
+- Lint bằng oxlint (`.oxlintrc.json`): không `any`, `type` thay `interface`, không default export, không `console.log`.
+- Import từ `src` bằng alias `~/` (`~/shared/theme/tokens`).
 
-- Prettier `printWidth` 120, 2 spaces, double quotes, semicolons.
-- Lint with oxlint (`.oxlintrc.json`): no `any`, `type` over `interface`, no default exports, no `console.log`.
-- Import from `src` with the `~/` alias (`~/shared/theme/tokens`).
+## Test
 
-## Time and sync
+- Logic thuần (ước lượng clock offset, chọn delay mục tiêu, điều chỉnh theo ngưỡng, Sync Policy) phải có unit test.
+- Mỗi hành vi có đúng một test chịu trách nhiệm; không viết test chỉ kiểm "A gọi B".
+- Sửa bug kèm test đã fail trước khi sửa.
+- Acceptance criteria của issue được kiểm bằng test tự động hoặc số đo của lab, không bằng "domain expert thấy ổn".
 
-This is the core of the project; getting it wrong breaks the whole point.
+## Script
 
-- Every timestamp sent over the network is **UTC epoch milliseconds** (a number), never a local time string.
-- The clock is an input: sync and measurement logic takes a `now()` function (already corrected by the server
-  offset) instead of calling `Date.now()` / `performance.now()` / `DateTime.UtcNow` directly, so tests can pin time.
-- Sync thresholds (dead zone, adjustment step, jump threshold, target delay) are named constants in one place, never
-  magic numbers scattered through the code.
+- Bash, idempotent, mặc định không phá huỷ. Nhận tham số thay vì hard-code đường dẫn.
 
-## Testing
+## Lệnh
 
-- Pure logic (clock offset estimation, target delay selection, threshold-based adjustment) must have unit tests.
-- Each behaviour has exactly one test owner; do not write tests that only check "A calls B".
-- A bug fix comes with the test that failed before it.
-
-## Scripts
-
-- Bash, idempotent, non-destructive by default. Take arguments instead of hard-coding paths.
-
-## Commands
-
-Update this section as each part is scaffolded.
+Cập nhật mục này khi mỗi phần được dựng.
 
 ```bash
-docker compose up                 # livekit + server
-cd server && dotnet run           # server dev
 cd web && npm install            # Node 22+
-cd web && npm run dev             # Vite on :5173, proxies /api and /hubs to the server (BEKO_SERVER_URL, default :5080)
-cd web && npm run ci              # format:check + lint + type-check + test; run before asking to commit
-cd web && npm run build           # production build in web/dist
+cd web && npm run dev            # Vite ở :5173, proxy /api và /hubs tới coordinator (BEKO_SERVER_URL, mặc định :5080)
+cd web && npm run ci             # format:check + lint + type-check + test; chạy trước khi xin commit
+cd web && npm run build          # build production vào web/dist
 ```
 
-CI (`.github/workflows/web-ci.yml`) runs the same checks as `npm run ci`, then `npm run build`. A check added to
-one goes into the other in the same change.
+CI (`.github/workflows/web-ci.yml`) chạy cùng các bước như `npm run ci`, rồi `npm run build`. Thêm bước vào một bên
+thì thêm vào bên kia trong cùng thay đổi.
 
-## Keep the rules alive
+## Giữ quy tắc sống
 
-When code and a rule disagree, fix one of them in the same change. A rule nobody follows is worse than none.
-Update this file when the folder layout or the commands change.
+Khi code và quy tắc mâu thuẫn, sửa một trong hai trong cùng thay đổi. Quy tắc không ai theo còn tệ hơn không có.
+Cập nhật file này khi bố cục thư mục hoặc lệnh thay đổi.
