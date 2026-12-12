@@ -2,7 +2,7 @@
 
 Kết quả nghiên cứu đã làm, giữ lại làm nền cho code. Mỗi khẳng định có nguồn `[Sx]` ở cuối file; con số tự suy ra được
 ghi rõ là *suy ra*. Research mới của team theo [quy trình issue nghiên cứu](../process/research-issues.md) và đặt ở đây,
-tên file `<slug>.md`.
+tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](scripts/).
 
 | File | Nội dung |
 |---|---|
@@ -11,3 +11,4 @@ tên file `<slug>.md`.
 | [jellyfin-syncplay.md](jellyfin-syncplay.md) | Mổ xẻ Jellyfin SyncPlay |
 | [audio-quality-model.md](audio-quality-model.md) | Mô hình chất lượng âm thanh (Spotify, YouTube) |
 | [native-app-audio.md](native-app-audio.md) | App native: codec âm thanh và lợi ích so với web |
+| [sfu-anatomy.md](sfu-anatomy.md) | Giải phẫu SFU (LiveKit, Neko, Pion): bảng must/should/won't cho media server |
