@@ -68,6 +68,7 @@ và `media/` được dựng, cập nhật mục này và mục Lệnh.
   - `<vùng>`: `server`, `media`, `web`, `deploy`, `docs`, `root`.
   - Chữ thường, mệnh lệnh, không dấu chấm cuối. Ví dụ: `feat(web): add viewer page`.
   - Body nói *vì sao* khi diff không tự nói được.
+  - Không thêm dòng `Co-Authored-By` vào commit message.
 - Mô tả PR tự đứng được: tóm tắt phạm vi, nói rõ cái gì ngoài phạm vi, không trích file bị gitignore. PR đóng issue
   nào thì ghi `Closes #N`.
 
