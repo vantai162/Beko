@@ -53,7 +53,8 @@ CONTEXT.md  glossary
 
 Ranh giới giữa các service: [ADR 0001](docs/adr/0001-coordinator-owns-room-state.md). Coordinator giữ mọi state của
 Room và playhead; trình duyệt chỉ nói với coordinator qua SignalR; coordinator gọi media server qua HTTP nội bộ `/v1`.
-Contract phác thảo ở [`docs/research/service-boundary.md`](docs/research/service-boundary.md). Khi `server/`
+Contract phác thảo ở [`docs/research/service-boundary.md`](docs/research/service-boundary.md). State cần sống qua
+restart nằm trong một file SQLite do coordinator giữ: [ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md). Khi `server/`
 và `media/` được dựng, cập nhật mục này và mục Lệnh.
 
 ## Git
