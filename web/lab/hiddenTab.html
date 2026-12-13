@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Beko · Hidden Tab Lab</title>
+    <style>
+      body {
+        margin: 16px;
+        font-family: system-ui, sans-serif;
+        background: #141414;
+        color: #f0f0f0;
+      }
+      #controls {
+        display: flex;
+        gap: 12px;
+        margin-bottom: 12px;
+      }
+      button {
+        padding: 10px 18px;
+        font-size: 14px;
+        cursor: pointer;
+      }
+      #video-wrap video,
+      #video-wrap canvas {
+        width: 360px;
+        height: 202px;
+        background: #000;
+        display: block;
+      }
+      pre {
+        max-height: 240px;
+        overflow: auto;
+        font-size: 12px;
+        background: #1f1f1f;
+        padding: 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="controls">
+      <button id="pip-btn" type="button">Toggle PiP</button>
+      <button id="activate-btn" type="button">Activate</button>
+      <span id="status">init</span>
+    </div>
+    <div id="video-wrap"></div>
+    <pre id="out"></pre>
+    <script type="module" src="./hiddenTabLab.ts"></script>
+  </body>
+</html>
