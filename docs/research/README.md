@@ -13,3 +13,4 @@ tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](sc
 | [native-app-audio.md](native-app-audio.md) | App native: codec âm thanh và lợi ích so với web |
 | [sfu-anatomy.md](sfu-anatomy.md) | Giải phẫu SFU (LiveKit, Neko, Pion): bảng must/should/won't cho media server |
 | [service-boundary.md](service-boundary.md) | Ranh giới service C# / Go / web: ai giữ state, clock, signaling, contract |
+| [state-persistence.md](state-persistence.md) | State và persistence: lưu gì, vòng đời, SQLite và schema |
