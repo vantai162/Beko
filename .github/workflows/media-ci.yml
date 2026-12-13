@@ -1,0 +1,43 @@
+name: Media CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["media/**", ".github/workflows/media-ci.yml"]
+  push:
+    branches: [main]
+    paths: ["media/**", ".github/workflows/media-ci.yml"]
+
+concurrency:
+  group: media-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  media:
+    name: Media server
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: media
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: media/go.mod
+
+      - name: Format
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: go build ./...

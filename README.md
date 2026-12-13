@@ -15,16 +15,17 @@ quy trình) → [`AGENTS.md`](AGENTS.md) (quy tắc làm việc trong repo).
 | Web client | React + Vite + TypeScript | Chỉ Chrome/Edge desktop |
 | Triển khai | `docker compose` | Chỉ self-host, coturn tuỳ chọn, admin password qua env, không tài khoản |
 
-Ranh giới giữa các service và việc có cần DB/Redis hay không do issue nghiên cứu quyết (xem backlog trên GitHub, epic
-"Kiến trúc nền tảng").
+Ranh giới giữa các service: [ADR 0001](docs/adr/0001-coordinator-owns-room-state.md). Lưu state:
+[ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md). Chạy dev: `docker compose up --build -d` rồi mở
+http://localhost:5173 (lệnh đầy đủ ở [`AGENTS.md`](AGENTS.md#lệnh)).
 
 ## Thư mục
 
 | Thư mục | Nội dung | Trạng thái |
 |---|---|---|
 | `web/` | React + Vite + TS | Đã có khung, CI |
-| `server/` | Coordinator ASP.NET Core | Chưa có |
-| `media/` | Media server Go + Pion | Chưa có |
+| `server/` | Coordinator ASP.NET Core | Đã có khung (health, SignalR hub), CI |
+| `media/` | Media server Go + Pion | Đã có khung (`/v1/health`), CI; chưa có Pion |
 | `docs/` | Tài liệu nghiệp vụ, research, quy trình | Có |
 | `.github/` | CI, template issue (epic, user story, issue nghiên cứu) | Có |
 

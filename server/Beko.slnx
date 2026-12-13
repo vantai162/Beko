@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Beko.Server/Beko.Server.csproj" />
+  <Project Path="Beko.Server.Tests/Beko.Server.Tests.csproj" />
+</Solution>

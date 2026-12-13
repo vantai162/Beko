@@ -253,8 +253,13 @@ chỉ loại trừ lệch lớn hơn độ rộng khoảng; căn cứ chính là
 Nếu Docker chạy container trong một VM, coordinator và media server vẫn cùng nằm trong VM đó (một `docker compose`),
 nên vẫn đọc chung một đồng hồ; Beko không cần đồng hồ của container khớp với máy bên ngoài VM.
 
-Chưa đo, chuyển sang [#31](https://github.com/vantai162/Beko/issues/31) / [#70](https://github.com/vantai162/Beko/issues/70):
-độ trễ một chặng HTTP C# → Go trong Compose; kích thước SDP offer thật so với giới hạn tin nhắn SignalR 32 KB
+**Một chặng HTTP C# → Go trong Compose** (đo ở [#31](https://github.com/vantai162/Beko/issues/31) bằng
+[`scripts/dev-smoke.sh`](../../scripts/dev-smoke.sh), 100 lần `GET /v1/health` qua `HttpClient` của coordinator, cùng
+máy Linux ở trên): p50 0,39 ms, p99 0,55 ms, lớn nhất 1,39 ms. Nhỏ hơn hàng trăm lần so với `CommandLeadTime`
+(≥ 500 ms), nên chặng thêm này không ảnh hưởng lệnh hẹn giờ.
+
+Chưa đo, chuyển sang [#72](https://github.com/vantai162/Beko/issues/72) / [#70](https://github.com/vantai162/Beko/issues/70):
+kích thước SDP offer thật so với giới hạn tin nhắn SignalR 32 KB
 ([SignalR configuration](https://learn.microsoft.com/en-us/aspnet/core/signalr/configuration#configure-server-options));
 thời gian Joining khi không trickle từ server.
 
@@ -300,7 +305,7 @@ một cặp (Delivery Mode, Source).
 ## Story tiếp theo
 
 - [#31](https://github.com/vantai162/Beko/issues/31) Khung repo ba service: dựng theo sơ đồ và contract ở trên; đo độ trễ
-  HTTP nội bộ và kích thước SDP.
+  HTTP nội bộ (đã đo, ở trên).
 - [#8](https://github.com/vantai162/Beko/issues/8) Clock chung và lệnh hẹn giờ: `ClockPing`, `PlaybackCommand`,
   `CommandLeadTime`.
 - [#20](https://github.com/vantai162/Beko/issues/20) Skew telemetry: `ReportFrameTimings`.

@@ -1,0 +1,34 @@
+# Dev: docker compose up --build, rồi mở http://localhost:5173. API của media server chỉ nằm trong mạng nội bộ của
+# Compose (docs/adr/0001-coordinator-owns-room-state.md); triển khai thật thuộc #77.
+services:
+  web:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm ci && npm run dev"
+    environment:
+      BEKO_SERVER_URL: http://server:5080
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./web:/app
+      - web-node-modules:/app/node_modules
+    depends_on:
+      - server
+
+  server:
+    build: ./server
+    environment:
+      BEKO_MEDIA_URL: http://media:8080
+    ports:
+      - "5080:5080"
+    volumes:
+      - beko-data:/data
+    depends_on:
+      - media
+
+  media:
+    build: ./media
+
+volumes:
+  beko-data:
+  web-node-modules:

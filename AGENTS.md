@@ -43,19 +43,22 @@ Tự quyết trước, chỉ hỏi domain expert khi thật cần. Quy tắc đ�
 ## Bố cục
 
 ```
-server/   Coordinator ASP.NET Core (chưa có)
-media/    Media server Go + Pion (chưa có)
+server/   Coordinator ASP.NET Core (.NET 10): Beko.Server/, Beko.Server.Tests/ (xem "Coordinator")
+media/    Media server Go (xem "Media server"; Pion thêm khi làm WebRTC)
 web/      React + Vite + TS
+scripts/  script dev (dev-smoke.sh)
 docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/; scenarios.md
-.github/  CI (web-ci.yml), template issue (epic, user story, issue nghiên cứu)
+.github/  CI (web-ci, server-ci, media-ci), template issue (epic, user story, issue nghiên cứu)
+compose.yaml  docker compose cho dev
+Makefile  lệnh dev chạy thẳng trên máy (make help)
 CONTEXT.md  glossary
 ```
 
 Ranh giới giữa các service: [ADR 0001](docs/adr/0001-coordinator-owns-room-state.md). Coordinator giữ mọi state của
 Room và playhead; trình duyệt chỉ nói với coordinator qua SignalR; coordinator gọi media server qua HTTP nội bộ `/v1`.
 Contract phác thảo ở [`docs/research/service-boundary.md`](docs/research/service-boundary.md). State cần sống qua
-restart nằm trong một file SQLite do coordinator giữ: [ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md). Khi `server/`
-và `media/` được dựng, cập nhật mục này và mục Lệnh.
+restart nằm trong một file SQLite do coordinator giữ: [ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md). Contract khai báo
+ở `server/Beko.Server/Contracts/`, `media/internal/api/contract.go`, `web/src/lib/contracts.ts`.
 
 ## Git
 
@@ -102,6 +105,79 @@ và `media/` được dựng, cập nhật mục này và mục Lệnh.
 - Mọi ngưỡng (dead zone, bước chỉnh, ngưỡng nhảy, delay mục tiêu, ngưỡng của Sync Policy) là **named constant** ở một
   chỗ, có comment dẫn nguồn (issue nghiên cứu hoặc số đo). Con số là lựa chọn UX thì ghi rõ "lựa chọn UX".
 - Skew được đo bằng code và ghi lại; không chấp nhận "nhìn thấy khớp".
+
+## Coordinator (server/)
+
+### Bố cục
+
+```
+server/Beko.Server/
+├── Hubs/          SignalR hub (/hubs/room): đầu vào chính của trình duyệt
+├── Controllers/   HTTP API (/api/...): health, tạo Room, file
+├── Services/      state "nóng" trong RAM (Room, playhead, Viewer online) và điều phối; singleton
+├── Domain/        logic thuần: playhead, Sync Policy, ngưỡng; nhận now(), không DI, không I/O
+├── Repositories/  đọc/ghi SQLite qua EF Core, mỗi loại dữ liệu một repo
+├── Clients/       gọi service khác (MediaServerClient → media server)
+└── Contracts/     payload qua SignalR, HTTP và API nội bộ
+```
+
+`Services/`, `Domain/`, `Repositories/` đang chỉ có `Placeholder.cs` để giữ thư mục; xoá file đó khi thêm file thật
+đầu tiên vào thư mục.
+
+### Luồng
+
+```
+Hub / Controller → Service → Domain
+                      ├──→ Repository → SQLite
+                      └──→ Client → media server
+```
+
+- **Hub và Controller** chỉ nhận yêu cầu, kiểm tham số, gọi Service, trả kết quả. Không logic, không truy cập DB.
+- **Service giữ state trong RAM** và không đọc DB mỗi yêu cầu. Repository chỉ được gọi khi lưu hoặc khôi phục theo
+  [ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md) (khi có lệnh, theo chu kỳ, khi SIGTERM, khi khởi động).
+  Không gọi I/O trên đường xử lý một lệnh phát nếu không bắt buộc.
+- **Domain** là chỗ của luật (giống `web/src/lib/`); unit test gọi thẳng, không cần host hay DB.
+- **Repository cụ thể theo việc** (`SaveCheckpointAsync`, `LoadActiveRoomsAsync`). Không generic repository
+  (`IRepository<T>`): `DbContext` đã là repository.
+- Không đặt state trong thuộc tính của Hub hay Controller: mỗi lần gọi là một instance mới.
+- Chỉ tạo interface khi có hơn một implementation hoặc test cần thay thế mà không dùng được thứ có sẵn
+  (`TimeProvider`/`FakeTimeProvider`, `WebApplicationFactory`).
+
+## Media server (media/)
+
+### Bố cục
+
+```
+media/
+├── main.go          nối mọi thứ, đọc env; không logic
+└── internal/
+    ├── api/         HTTP /v1 nhận lệnh từ coordinator, contract (contract.go)        ≈ Controller
+    ├── stream/      luồng theo Room, peer theo Viewer; dựng lại từ lệnh coordinator   ≈ Service
+    ├── playout/     logic thuần: timestamp RTP từ mốc + PTS, ánh xạ NTP↔RTP cho SR    ≈ Domain
+    ├── rtc/         Pion: PeerConnection, interceptor, Sender Report tự viết
+    └── encode/      tạo Variant bằng tiến trình ngoài (ffmpeg/GStreamer)
+```
+
+`stream/`, `playout/`, `rtc/`, `encode/` đang chỉ có `doc.go` giữ chỗ; xoá phần comment placeholder khi thêm file thật
+đầu tiên, giữ dòng mô tả package.
+
+### Luồng
+
+```
+api → stream → playout
+         ├──→ rtc → trình duyệt (RTP/RTCP)
+         └──→ encode → ffmpeg/GStreamer
+```
+
+- Đặt tên package theo việc nó làm, không theo tầng (`controllers`, `services`, `utils`)
+  ([Go blog: Package names](https://go.dev/blog/package-names)); code nằm trong `internal/`
+  ([module layout](https://go.dev/doc/modules/layout#server-project)).
+- **Không có repository**: media server không lưu gì
+  ([ADR 0001](docs/adr/0001-coordinator-owns-room-state.md)); mọi state dựng lại được từ `PUT` của coordinator.
+- **`api` chỉ giải mã yêu cầu và gọi `stream`**; không logic.
+- **`playout` là hàm thuần nhận `now()`** và có unit test; Sender Report dùng đồng hồ hệ thống và PTS của media
+  ([sfu-anatomy](docs/research/sfu-anatomy.md), phương án C).
+- Package dưới không import package trên: `playout` không import `stream` hay `api`.
 
 ## Frontend (web/)
 
@@ -173,17 +249,30 @@ web/src/
 
 ## Lệnh
 
-Cập nhật mục này khi mỗi phần được dựng.
+Cập nhật mục này khi mỗi phần được dựng. `Makefile` ở gốc gói các lệnh dưới đây: `make` để xem danh sách, `make dev`
+chạy cả ba service trên máy, `make ci` chạy đúng các bước CI. Đổi lệnh ở đây thì đổi cả `Makefile`.
 
 ```bash
 cd web && npm install            # Node 22+
 cd web && npm run dev            # Vite ở :5173, proxy /api và /hubs tới coordinator (BEKO_SERVER_URL, mặc định :5080)
 cd web && npm run ci             # format:check + lint + type-check + test; chạy trước khi xin commit
 cd web && npm run build          # build production vào web/dist
+
+cd server && dotnet test Beko.slnx                              # .NET 10 SDK
+cd server && dotnet format Beko.slnx --verify-no-changes        # format; build bật TreatWarningsAsErrors
+cd server && dotnet run --project Beko.Server                   # coordinator ở :5080, media ở BEKO_MEDIA_URL (mặc định :8080)
+
+cd media && go test ./... && go vet ./... && gofmt -l .         # Go 1.27
+cd media && go run .                                            # media server ở BEKO_MEDIA_ADDR (mặc định :8080)
+
+docker compose up --build -d     # cả ba service; mở http://localhost:5173
+scripts/dev-smoke.sh             # kiểm web → coordinator → media server, SignalR qua proxy; đo độ trễ C# → Go
+docker compose down              # thêm -v để xoá volume (mất beko.db)
 ```
 
-CI (`.github/workflows/web-ci.yml`) chạy cùng các bước như `npm run ci`, rồi `npm run build`. Thêm bước vào một bên
-thì thêm vào bên kia trong cùng thay đổi.
+CI: `web-ci.yml` chạy cùng các bước như `npm run ci`, rồi `npm run build`; `server-ci.yml` chạy restore, format, build,
+test; `media-ci.yml` chạy gofmt, vet, test, build. `scripts/dev-smoke.sh` chạy tay sau `docker compose up`. Thêm bước vào
+một bên thì thêm vào bên kia trong cùng thay đổi.
 
 ## Giữ quy tắc sống
 
