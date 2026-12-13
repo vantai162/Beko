@@ -18,3 +18,4 @@ tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](sc
 | [playback-method.md](playback-method.md) | Playback Method và ma trận codec theo từng Viewer: ba API dò khả năng phát, bảng quyết định, Remux |
 | [transcode-variants.md](transcode-variants.md) | Transcode và Variant: tạo trước hay khi cần, GPU trong Docker, tone-map HDR, dùng chung Variant |
 | [media-analysis-fps.md](media-analysis-fps.md) | Media Analysis: fps thật, VFR, telecine, interlace; tỉ lệ đúng của ba cách dò |
+| [hidden-tab-away.md](hidden-tab-away.md) | Tab bị ẩn trên Chrome/Edge (occlusion, pause/track video, WebRTC, timer throttling) và thiết kế Away |
