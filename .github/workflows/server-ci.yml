@@ -1,0 +1,50 @@
+name: Server CI
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["server/**", ".github/workflows/server-ci.yml"]
+  push:
+    branches: [main]
+    paths: ["server/**", ".github/workflows/server-ci.yml"]
+
+concurrency:
+  group: server-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Coordinator
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Cache NuGet
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('server/**/*.csproj', 'server/Directory.Build.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
+      - name: Restore
+        run: dotnet restore Beko.slnx
+
+      - name: Format
+        run: dotnet format Beko.slnx --verify-no-changes --no-restore
+
+      - name: Build
+        run: dotnet build Beko.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test Beko.slnx -c Release --no-build

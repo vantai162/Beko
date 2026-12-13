@@ -1,5 +1,6 @@
 import { Badge, Button, Card, Flex, Layout, Typography } from "antd";
 
+import { ServiceStatusCard } from "~/modules/status/components/ServiceStatusCard";
 import { syncColors } from "~/shared/theme/tokens";
 
 export function HomePage() {
@@ -24,6 +25,7 @@ export function HomePage() {
               <Badge color={syncColors.off} text="lệch" />
             </Flex>
           </Card>
+          <ServiceStatusCard />
           <Button type="primary" size="large" style={{ alignSelf: "flex-start" }}>
             Tạo phòng
           </Button>

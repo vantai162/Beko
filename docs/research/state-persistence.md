@@ -292,18 +292,19 @@ Không cập nhật `docs/scenarios.md`: đây không phải cơ chế cho một
 2. **Ai chạy Media Analysis và tạo Variant**: media server (có ffmpeg/GStreamer) hay coordinator? Theo
    [ADR 0001](../adr/0001-coordinator-owns-room-state.md) ai chạy thì cũng trả kết quả cho coordinator lưu. Mặc định:
    media server chạy, coordinator lưu; chốt ở #55.
-3. **Bản SQLite đi kèm `Microsoft.Data.Sqlite`**: kiểm khi dựng khung ([#31](https://github.com/vantai162/Beko/issues/31)).
+3. **Bản SQLite đi kèm `Microsoft.Data.Sqlite`**: kiểm khi thêm EF Core ở [#43](https://github.com/vantai162/Beko/issues/43).
    Chỉ quan trọng nếu sau này bật WAL (bug WAL-reset ở trên).
 4. **Library khi file bị đổi tên**: `path` đổi thì coi như file mới và phân tích lại. Nhận diện theo nội dung (hash)
    tốn đọc cả file; để [#58](https://github.com/vantai162/Beko/issues/58) quyết.
 
 ## Story tiếp theo
 
-- [#43](https://github.com/vantai162/Beko/issues/43) Vòng đời Room: bảng `rooms`, `viewers`; ghi mốc ba lúc; khôi
+- [#43](https://github.com/vantai162/Beko/issues/43) Vòng đời Room: thêm EF Core + SQLite vào coordinator cùng
+  migration đầu tiên (khung ở #31 chưa có bảng nào nên chưa thêm); bảng `rooms`, `viewers`; ghi mốc ba lúc; khôi
   phục khi khởi động; tombstone cho Room hết hạn. Test e2e có restart container (`docker stop` và `docker kill`).
 - [#55](https://github.com/vantai162/Beko/issues/55) Media Analysis: bảng `media_files`.
 - [#20](https://github.com/vantai162/Beko/issues/20) Skew telemetry: bảng `telemetry`, nội dung `payload_json`, script
   xuất CSV.
 - [#77](https://github.com/vantai162/Beko/issues/77) `docker compose`: volume cho `/data` (chứa `beko.db`) và volume
   cache cho Variant; ghi trong hướng dẫn rằng volume không được nằm trên ổ mạng.
-- [#31](https://github.com/vantai162/Beko/issues/31) Khung: EF Core + SQLite trong coordinator, migration đầu tiên rỗng.
+- [#31](https://github.com/vantai162/Beko/issues/31) Khung: volume `/data` cho coordinator trong `compose.yaml`.

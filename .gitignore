@@ -30,3 +30,6 @@ tools/out/
 *.mp4
 *.mkv
 *.webm
+
+# Go
+media/media
