@@ -16,3 +16,4 @@ tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](sc
 | [state-persistence.md](state-persistence.md) | State và persistence: lưu gì, vòng đời, SQLite và schema |
 | [skew-measurement.md](skew-measurement.md) | Đo Skew trong app: rVFC, sai số của phép đo, đo được gì theo (Delivery Mode, Source) |
 | [playback-method.md](playback-method.md) | Playback Method và ma trận codec theo từng Viewer: ba API dò khả năng phát, bảng quyết định, Remux |
+| [transcode-variants.md](transcode-variants.md) | Transcode và Variant: tạo trước hay khi cần, GPU trong Docker, tone-map HDR, dùng chung Variant |
