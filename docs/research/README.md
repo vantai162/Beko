@@ -15,3 +15,4 @@ tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](sc
 | [service-boundary.md](service-boundary.md) | Ranh giới service C# / Go / web: ai giữ state, clock, signaling, contract |
 | [state-persistence.md](state-persistence.md) | State và persistence: lưu gì, vòng đời, SQLite và schema |
 | [skew-measurement.md](skew-measurement.md) | Đo Skew trong app: rVFC, sai số của phép đo, đo được gì theo (Delivery Mode, Source) |
+| [playback-method.md](playback-method.md) | Playback Method và ma trận codec theo từng Viewer: ba API dò khả năng phát, bảng quyết định, Remux |
