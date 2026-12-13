@@ -9,8 +9,9 @@
 
 Beko có ba service chạy chung một `docker compose` trên một máy: coordinator (C#), media server (Go + Pion), web
 (React). Cần chốt ai giữ state của Room và playhead, ai là nguồn đồng hồ, signaling WebRTC đi đường nào, và các service
-nói với nhau ra sao. Team ưu tiên đơn giản và làm nhanh. Ràng buộc nghiệp vụ: không tài khoản, Host không đi trước, một
-instance nhiều Room, Room sống qua restart.
+nói với nhau ra sao. Sync là lõi của Beko, nên tiêu chí đầu tiên là đúng: state dùng để đồng bộ chỉ có một nơi giữ, và
+không service nào restart làm mất Room. Ràng buộc nghiệp vụ: không tài khoản, Host không đi trước, một instance nhiều
+Room, Room sống qua restart.
 
 ## Quyết định
 
@@ -37,6 +38,9 @@ instance nhiều Room, Room sống qua restart.
 - Coordinator và media server phải chạy trên cùng một máy (hoặc cùng một VM của Docker Desktop) để dùng chung đồng hồ.
   Tách sang hai máy thì phải xem lại quyết định 3.
 - Không trickle từ server làm kết nối WebRTC khởi động lâu hơn; bật lại cần thêm kênh media server → coordinator.
+- Media server thấy mạng của Viewer yếu đi trước nhưng không báo lên: coordinator hỏi số đo định kỳ
+  (`GET /v1/streams/{roomId}/stats`), tự quyết hạ Variant theo Viewer Settings và báo Viewer kèm lý do. Phát hiện chậm
+  tối đa một chu kỳ hỏi.
 
 ## Phương án đã loại
 

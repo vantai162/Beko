@@ -13,8 +13,9 @@ Ai giữ state của Room và playhead, ai là nguồn clock, signaling WebRTC �
 contract nào? Mở khoá [#8](https://github.com/vantai162/Beko/issues/8), [#20](https://github.com/vantai162/Beko/issues/20),
 [#31](https://github.com/vantai162/Beko/issues/31) và phần lớn story của [#32](https://github.com/vantai162/Beko/issues/32).
 
-Tiêu chí chọn, theo yêu cầu của team khi nhận issue: **đơn giản và làm nhanh**, miễn không phá ràng buộc nghiệp vụ
-(không tài khoản, Host không đi trước, một instance nhiều Room).
+Tiêu chí chọn: **đúng cho bài toán sync trước**. State dùng để đồng bộ (playhead, đồng hồ) chỉ có một nơi giữ, và không
+service nào restart làm mất Room. Không phá ràng buộc nghiệp vụ (không tài khoản, Host không đi trước, một instance
+nhiều Room, Room sống qua restart). Giữa các phương án cùng đạt tiêu chí đó thì chọn cái ít thành phần hơn.
 
 ## Tóm tắt kết luận
 
@@ -30,6 +31,8 @@ Tiêu chí chọn, theo yêu cầu của team khi nhận issue: **đơn giản v
   chuyển tiếp sang media server. Media server không mở API nào ra ngoài, chỉ mở cổng UDP cho media.
 - **Coordinator → media server: HTTP + JSON, một chiều.** Media server không gọi ngược coordinator. Lệnh dạng "trạng thái
   mong muốn" (`PUT`, idempotent), nên media server restart thì coordinator chỉ việc gửi lại.
+- **Chất lượng mạng của Viewer đi lên bằng cách coordinator hỏi định kỳ** (`GET .../stats`), không phải media server
+  báo lên. Coordinator quyết định hạ Variant và báo Viewer kèm lý do ([Mạng một Viewer yếu đi](#mạng-một-viewer-yếu-đi-server-stream)).
 - **Versioning**: ba service luôn triển khai cùng nhau, nên chỉ cần tiền tố `/v1` trên API nội bộ và quy tắc có sẵn
   "đổi contract ở cả hai phía trong cùng một thay đổi" (`AGENTS.md`).
 
@@ -63,6 +66,24 @@ chừng phải chuyển playhead giữa hai service; logic sync chia đôi C# v�
 | **Media server restart** | Video của các Room Server Stream tạm mất. Coordinator thấy `bootId` đổi (xem `GET /v1/health`), gửi lại `PUT` cho từng Room, báo các Viewer bị ảnh hưởng đàm phán lại WebRTC; họ đi qua Joining. **Room, playhead, quyền giữ nguyên.** | Mất playhead, trừ khi media server cũng có chỗ lưu. Coordinator không biết phòng đang ở đâu |
 | **Coordinator restart** | Mất state trong RAM; lưu ở đâu do [#30](https://github.com/vantai162/Beko/issues/30) quyết (yêu cầu: Room sống qua restart, [user-journey](../product/user-journey.md) mục 17). Khi lên lại: đọc state đã lưu, Room về pause; `GET /v1/streams` rồi `DELETE` luồng không còn Room, `PUT` lại luồng còn. Client SignalR tự kết nối lại; Viewer dùng token để vào lại | Luồng vẫn chạy nhưng mất Room và quyền. Phải ghép state từ hai service khi lên lại |
 | **Viewer mất mạng** | Coordinator thấy SignalR đứt, tối đa sau `ClientTimeoutInterval` (mặc định 30 s, [SignalR configuration](https://learn.microsoft.com/en-us/aspnet/core/signalr/configuration#configure-server-options)); coi như stall theo [sync-policy](../product/sync-policy.md) mục 16. Media server không cần làm gì; peer của Viewer tự hết hạn hoặc bị `DELETE`. Vào lại: token cũ, qua Joining | Coordinator thấy SignalR đứt nhưng Wait for All cần playhead ở media server: hai service phải trao đổi qua lại |
+| **Mạng một Viewer yếu đi (Server Stream)** | Media server thấy trước (mất gói, ước lượng băng thông giảm) nhưng không báo lên; coordinator hỏi định kỳ, tự quyết hạ Variant và báo Viewer. Chi tiết ở [mục dưới](#mạng-một-viewer-yếu-đi-server-stream) | Media server thấy và tự hạ được, nhưng không biết Viewer đang để Auto hay chọn cố định; vẫn phải báo ngược lên coordinator để Viewer biết lý do |
+
+### Mạng một Viewer yếu đi (Server Stream)
+
+Ràng buộc nghiệp vụ ([quality](../product/quality.md) mục 20, 21): lựa chọn đã lưu của Viewer không bị ghi đè; khi bị
+hạ, Viewer được biết là đang bị hạ và vì sao (mạng / máy / server quá tải); server quá tải thì báo cả Host.
+
+| Bước | Ai | Làm gì |
+|---|---|---|
+| Phát hiện | Media server | Đo liên tục cho từng Viewer: băng thông ước lượng của GCC ở chế độ chỉ đo, tỉ lệ mất gói và RTT từ RTCP receiver report ([sfu-anatomy](sfu-anatomy.md), phương án C). Đo luôn tải encode của chính nó. Chỉ đo, không tự đổi Variant |
+| Lấy số đo | Coordinator | Mỗi `MediaStatsInterval` gọi `GET /v1/streams/{roomId}/stats` cho từng Room đang Server Stream. Contract vẫn một chiều |
+| Quyết định | Coordinator | So số đo với Variant đang phát và Viewer Settings: Auto thì hạ (hoặc nâng lại khi mạng hồi); chọn cố định thì chỉ đề xuất. Ngưỡng hạ/nâng chốt ở story Auto và Degrade then Skip, không thuộc issue này |
+| Thực hiện | Coordinator → media server | `PUT /v1/streams/{roomId}/viewers/{viewerId}/variant` |
+| Báo | Coordinator → web | Event `QualityChanged` cho Viewer đó, kèm `reason`; cả Room thấy qua `ViewerChanged` (mục 21: cả phòng xem được chất lượng của nhau). `reason: "serverLoad"` thì báo thêm Host |
+
+Lý do **máy** (giải mã không kịp, rớt frame) media server không thấy được vì gói tin vẫn tới đủ. Lý do này sẽ lấy từ
+`ReportFrameTimings` mà web đã gửi lên coordinator, khi story Auto chốt ngưỡng tỉ lệ rớt frame
+([quality](../product/quality.md), câu hỏi còn mở). Thêm nó không đổi ranh giới: vẫn là coordinator quyết.
 
 ### Signaling WebRTC
 
@@ -180,7 +201,8 @@ Server → client (event):
 |---|---|
 | `RoomSnapshot` | Room Settings, Host, danh sách Viewer và trạng thái, `Anchor`, Source |
 | `PlaybackCommand` | `{ kind: "play" \| "pause" \| "seek", anchor: Anchor, issuedBy, seq }` |
-| `ViewerChanged` | `{ viewerId, displayName, state }` (vào, ra, đổi trạng thái) |
+| `ViewerChanged` | `{ viewerId, displayName, state, variantId }` (vào, ra, đổi trạng thái, đổi Variant) |
+| `QualityChanged` | `{ variantId, chosenVariantId, reason: "network" \| "device" \| "serverLoad" \| "recovered" }`; gửi riêng cho Viewer bị đổi, và cho Host khi `serverLoad` |
 | `RoomEvent` | `{ kind, actor, ... }` cho thông báo "ai làm gì" ([user-journey](../product/user-journey.md) mục 2) |
 | `SdpOffer` | `{ sdp }` |
 | `StreamReset` | Media server vừa restart: đàm phán lại |
@@ -196,6 +218,7 @@ kê hết ở đây.
 | `GET` | `/v1/streams` | | danh sách `roomId` đang phát (dùng khi coordinator lên lại) |
 | `PUT` | `/v1/streams/{roomId}` | `{ source: { path }, variants: [...], anchor: Anchor }` | Trạng thái mong muốn; gửi lại bao nhiêu lần cũng ra cùng kết quả |
 | `DELETE` | `/v1/streams/{roomId}` | | |
+| `GET` | `/v1/streams/{roomId}/stats` | | `{ encodeLoad, viewers: [{ viewerId, variantId, estimatedBitrateBps, fractionLost, rttMs }] }`; chỉ là số đo, media server không quyết gì |
 | `POST` | `/v1/streams/{roomId}/viewers/{viewerId}` | `{ variantId }` | `{ sdp }` offer, đã gom đủ candidate |
 | `PUT` | `/v1/streams/{roomId}/viewers/{viewerId}/answer` | `{ sdp }` | |
 | `POST` | `/v1/streams/{roomId}/viewers/{viewerId}/candidates` | `{ candidate }` | |
@@ -260,6 +283,7 @@ Không có tuỳ chọn cho người dùng cuối ở issue này.
 |---|---|---|
 | `CommandLeadTime` | `max(2 × RTT cao nhất trong Room, 500 ms)` | Jellyfin ([jellyfin-syncplay §3.1](jellyfin-syncplay.md#31-lệnh-hẹn-giờ-thực-thi-tại-t)); #8 chốt lại bằng số đo |
 | `MediaHealthInterval` | 2 s | *Lựa chọn*: thời gian phát hiện media server restart chậm nhất; một `GET` nội bộ mỗi 2 s gần như không tốn gì |
+| `MediaStatsInterval` | 1 s | *Lựa chọn*: bằng chu kỳ Sender Report (`SenderReportInterval`, [sfu-anatomy](sfu-anatomy.md)); quyết định hạ chất lượng không cần nhanh hơn, mỗi Room một `GET` nội bộ mỗi giây |
 | `ClientTimeoutInterval` | 30 s | Mặc định SignalR (link ở trên); xem lại khi đo reconnect |
 
 ADR: [0001](../adr/0001-coordinator-owns-room-state.md). Không cập nhật `docs/scenarios.md` vì đây không phải cơ chế cho
