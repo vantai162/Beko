@@ -46,7 +46,7 @@ Tự quyết trước, chỉ hỏi domain expert khi thật cần. Quy tắc đ�
 server/   Coordinator ASP.NET Core (.NET 10): Beko.Server/, Beko.Server.Tests/ (xem "Coordinator")
 media/    Media server Go (xem "Media server"; Pion thêm khi làm WebRTC)
 web/      React + Vite + TS
-scripts/  script dev (dev-smoke.sh)
+scripts/  script dev (dev-smoke.sh, test-media.sh)
 docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/; scenarios.md
 .github/  CI (web-ci, server-ci, media-ci), template issue (epic, user story, issue nghiên cứu)
 compose.yaml  docker compose cho dev
@@ -267,6 +267,7 @@ cd media && go run .                                            # media server �
 
 docker compose up --build -d     # cả ba service; mở http://localhost:5173
 scripts/dev-smoke.sh             # kiểm web → coordinator → media server, SignalR qua proxy; đo độ trễ C# → Go
+scripts/test-media.sh            # bộ file test dùng chung (cần ffmpeg); --verify kiểm đáp án; xem testdata/media/README.md
 docker compose down              # thêm -v để xoá volume (mất beko.db)
 ```
 

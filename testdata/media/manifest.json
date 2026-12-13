@@ -1,0 +1,139 @@
+{
+  "$comment": "Đáp án của bộ file test dùng chung (#50). File thật được tạo bởi scripts/test-media.sh vào out/ và không commit. fps là chuỗi hữu tỉ như ffprobe trả; fpsKind vfr nghĩa là avg_frame_rate thấp hơn r_frame_rate.",
+  "source": {
+    "url": "https://download.blender.org/durian/trailer/sintel_trailer-1080p.mp4",
+    "license": "CC BY 3.0",
+    "creator": "Blender Foundation",
+    "attribution": "Sintel © Blender Foundation | durian.blender.org",
+    "envOverride": "BEKO_TESTDATA_SOURCE_URL"
+  },
+  "files": [
+    {
+      "id": "1080p-h264-sdr",
+      "file": "1080p-h264-sdr.mp4",
+      "purpose": "Trường hợp cơ bản: Direct Play được trên mọi Viewer.",
+      "video": { "codec": "h264", "width": 1920, "height": 1080, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "aac", "channels": 2 }],
+      "subtitles": []
+    },
+    {
+      "id": "2160p-hevc-hdr10",
+      "file": "2160p-hevc-hdr10.mkv",
+      "purpose": "HEVC 10-bit HDR10: nặng nhất cho dò codec và Quality Ceiling.",
+      "video": { "codec": "hevc", "width": 3840, "height": 2160, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p10le", "hdr": "hdr10" },
+      "audio": [{ "codec": "aac", "channels": 2 }],
+      "subtitles": []
+    },
+    {
+      "id": "av1-1080p",
+      "file": "av1-1080p.mkv",
+      "purpose": "AV1: Chrome/Edge desktop giải mã được, nhiều máy không.",
+      "video": { "codec": "av1", "width": 1920, "height": 1080, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "aac", "channels": 2 }],
+      "subtitles": []
+    },
+    {
+      "id": "anime-23.976-ass",
+      "file": "anime-23.976-ass.mkv",
+      "purpose": "Anime: ASS typesetting phức tạp (karaoke, move, xoay, blur, vẽ chữ) và font đính kèm trong MKV.",
+      "video": { "codec": "h264", "width": 1920, "height": 1080, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "aac", "channels": 2 }],
+      "subtitles": ["ass"],
+      "attachments": 1
+    },
+    {
+      "id": "vfr",
+      "file": "vfr.mp4",
+      "purpose": "VFR: cứ mỗi 5 frame bỏ một frame, nên avg_frame_rate < r_frame_rate. Media Analysis phải phát hiện, không tin con số file khai.",
+      "video": { "codec": "h264", "width": 1920, "height": 1080, "fps": "24000/1001", "fpsKind": "vfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [],
+      "subtitles": []
+    },
+    {
+      "id": "telecine-29.97",
+      "file": "telecine-29.97.mkv",
+      "purpose": "Telecine: khai 29.97 với 2:3 pulldown, nội dung thật 23.976. ffprobe báo progressive nhưng idet báo phần lớn frame là TFF, nên Media Analysis phải dò bằng idet/pullup chứ không tin field_order.",
+      "video": { "codec": "h264", "width": 1920, "height": 1080, "fps": "30000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr", "idet": "tff", "trueFps": "24000/1001" },
+      "audio": [{ "codec": "aac", "channels": 2 }],
+      "subtitles": []
+    },
+    {
+      "id": "truehd-5.1",
+      "file": "truehd-5.1.mkv",
+      "purpose": "TrueHD 6 kênh: không trình duyệt nào giải mã được; Client Playback phải transcode sang FLAC. Encoder truehd của FFmpeg chỉ tạo tới 5.1, nên mức 7.1 kiểm bằng flac-7.1.",
+      "video": { "codec": "h264", "width": 1280, "height": 720, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "truehd", "channels": 6 }],
+      "subtitles": []
+    },
+    {
+      "id": "flac-7.1",
+      "file": "flac-7.1.mkv",
+      "purpose": "FLAC 8 kênh: đầu ra của transcode TrueHD/DTS-HD MA, và là codec thật của đường Surround.",
+      "video": { "codec": "h264", "width": 1280, "height": 720, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "flac", "channels": 8 }],
+      "subtitles": []
+    },
+    {
+      "id": "dts-5.1",
+      "file": "dts-5.1.mkv",
+      "purpose": "DTS 6 kênh: không trình duyệt nào phát được.",
+      "video": { "codec": "h264", "width": 1280, "height": 720, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "dts", "channels": 6 }],
+      "subtitles": []
+    },
+    {
+      "id": "ac3-5.1",
+      "file": "ac3-5.1.mkv",
+      "purpose": "AC-3 6 kênh: Edge phát được (nếu Windows có codec), Chrome không.",
+      "video": { "codec": "h264", "width": 1280, "height": 720, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "ac3", "channels": 6 }],
+      "subtitles": []
+    },
+    {
+      "id": "eac3-5.1",
+      "file": "eac3-5.1.mkv",
+      "purpose": "E-AC-3 6 kênh: như AC-3, qua Dolby Audio Decoder của Windows trên Edge.",
+      "video": { "codec": "h264", "width": 1280, "height": 720, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "eac3", "channels": 6 }],
+      "subtitles": []
+    },
+    {
+      "id": "aac-stereo",
+      "file": "aac-stereo.mp4",
+      "purpose": "AAC stereo: trường hợp âm thanh nhẹ nhất, dùng so sánh.",
+      "video": { "codec": "h264", "width": 1280, "height": 720, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "aac", "channels": 2 }],
+      "subtitles": []
+    },
+    {
+      "id": "multi-track",
+      "file": "multi-track.mkv",
+      "purpose": "Nhiều track âm thanh (Main + Commentary) và nhiều track phụ đề (SRT, ASS forced). Thêm PGS nếu chạy với --sup <file.sup>.",
+      "video": { "codec": "h264", "width": 1280, "height": 720, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [
+        { "codec": "aac", "channels": 2, "title": "Main" },
+        { "codec": "aac", "channels": 2, "title": "Commentary" }
+      ],
+      "subtitles": ["subrip", "ass"],
+      "optionalSubtitles": [{ "codec": "hdmv_pgs_subtitle", "needs": "--sup" }]
+    },
+    {
+      "id": "external-subs",
+      "file": "external-subs.mp4",
+      "purpose": "File rời cạnh video (external-subs.srt, external-subs.ass), không track phụ đề nào bên trong.",
+      "video": { "codec": "h264", "width": 1280, "height": 720, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "aac", "channels": 2 }],
+      "subtitles": [],
+      "externalFiles": ["external-subs.srt", "external-subs.ass"]
+    },
+    {
+      "id": "large-50gb",
+      "file": "large-50gb.mkv",
+      "purpose": "File > 50 GB: kiểm tra đường 64-bit size, seek và tiến trình import. Chỉ tạo khi chạy --large.",
+      "onlyWithLargeFlag": true,
+      "video": { "codec": "h264", "width": 1920, "height": 1080, "fps": "24000/1001", "fpsKind": "cfr", "pixFmt": "yuv420p", "hdr": "sdr" },
+      "audio": [{ "codec": "aac", "channels": 2 }],
+      "subtitles": []
+    }
+  ]
+}

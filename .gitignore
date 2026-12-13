@@ -27,6 +27,7 @@ coverage/
 
 # Media test files
 tools/out/
+testdata/media/out/
 *.mp4
 *.mkv
 *.webm

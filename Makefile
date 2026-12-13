@@ -8,7 +8,7 @@ SLN := Beko.slnx
 	ci ci-media ci-server ci-web \
 	test test-media test-server test-web \
 	build build-media build-server build-web \
-	format up down smoke
+	format up down smoke testdata testdata-verify
 
 help: ## Liệt kê lệnh
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
@@ -75,3 +75,9 @@ down: ## docker compose down (giữ volume)
 
 smoke: ## Kiểm web → coordinator → media server khi đang chạy (dev hoặc up)
 	scripts/dev-smoke.sh
+
+testdata: ## Tạo bộ file test dùng chung vào testdata/media/out (cần ffmpeg, ffprobe)
+	scripts/test-media.sh
+
+testdata-verify: ## Kiểm đáp án của bộ file test đã tạo
+	scripts/test-media.sh --verify
