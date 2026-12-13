@@ -46,12 +46,14 @@ Tự quyết trước, chỉ hỏi domain expert khi thật cần. Quy tắc đ�
 server/   Coordinator ASP.NET Core (chưa có)
 media/    Media server Go + Pion (chưa có)
 web/      React + Vite + TS
-docs/     product/ (quyết định nghiệp vụ), research/, process/; adr/ khi có ADR đầu tiên; scenarios.md
+docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/; scenarios.md
 .github/  CI (web-ci.yml), template issue (epic, user story, issue nghiên cứu)
 CONTEXT.md  glossary
 ```
 
-Ranh giới giữa các service do issue nghiên cứu "Ranh giới service C# / Go / web" quyết và ghi thành ADR. Khi `server/`
+Ranh giới giữa các service: [ADR 0001](docs/adr/0001-coordinator-owns-room-state.md). Coordinator giữ mọi state của
+Room và playhead; trình duyệt chỉ nói với coordinator qua SignalR; coordinator gọi media server qua HTTP nội bộ `/v1`.
+Contract phác thảo ở [`docs/research/service-boundary.md`](docs/research/service-boundary.md). Khi `server/`
 và `media/` được dựng, cập nhật mục này và mục Lệnh.
 
 ## Git
