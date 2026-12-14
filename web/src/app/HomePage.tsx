@@ -1,4 +1,5 @@
-import { Badge, Button, Card, Flex, Layout, Typography } from "antd";
+import { Badge, Button, Card, Flex, Layout, Space, Typography } from "antd";
+import { Link } from "react-router";
 
 import { ServiceStatusCard } from "~/modules/status/components/ServiceStatusCard";
 import { syncColors } from "~/shared/theme/tokens";
@@ -26,9 +27,16 @@ export function HomePage() {
             </Flex>
           </Card>
           <ServiceStatusCard />
-          <Button type="primary" size="large" style={{ alignSelf: "flex-start" }}>
-            Tạo phòng
-          </Button>
+          <Space wrap>
+            <Button type="primary" size="large">
+              Tạo phòng
+            </Button>
+            <Link to="/away">
+              <Button size="large" data-testid="nav-away-link">
+                Chế độ ẩn tab (Away)
+              </Button>
+            </Link>
+          </Space>
         </Flex>
       </Layout.Content>
     </Layout>
