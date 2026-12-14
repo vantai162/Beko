@@ -1,4 +1,5 @@
-import { Badge, Button, Card, Flex, Layout, Typography } from "antd";
+import { Badge, Button, Card, Flex, Layout, Space, Typography } from "antd";
+import { Link } from "react-router";
 
 import { CreateRoomModal } from "~/modules/room/components/CreateRoomModal";
 import { InstanceRoomsCard } from "~/modules/room/components/InstanceRoomsCard";
@@ -32,9 +33,16 @@ export function HomePage() {
           </Card>
           <ServiceStatusCard />
           <InstanceRoomsCard state={state} onOpenCreate={openCreateModal} onForgetAdmin={forgetAdminAccess} />
-          <Button type="primary" size="large" onClick={openCreateModal} style={{ alignSelf: "flex-start" }}>
-            Tạo phòng
-          </Button>
+          <Space wrap>
+            <Button type="primary" size="large" onClick={openCreateModal}>
+              Tạo phòng
+            </Button>
+            <Link to="/away">
+              <Button size="large" data-testid="nav-away-link">
+                Chế độ ẩn tab (Away)
+              </Button>
+            </Link>
+          </Space>
           <CreateRoomModal
             open={modalOpen}
             state={state}

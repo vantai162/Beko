@@ -6,7 +6,7 @@ SLN := Beko.slnx
 .DEFAULT_GOAL := help
 .PHONY: help install dev run-media run-server run-web \
 	ci ci-media ci-server ci-web \
-	test test-media test-server test-web \
+	test test-media test-server test-web test-e2e \
 	build build-media build-server build-web \
 	format up down smoke testdata testdata-verify
 
@@ -50,6 +50,9 @@ test-server:
 
 test-web:
 	cd web && npm run test
+
+test-e2e: ## E2E Away trên Chrome/Edge thật (cần npm run build trước)
+	cd web && npm run test:e2e
 
 build: build-media build-server build-web ## Build cả ba
 
