@@ -1,0 +1,44 @@
+using System.Globalization;
+using Beko.Server.Contracts;
+using Beko.Server.Services;
+using Microsoft.AspNetCore.Mvc;
+
+namespace Beko.Server.Controllers;
+
+[ApiController]
+[Route("api/rooms")]
+public sealed class RoomsController(InstanceCoordinatorService coordinator) : ControllerBase
+{
+    [HttpPost]
+    public ActionResult<CreateRoomResponse> Create([FromBody] CreateRoomRequest request)
+    {
+        var adminToken = Request.Headers[InstanceController.AdminTokenHeaderName].FirstOrDefault();
+        var callerIp = HttpContext.Connection.RemoteIpAddress;
+        var callerKey = callerIp is null
+            ? "local"
+            : (callerIp.IsIPv4MappedToIPv6 ? callerIp.MapToIPv4() : callerIp).ToString();
+
+        var result = coordinator.CreateRoom(callerKey, request, adminToken);
+        if (result.Payload is not null)
+        {
+            return Created($"/api/rooms/{result.Payload.Room.InviteCode}", result.Payload);
+        }
+
+        if (result.HttpStatusCode == StatusCodes.Status429TooManyRequests && result.Error?.RetryAfterMs is long retryMs)
+        {
+            var retrySeconds = Math.Max(1, (long)Math.Ceiling(retryMs / 1000.0));
+            Response.Headers.RetryAfter = retrySeconds.ToString(CultureInfo.InvariantCulture);
+        }
+
+        return StatusCode(result.HttpStatusCode, result.Error);
+    }
+
+    [HttpGet("{inviteCode}")]
+    public ActionResult<RoomInfo> GetByInviteCode(string inviteCode)
+    {
+        var room = coordinator.FindRoomByInviteCode(inviteCode);
+        return room is null
+            ? NotFound(new ApiErrorResponse("room_not_found", "Room không tồn tại hoặc đã hết hạn."))
+            : Ok(room);
+    }
+}

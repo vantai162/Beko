@@ -1,0 +1,400 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using Beko.Server.Contracts;
+using Beko.Server.Domain;
+
+namespace Beko.Server.Services;
+
+public sealed record CreateRoomOperationResult(
+    int HttpStatusCode,
+    CreateRoomResponse? Payload,
+    ApiErrorResponse? Error);
+
+public sealed record StreamAllocationOperationResult(
+    bool Succeeded,
+    int HttpStatusCode,
+    RoomInfo? Room,
+    ApiErrorResponse? Error);
+
+public sealed class InstanceCoordinatorService
+{
+    private readonly Lock _gate = new();
+    private readonly TimeProvider _clock;
+    private readonly string _configuredAdminPassword;
+    private readonly QualityCeilingSpec _instanceCeiling;
+    private readonly int _maxConcurrentRooms;
+    private readonly AdminAttemptTracker _attemptTracker;
+    private readonly List<MutableRoomState> _rooms = [];
+
+    private sealed class MutableRoomState
+    {
+        public required string RoomId { get; init; }
+        public required string InviteCode { get; init; }
+        public required string Name { get; set; }
+        public required string HostViewerId { get; set; }
+        public required string HostToken { get; init; }
+        public required string HostDisplayName { get; set; }
+        public required RoomQualityCeiling Ceiling { get; init; }
+        public required long CreatedAtMs { get; init; }
+        public double ReservedUploadMbps { get; init; }
+        public double AllocatedStreamUploadMbps { get; set; }
+        public int UsedEncodeSlots { get; set; }
+        public double TotalCommittedUploadMbps => Math.Max(ReservedUploadMbps, AllocatedStreamUploadMbps);
+    }
+
+    public InstanceCoordinatorService(IConfiguration configuration, TimeProvider clock)
+    {
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(clock);
+
+        _clock = clock;
+        _configuredAdminPassword = configuration["BEKO_ADMIN_PASSWORD"] ?? string.Empty;
+
+        _instanceCeiling = new QualityCeilingSpec(
+            MaxHeight: ReadPositiveInt(configuration, "BEKO_MAX_HEIGHT", InstanceDefaults.DefaultMaxHeight),
+            MaxFps: ReadPositiveInt(configuration, "BEKO_MAX_FPS", InstanceDefaults.DefaultMaxFps),
+            MaxConcurrentEncodeSlots: ReadPositiveInt(
+                configuration,
+                "BEKO_MAX_ENCODE_SLOTS",
+                InstanceDefaults.DefaultMaxConcurrentEncodeSlots),
+            TotalUploadMbps: ReadPositiveDouble(
+                configuration,
+                "BEKO_SERVER_UPLOAD_MBPS",
+                InstanceDefaults.DefaultTotalUploadMbps),
+            AllowPreEncode: ReadBool(configuration, "BEKO_ALLOW_PRE_ENCODE", defaultValue: true));
+
+        _maxConcurrentRooms = ReadPositiveInt(configuration, "BEKO_MAX_ROOMS", InstanceDefaults.DefaultMaxConcurrentRooms);
+        var maxFailed = ReadPositiveInt(configuration, "BEKO_ADMIN_MAX_ATTEMPTS", InstanceDefaults.AdminMaxFailedAttempts);
+        var windowMs = ReadPositiveLong(configuration, "BEKO_ADMIN_WINDOW_MS", InstanceDefaults.AdminFailureWindowMs);
+        var lockoutMs = ReadPositiveLong(configuration, "BEKO_ADMIN_LOCKOUT_MS", InstanceDefaults.AdminLockoutDurationMs);
+        _attemptTracker = new AdminAttemptTracker(maxFailed, windowMs, lockoutMs);
+    }
+
+    public InstanceOverview GetOverview()
+    {
+        lock (_gate)
+        {
+            var usage = ComputeUsageLocked();
+            var summaries = _rooms
+                .Select(r => new ActiveRoomSummary(
+                    r.RoomId,
+                    r.Name,
+                    r.HostDisplayName,
+                    r.Ceiling,
+                    r.TotalCommittedUploadMbps,
+                    r.UsedEncodeSlots,
+                    r.CreatedAtMs))
+                .ToArray();
+
+            return new InstanceOverview(
+                AdminPasswordConfigured: !string.IsNullOrEmpty(_configuredAdminPassword),
+                Ceiling: _instanceCeiling,
+                Usage: usage,
+                AuthPolicy: new AdminAuthPolicySpec(
+                    InstanceDefaults.AdminMaxFailedAttempts,
+                    InstanceDefaults.AdminFailureWindowMs,
+                    InstanceDefaults.AdminLockoutDurationMs),
+                Rooms: summaries);
+        }
+    }
+
+    public AdminSessionStatus VerifyAdminSessionToken(string? adminToken)
+    {
+        if (string.IsNullOrEmpty(_configuredAdminPassword))
+        {
+            return new AdminSessionStatus(false, null, "Instance chưa cấu hình BEKO_ADMIN_PASSWORD.");
+        }
+
+        var nowMs = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        if (AdminPasswordPolicy.TryVerifyToken(adminToken, _configuredAdminPassword, nowMs, out var expiresAtMs))
+        {
+            return new AdminSessionStatus(true, expiresAtMs, null);
+        }
+
+        return new AdminSessionStatus(false, null, "Quyền admin đã lưu không hợp lệ hoặc đã hết hạn.");
+    }
+
+    public CreateRoomOperationResult CreateRoom(string callerKey, CreateRoomRequest request, string? adminTokenFromHeader)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrEmpty(_configuredAdminPassword))
+        {
+            return new CreateRoomOperationResult(
+                StatusCodes.Status503ServiceUnavailable,
+                null,
+                new ApiErrorResponse(
+                    "admin_password_not_configured",
+                    "Instance chưa cấu hình BEKO_ADMIN_PASSWORD; không thể tạo Room."));
+        }
+
+        var normalizedCaller = string.IsNullOrWhiteSpace(callerKey) ? "unknown" : callerKey;
+        var nowMs = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+
+        lock (_gate)
+        {
+            var hasPasswordInput = !string.IsNullOrEmpty(request.AdminPassword);
+            long existingExpiryMs = 0;
+            var tokenValid = !hasPasswordInput && AdminPasswordPolicy.TryVerifyToken(
+                adminTokenFromHeader,
+                _configuredAdminPassword,
+                nowMs,
+                out existingExpiryMs);
+            var passwordValid = hasPasswordInput &&
+                                AdminPasswordPolicy.VerifyPassword(request.AdminPassword, _configuredAdminPassword);
+
+            var authOutcome = _attemptTracker.EvaluateAttempt(normalizedCaller, tokenValid || passwordValid, nowMs);
+            if (!authOutcome.Succeeded)
+            {
+                var statusCode = string.Equals(authOutcome.Code, "admin_rate_limited", StringComparison.Ordinal)
+                    ? StatusCodes.Status429TooManyRequests
+                    : StatusCodes.Status401Unauthorized;
+                var code = !hasPasswordInput && !string.IsNullOrWhiteSpace(adminTokenFromHeader) &&
+                           statusCode == StatusCodes.Status401Unauthorized
+                    ? "invalid_admin_token"
+                    : authOutcome.Code;
+                return new CreateRoomOperationResult(
+                    statusCode,
+                    null,
+                    new ApiErrorResponse(
+                        code,
+                        authOutcome.Message,
+                        authOutcome.RemainingAttempts,
+                        authOutcome.LockedUntilMs,
+                        authOutcome.RetryAfterMs));
+            }
+
+            var ceilingResult = InstanceQualityPolicy.ResolveRoomCeiling(
+                _instanceCeiling,
+                request.MaxHeight,
+                request.MaxFps,
+                request.ReservedUploadMbps);
+            if (!ceilingResult.Succeeded || ceilingResult.RoomCeiling is null)
+            {
+                return new CreateRoomOperationResult(
+                    StatusCodes.Status400BadRequest,
+                    null,
+                    new ApiErrorResponse(
+                        ceilingResult.ErrorCode ?? "invalid_request",
+                        ceilingResult.ErrorMessage ?? "Yêu cầu Quality Ceiling không hợp lệ."));
+            }
+
+            var usage = ComputeUsageLocked();
+            var admission = InstanceQualityPolicy.CanCreateRoom(
+                _instanceCeiling,
+                _maxConcurrentRooms,
+                usage.ActiveRoomCount,
+                usage.UsedUploadMbps,
+                ceilingResult.RoomCeiling.ReservedUploadMbps);
+            if (!admission.Allowed)
+            {
+                return new CreateRoomOperationResult(
+                    StatusCodes.Status409Conflict,
+                    null,
+                    new ApiErrorResponse(
+                        admission.ErrorCode ?? "instance_capacity_exceeded",
+                        admission.ErrorMessage ?? "Instance không đủ tài nguyên để mở thêm Room."));
+            }
+
+            var roomId = CreateRandomToken(12);
+            var inviteCode = CreateRandomToken(16);
+            var hostViewerId = $"v-{CreateRandomToken(8)}";
+            var hostToken = string.IsNullOrWhiteSpace(request.HostToken)
+                ? CreateRandomToken(24)
+                : request.HostToken.Trim();
+            var hostDisplayName = string.IsNullOrWhiteSpace(request.HostDisplayName)
+                ? "Host"
+                : request.HostDisplayName.Trim();
+            var roomName = string.IsNullOrWhiteSpace(request.RoomName)
+                ? $"Room {_rooms.Count + 1}"
+                : request.RoomName.Trim();
+
+            var roomState = new MutableRoomState
+            {
+                RoomId = roomId,
+                InviteCode = inviteCode,
+                Name = roomName,
+                HostViewerId = hostViewerId,
+                HostToken = hostToken,
+                HostDisplayName = hostDisplayName,
+                Ceiling = ceilingResult.RoomCeiling,
+                CreatedAtMs = nowMs,
+                ReservedUploadMbps = ceilingResult.RoomCeiling.ReservedUploadMbps,
+            };
+            _rooms.Add(roomState);
+
+            AdminSessionTicket? sessionTicket = null;
+            if (request.RememberAdmin)
+            {
+                if (tokenValid && !string.IsNullOrWhiteSpace(adminTokenFromHeader))
+                {
+                    sessionTicket = new AdminSessionTicket(adminTokenFromHeader, existingExpiryMs);
+                }
+                else
+                {
+                    var issued = AdminPasswordPolicy.IssueToken(_configuredAdminPassword, nowMs);
+                    sessionTicket = new AdminSessionTicket(issued.Token, issued.ExpiresAtMs);
+                }
+            }
+
+            return new CreateRoomOperationResult(
+                StatusCodes.Status201Created,
+                new CreateRoomResponse(ToRoomInfo(roomState), hostToken, sessionTicket),
+                null);
+        }
+    }
+
+    public StreamAllocationOperationResult AllocateRoomResources(
+        string roomId,
+        double additionalUploadMbps,
+        int additionalEncodeSlots)
+    {
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (room is null)
+            {
+                return new StreamAllocationOperationResult(
+                    false,
+                    StatusCodes.Status404NotFound,
+                    null,
+                    new ApiErrorResponse("room_not_found", $"Không tìm thấy Room '{roomId}'."));
+            }
+
+            var usage = ComputeUsageLocked();
+            var previousRoomCommitment = room.TotalCommittedUploadMbps;
+            var projectedRoomUpload = room.AllocatedStreamUploadMbps + additionalUploadMbps;
+            var newRoomCommitment = Math.Max(room.ReservedUploadMbps, projectedRoomUpload);
+            var deltaUpload = Math.Max(0, newRoomCommitment - previousRoomCommitment);
+
+            var admission = InstanceQualityPolicy.CanAllocateStreamResources(
+                _instanceCeiling,
+                usage.UsedUploadMbps,
+                usage.UsedEncodeSlots,
+                deltaUpload,
+                additionalEncodeSlots);
+            if (!admission.Allowed)
+            {
+                return new StreamAllocationOperationResult(
+                    false,
+                    StatusCodes.Status409Conflict,
+                    null,
+                    new ApiErrorResponse(
+                        admission.ErrorCode ?? "instance_capacity_exceeded",
+                        admission.ErrorMessage ?? "Tài nguyên instance không đủ."));
+            }
+
+            room.AllocatedStreamUploadMbps = projectedRoomUpload;
+            room.UsedEncodeSlots += additionalEncodeSlots;
+            return new StreamAllocationOperationResult(true, StatusCodes.Status200OK, ToRoomInfo(room), null);
+        }
+    }
+
+    public bool ReleaseRoomResources(string roomId, double uploadMbps, int encodeSlots)
+    {
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (room is null)
+            {
+                return false;
+            }
+
+            room.AllocatedStreamUploadMbps = Math.Max(0, room.AllocatedStreamUploadMbps - Math.Max(0, uploadMbps));
+            room.UsedEncodeSlots = Math.Max(0, room.UsedEncodeSlots - Math.Max(0, encodeSlots));
+            return true;
+        }
+    }
+
+    public bool CloseRoom(string roomId)
+    {
+        lock (_gate)
+        {
+            var idx = _rooms.FindIndex(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            _rooms.RemoveAt(idx);
+            return true;
+        }
+    }
+
+    public RoomInfo? FindRoomByInviteCode(string inviteCode)
+    {
+        if (string.IsNullOrWhiteSpace(inviteCode))
+        {
+            return null;
+        }
+
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.InviteCode, inviteCode.Trim(), StringComparison.Ordinal));
+            return room is null ? null : ToRoomInfo(room);
+        }
+    }
+
+    private InstanceUsageSpec ComputeUsageLocked()
+    {
+        var usedUpload = _rooms.Sum(r => r.TotalCommittedUploadMbps);
+        var usedEncodeSlots = _rooms.Sum(r => r.UsedEncodeSlots);
+        return new InstanceUsageSpec(
+            ActiveRoomCount: _rooms.Count,
+            MaxConcurrentRooms: _maxConcurrentRooms,
+            UsedUploadMbps: usedUpload,
+            RemainingUploadMbps: Math.Max(0, _instanceCeiling.TotalUploadMbps - usedUpload),
+            UsedEncodeSlots: usedEncodeSlots,
+            RemainingEncodeSlots: Math.Max(0, _instanceCeiling.MaxConcurrentEncodeSlots - usedEncodeSlots));
+    }
+
+    private static RoomInfo ToRoomInfo(MutableRoomState state) =>
+        new(
+            state.RoomId,
+            state.InviteCode,
+            state.Name,
+            state.HostViewerId,
+            state.HostDisplayName,
+            state.Ceiling,
+            state.TotalCommittedUploadMbps,
+            state.UsedEncodeSlots,
+            state.CreatedAtMs);
+
+    private static string CreateRandomToken(int byteCount) =>
+        Convert.ToBase64String(RandomNumberGenerator.GetBytes(byteCount))
+            .TrimEnd('=')
+            .Replace('+', '-')
+            .Replace('/', '_');
+
+    private static int ReadPositiveInt(IConfiguration config, string key, int defaultValue)
+    {
+        var raw = config[key];
+        return int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : defaultValue;
+    }
+
+    private static long ReadPositiveLong(IConfiguration config, string key, long defaultValue)
+    {
+        var raw = config[key];
+        return long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : defaultValue;
+    }
+
+    private static double ReadPositiveDouble(IConfiguration config, string key, double defaultValue)
+    {
+        var raw = config[key];
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) &&
+               !double.IsNaN(parsed) &&
+               !double.IsInfinity(parsed) &&
+               parsed > 0
+            ? parsed
+            : defaultValue;
+    }
+
+    private static bool ReadBool(IConfiguration config, string key, bool defaultValue)
+    {
+        var raw = config[key];
+        return bool.TryParse(raw, out var parsed) ? parsed : defaultValue;
+    }
+}

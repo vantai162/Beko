@@ -1,9 +1,11 @@
 using Beko.Server.Clients;
 using Beko.Server.Hubs;
+using Beko.Server.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<InstanceCoordinatorService>();
 builder.Services.AddControllers();
 builder.Services.AddSignalR();
 builder.Services.AddHttpClient<MediaServerClient>(http =>

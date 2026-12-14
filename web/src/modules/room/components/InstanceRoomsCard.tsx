@@ -1,0 +1,130 @@
+import { Alert, Button, Card, Descriptions, Flex, Space, Tag, Typography } from "antd";
+
+import type { RoomLobbyState } from "~/modules/room/room.types";
+import { syncColors, tabularNums } from "~/shared/theme/tokens";
+
+type InstanceRoomsCardProps = {
+  state: RoomLobbyState;
+  onOpenCreate: () => void;
+  onForgetAdmin: () => void;
+};
+
+export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin }: InstanceRoomsCardProps) {
+  if (state.loadingOverview) {
+    return <Card size="small" loading title="Instance & Room" />;
+  }
+
+  if (state.overviewError || !state.overview) {
+    return (
+      <Card size="small" title="Instance & Room">
+        <Alert
+          type="warning"
+          showIcon
+          title={state.overviewError ?? "Không đọc được cấu hình instance từ coordinator."}
+        />
+      </Card>
+    );
+  }
+
+  const { overview, rememberedAdmin, lastCreatedRoom } = state;
+
+  return (
+    <Flex vertical gap="small">
+      {lastCreatedRoom && (
+        <Alert
+          type="success"
+          showIcon
+          data-testid="created-room-banner"
+          title={`Đã tạo ${lastCreatedRoom.room.name} · Host: ${lastCreatedRoom.room.hostDisplayName}`}
+          description={
+            <Space vertical size={2}>
+              <Typography.Text>
+                Mã mời Room:{" "}
+                <Typography.Text code copyable data-testid="created-invite-code">
+                  {lastCreatedRoom.room.inviteCode}
+                </Typography.Text>
+              </Typography.Text>
+              <Typography.Text type="secondary" style={tabularNums}>
+                Trần Room: {lastCreatedRoom.room.ceiling.maxHeight}p · {lastCreatedRoom.room.ceiling.maxFps} fps · giữ
+                chỗ {lastCreatedRoom.room.ceiling.reservedUploadMbps} Mbit/s
+              </Typography.Text>
+            </Space>
+          }
+        />
+      )}
+
+      <Card
+        size="small"
+        title="Instance · Quality Ceiling & Upload dùng chung"
+        extra={
+          <Space size="small">
+            {rememberedAdmin ? (
+              <Button size="small" onClick={onForgetAdmin} data-testid="forget-admin-btn">
+                Xoá quyền admin đã nhớ
+              </Button>
+            ) : (
+              <Tag>Chưa nhớ quyền admin</Tag>
+            )}
+            <Button size="small" type="primary" onClick={onOpenCreate} data-testid="card-create-room-btn">
+              Tạo Room
+            </Button>
+          </Space>
+        }
+      >
+        <Flex vertical gap="small">
+          {!overview.adminPasswordConfigured && (
+            <Alert
+              type="warning"
+              showIcon
+              title="BEKO_ADMIN_PASSWORD chưa được đặt trên coordinator"
+              description="Không thể tạo Room cho tới khi người quản trị đặt BEKO_ADMIN_PASSWORD qua biến môi trường."
+            />
+          )}
+
+          <Descriptions size="small" column={2}>
+            <Descriptions.Item label="Quality Ceiling instance">
+              <Typography.Text style={tabularNums} data-testid="instance-ceiling-spec">
+                {overview.ceiling.maxHeight}p · {overview.ceiling.maxFps} fps
+              </Typography.Text>
+            </Descriptions.Item>
+            <Descriptions.Item label="Upload server dùng chung">
+              <Typography.Text style={tabularNums} data-testid="instance-upload-usage">
+                {overview.usage.usedUploadMbps.toFixed(1)} / {overview.ceiling.totalUploadMbps.toFixed(1)} Mbit/s
+              </Typography.Text>
+            </Descriptions.Item>
+            <Descriptions.Item label="Room đang chạy">
+              <Typography.Text style={tabularNums} data-testid="instance-room-count">
+                {overview.usage.activeRoomCount} / {overview.usage.maxConcurrentRooms}
+              </Typography.Text>
+            </Descriptions.Item>
+            <Descriptions.Item label="Luồng mã hoá lại">
+              <Typography.Text style={tabularNums}>
+                {overview.usage.usedEncodeSlots} / {overview.ceiling.maxConcurrentEncodeSlots}
+              </Typography.Text>
+            </Descriptions.Item>
+          </Descriptions>
+
+          {overview.rooms.length === 0 ? (
+            <Typography.Text type="secondary">Chưa có Room nào đang chạy trên instance này.</Typography.Text>
+          ) : (
+            <Flex vertical gap="small" data-testid="active-rooms-list">
+              {overview.rooms.map((room) => (
+                <Card key={room.roomId} size="small">
+                  <Flex justify="space-between" align="center" wrap gap="small">
+                    <Space size="small">
+                      <Tag color={syncColors.ok}>Host: {room.hostDisplayName}</Tag>
+                      <Typography.Text strong>{room.name}</Typography.Text>
+                    </Space>
+                    <Typography.Text type="secondary" style={tabularNums}>
+                      {room.ceiling.maxHeight}p · {room.ceiling.maxFps} fps · {room.usedUploadMbps.toFixed(1)} Mbit/s
+                    </Typography.Text>
+                  </Flex>
+                </Card>
+              ))}
+            </Flex>
+          )}
+        </Flex>
+      </Card>
+    </Flex>
+  );
+}
