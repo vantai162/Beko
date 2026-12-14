@@ -1,0 +1,203 @@
+import { App } from "antd";
+import { useCallback, useEffect, useState } from "react";
+
+import {
+  clearRememberedAdminSession,
+  loadRememberedAdminSession,
+  loadViewerIdentity,
+  saveRememberedAdminSession,
+  saveViewerIdentity,
+} from "~/lib/adminAuth";
+import {
+  ADMIN_TOKEN_HEADER,
+  api,
+  type AdminSessionStatus,
+  type ApiErrorResponse,
+  type CreateRoomRequest,
+  type CreateRoomResponse,
+  type InstanceOverview,
+} from "~/lib/contracts";
+import type { CreateRoomFormInput, RoomLobbyState } from "~/modules/room/room.types";
+
+export function useRoomLobby(now: () => number = Date.now): {
+  state: RoomLobbyState;
+  modalOpen: boolean;
+  openCreateModal: () => void;
+  closeCreateModal: () => void;
+  refreshOverview: () => Promise<void>;
+  submitCreateRoom: (input: CreateRoomFormInput) => Promise<void>;
+  forgetAdminAccess: () => void;
+} {
+  const { message } = App.useApp();
+  const [modalOpen, setModalOpen] = useState(false);
+  const [state, setState] = useState<RoomLobbyState>(() => {
+    const remembered = loadRememberedAdminSession(now());
+    const identity = loadViewerIdentity();
+    return {
+      overview: null,
+      loadingOverview: true,
+      overviewError: null,
+      rememberedAdmin: remembered,
+      initialHostDisplayName: identity.displayName,
+      creating: false,
+      createError: null,
+      lastCreatedRoom: null,
+    };
+  });
+
+  const refreshOverview = useCallback(async () => {
+    try {
+      const response = await fetch(api.instance);
+      if (!response.ok) {
+        throw new Error(`Coordinator trả HTTP ${response.status}`);
+      }
+      const overview = (await response.json()) as InstanceOverview;
+      const storedToken = loadRememberedAdminSession(now());
+      let validSession = storedToken;
+
+      if (storedToken) {
+        const verifyRes = await fetch(api.adminSession, {
+          headers: { [ADMIN_TOKEN_HEADER]: storedToken.token },
+        });
+        if (!verifyRes.ok) {
+          clearRememberedAdminSession();
+          validSession = null;
+        } else {
+          const verified = (await verifyRes.json()) as AdminSessionStatus;
+          if (!verified.valid) {
+            clearRememberedAdminSession();
+            validSession = null;
+          }
+        }
+      }
+
+      setState((prev) => ({
+        ...prev,
+        overview,
+        loadingOverview: false,
+        overviewError: null,
+        rememberedAdmin: validSession,
+      }));
+    } catch (error) {
+      setState((prev) => ({
+        ...prev,
+        loadingOverview: false,
+        overviewError: error instanceof Error ? error.message : String(error),
+      }));
+    }
+  }, [now]);
+
+  useEffect(() => {
+    void refreshOverview();
+  }, [refreshOverview]);
+
+  const openCreateModal = useCallback(() => {
+    setState((prev) => ({ ...prev, createError: null }));
+    setModalOpen(true);
+  }, []);
+
+  const closeCreateModal = useCallback(() => {
+    setModalOpen(false);
+  }, []);
+
+  const forgetAdminAccess = useCallback(() => {
+    clearRememberedAdminSession();
+    setState((prev) => ({ ...prev, rememberedAdmin: null }));
+    message.info("Đã xoá quyền admin đã nhớ khỏi trình duyệt.");
+  }, [message]);
+
+  const submitCreateRoom = useCallback(
+    async (input: CreateRoomFormInput) => {
+      setState((prev) => ({ ...prev, creating: true, createError: null }));
+      const identity = loadViewerIdentity();
+      const storedSession = loadRememberedAdminSession(now());
+      const usingSavedToken = storedSession !== null && input.adminPassword.length === 0;
+
+      const payload: CreateRoomRequest = {
+        adminPassword: input.adminPassword.length > 0 ? input.adminPassword : null,
+        roomName: input.roomName.trim() || null,
+        hostDisplayName: input.hostDisplayName.trim() || null,
+        hostToken: identity.viewerToken,
+        rememberAdmin: input.rememberAdmin,
+        maxHeight: input.maxHeight,
+        maxFps: input.maxFps,
+        reservedUploadMbps: input.reservedUploadMbps,
+      };
+
+      try {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+        };
+        if (usingSavedToken && storedSession) {
+          headers[ADMIN_TOKEN_HEADER] = storedSession.token;
+        }
+
+        const res = await fetch(api.rooms, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        });
+
+        if (!res.ok) {
+          const errBody = (await res.json().catch(() => null)) as ApiErrorResponse | null;
+          if (res.status === 401 && usingSavedToken) {
+            clearRememberedAdminSession();
+          }
+          setState((prev) => ({
+            ...prev,
+            creating: false,
+            rememberedAdmin: res.status === 401 && usingSavedToken ? null : prev.rememberedAdmin,
+            createError: errBody ?? {
+              code: `http_${res.status}`,
+              message: `Không thể tạo Room (HTTP ${res.status}).`,
+              remainingAttempts: null,
+              lockedUntilMs: null,
+              retryAfterMs: null,
+            },
+          }));
+          return;
+        }
+
+        const created = (await res.json()) as CreateRoomResponse;
+        saveViewerIdentity(created.hostToken, created.room.hostDisplayName);
+        if (input.rememberAdmin && created.adminSession) {
+          saveRememberedAdminSession(created.adminSession);
+        }
+
+        setState((prev) => ({
+          ...prev,
+          creating: false,
+          createError: null,
+          lastCreatedRoom: created,
+          rememberedAdmin: input.rememberAdmin ? (created.adminSession ?? prev.rememberedAdmin) : prev.rememberedAdmin,
+        }));
+        setModalOpen(false);
+        message.success(`Đã tạo ${created.room.name}; bạn là Host (${created.room.hostDisplayName}).`);
+        await refreshOverview();
+      } catch (error) {
+        setState((prev) => ({
+          ...prev,
+          creating: false,
+          createError: {
+            code: "network_error",
+            message: error instanceof Error ? error.message : String(error),
+            remainingAttempts: null,
+            lockedUntilMs: null,
+            retryAfterMs: null,
+          },
+        }));
+      }
+    },
+    [message, now, refreshOverview],
+  );
+
+  return {
+    state,
+    modalOpen,
+    openCreateModal,
+    closeCreateModal,
+    refreshOverview,
+    submitCreateRoom,
+    forgetAdminAccess,
+  };
+}

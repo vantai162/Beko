@@ -1,10 +1,15 @@
 import { Badge, Button, Card, Flex, Layout, Space, Typography } from "antd";
 import { Link } from "react-router";
 
+import { CreateRoomModal } from "~/modules/room/components/CreateRoomModal";
+import { InstanceRoomsCard } from "~/modules/room/components/InstanceRoomsCard";
+import { useRoomLobby } from "~/modules/room/room.hooks";
 import { ServiceStatusCard } from "~/modules/status/components/ServiceStatusCard";
 import { syncColors } from "~/shared/theme/tokens";
 
 export function HomePage() {
+  const { state, modalOpen, openCreateModal, closeCreateModal, submitCreateRoom, forgetAdminAccess } = useRoomLobby();
+
   return (
     <Layout style={{ minHeight: "100vh" }}>
       <Layout.Content>
@@ -12,7 +17,7 @@ export function HomePage() {
           vertical
           justify="center"
           gap="large"
-          style={{ maxWidth: 560, minHeight: "100vh", margin: "0 auto", padding: 24 }}
+          style={{ maxWidth: 640, minHeight: "100vh", margin: "0 auto", padding: 24 }}
         >
           <Typography.Text strong type="secondary">
             BEKO
@@ -27,8 +32,9 @@ export function HomePage() {
             </Flex>
           </Card>
           <ServiceStatusCard />
+          <InstanceRoomsCard state={state} onOpenCreate={openCreateModal} onForgetAdmin={forgetAdminAccess} />
           <Space wrap>
-            <Button type="primary" size="large">
+            <Button type="primary" size="large" onClick={openCreateModal}>
               Tạo phòng
             </Button>
             <Link to="/away">
@@ -37,6 +43,13 @@ export function HomePage() {
               </Button>
             </Link>
           </Space>
+          <CreateRoomModal
+            open={modalOpen}
+            state={state}
+            onCancel={closeCreateModal}
+            onForgetAdmin={forgetAdminAccess}
+            onSubmit={submitCreateRoom}
+          />
         </Flex>
       </Layout.Content>
     </Layout>
