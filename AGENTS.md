@@ -257,6 +257,7 @@ cd web && npm install            # Node 22+
 cd web && npm run dev            # Vite ở :5173, proxy /api và /hubs tới coordinator (BEKO_SERVER_URL, mặc định :5080)
 cd web && npm run ci             # format:check + lint + type-check + test; chạy trước khi xin commit
 cd web && npm run build          # build production vào web/dist
+cd web && npm run test:e2e       # E2E Away trên Chrome/Edge thật (sau npm run build)
 
 cd server && dotnet test Beko.slnx                              # .NET 10 SDK
 cd server && dotnet format Beko.slnx --verify-no-changes        # format; build bật TreatWarningsAsErrors
