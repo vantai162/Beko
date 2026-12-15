@@ -1,0 +1,4 @@
+# Migration do `dotnet ef migrations add` sinh ra: không sửa tay, không chạy analyzer. Đặt ở đây chứ không ở
+# .editorconfig gốc vì Docker build chỉ copy server/ (compose.yaml: build ./server).
+[*.cs]
+generated_code = true
