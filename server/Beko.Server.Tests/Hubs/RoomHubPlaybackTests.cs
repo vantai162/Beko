@@ -33,8 +33,8 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         guest.On<PlaybackCommand>(RoomHubEvents.PlaybackCommand, c => guestGot.TrySetResult(c));
         await host.StartAsync(ct);
         await guest.StartAsync(ct);
-        await host.InvokeAsync<RoomSnapshot>("JoinRoom", inviteCode, "Host", ct);
-        await guest.InvokeAsync<RoomSnapshot>("JoinRoom", inviteCode, "Khách", ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", inviteCode, "Host", null, ct);
+        await guest.InvokeAsync<RoomSnapshot>("JoinRoom", inviteCode, "Khách", null, ct);
 
         var sentAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         await host.InvokeAsync("Play", ct);
@@ -54,7 +54,7 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         await connection.StartAsync(ct);
 
         var error = await Assert.ThrowsAsync<HubException>(() =>
-            connection.InvokeAsync<RoomSnapshot>("JoinRoom", "nope", "An", ct));
+            connection.InvokeAsync<RoomSnapshot>("JoinRoom", "nope", "An", null, ct));
         Assert.Contains("room_not_found", error.Message, StringComparison.Ordinal);
     }
 

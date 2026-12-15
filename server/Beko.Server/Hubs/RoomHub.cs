@@ -13,9 +13,9 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
         return new ClockPong(clientSendMs, receivedMs, EpochMs.Precise(clock.GetUtcNow()));
     }
 
-    public async Task<RoomSnapshot> JoinRoom(string inviteCode, string? displayName)
+    public async Task<RoomSnapshot> JoinRoom(string inviteCode, string? displayName, string? viewerToken)
     {
-        var snapshot = playback.Join(Context.ConnectionId, inviteCode, displayName)
+        var snapshot = playback.Join(Context.ConnectionId, inviteCode, displayName, viewerToken)
                        ?? throw new HubException("room_not_found");
         await Groups.AddToGroupAsync(Context.ConnectionId, snapshot.RoomId);
         return snapshot;

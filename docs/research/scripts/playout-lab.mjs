@@ -180,24 +180,40 @@ const VIEWERS = [
 ];
 
 async function createRoom() {
-  const response = await fetch(`http://127.0.0.1:${coordinatorPort}/api/rooms`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ adminPassword: process.env.BEKO_ADMIN_PASSWORD, roomName: "playout-lab", rememberAdmin: true }),
-  });
+  const response = await fetch(
+    `http://127.0.0.1:${coordinatorPort}/api/rooms`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        adminPassword: process.env.BEKO_ADMIN_PASSWORD,
+        roomName: "playout-lab",
+        rememberAdmin: true,
+      }),
+    },
+  );
   if (!response.ok) {
-    throw new Error(`tạo Room lỗi HTTP ${response.status}: ${await response.text()}`);
+    throw new Error(
+      `tạo Room lỗi HTTP ${response.status}: ${await response.text()}`,
+    );
   }
   const created = await response.json();
-  return { invite: created.room.inviteCode, roomId: created.room.roomId, adminToken: created.adminSession.token };
+  return {
+    invite: created.room.inviteCode,
+    roomId: created.room.roomId,
+    adminToken: created.adminSession.token,
+  };
 }
 
 // Timeline telemetry (#20) mà coordinator ghi trong lượt; chờ qua độ trễ tính cửa sổ (SkewWindowLatenessMs = 4 s).
 async function downloadTimeline(room) {
   await sleep(5_000);
-  const response = await fetch(`http://127.0.0.1:${coordinatorPort}/api/rooms/${room.roomId}/telemetry`, {
-    headers: { "X-Beko-Admin-Token": room.adminToken },
-  });
+  const response = await fetch(
+    `http://127.0.0.1:${coordinatorPort}/api/rooms/${room.roomId}/telemetry`,
+    {
+      headers: { "X-Beko-Admin-Token": room.adminToken },
+    },
+  );
   if (!response.ok) {
     throw new Error(`tải timeline lỗi HTTP ${response.status}`);
   }
@@ -260,6 +276,11 @@ if (experiment === "clock") {
         injectMs: String(v.injectMs ?? 0),
         rateBias: String(v.rateBias ?? 1),
         stallMs: String(v.stallMs ?? 0),
+        ...Object.fromEntries(
+          ["joinAtS", "reconnectAtS", "offlineMs"]
+            .filter((k) => v[k] !== undefined)
+            .map((k) => [k, String(v[k])]),
+        ),
         ...(invite
           ? { invite, controller: v.id === viewers[0].id ? "1" : "0" }
           : {}),
@@ -267,7 +288,9 @@ if (experiment === "clock") {
     ),
   );
   if (room && process.env.TIMELINE_OUT) {
-    await import("node:fs/promises").then(async (fs) => fs.writeFile(process.env.TIMELINE_OUT, await downloadTimeline(room)));
+    await import("node:fs/promises").then(async (fs) =>
+      fs.writeFile(process.env.TIMELINE_OUT, await downloadTimeline(room)),
+    );
   }
   if (process.env.RAW_OUT) {
     await import("node:fs/promises").then((fs) =>

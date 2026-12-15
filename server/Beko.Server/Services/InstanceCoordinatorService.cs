@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using Beko.Server.Contracts;
 using Beko.Server.Domain;
 
@@ -317,6 +318,18 @@ public sealed class InstanceCoordinatorService
 
             _rooms.RemoveAt(idx);
             return true;
+        }
+    }
+
+    // Token trình duyệt của Host gửi lúc tạo Room (CreateRoomRequest.HostToken): vào Room bằng token này là Host.
+    public bool IsHostToken(string roomId, string viewerToken)
+    {
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            return room is not null && CryptographicOperations.FixedTimeEquals(
+                Encoding.UTF8.GetBytes(room.HostToken),
+                Encoding.UTF8.GetBytes(viewerToken));
         }
     }
 
