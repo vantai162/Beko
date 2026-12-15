@@ -184,7 +184,7 @@ Client → server (method):
 
 | Method | Tham số | Trả về | Ghi chú |
 |---|---|---|---|
-| `JoinRoom` | `inviteCode, displayName` | `RoomSnapshot` | Gọi cả lúc vào lần đầu và sau reconnect. Dùng mã mời thay `roomId` vì `roomId` hiện công khai trong `GET /api/instance` ([#8](https://github.com/vantai162/Beko/issues/8)); `viewerToken` thêm ở Joining ([#13](https://github.com/vantai162/Beko/issues/13)) |
+| `JoinRoom` | `inviteCode, displayName, viewerToken` | `RoomSnapshot { roomId, name, anchor, seq, viewerId, displayName, isHost, rejoined, viewerToken }` | Gọi cả lúc vào lần đầu và sau reconnect. Dùng mã mời thay `roomId` vì `roomId` hiện công khai trong `GET /api/instance` ([#8](https://github.com/vantai162/Beko/issues/8)). `viewerToken` ([#13](https://github.com/vantai162/Beko/issues/13)): token trình duyệt; token đã vào Room thì giữ `viewerId`, tên, vai trò và `rejoined: true`; token Host lúc tạo Room thì là Host; thiếu hoặc ngắn hơn 16 ký tự thì coordinator cấp token mới trong `viewerToken`. Vào Room không đổi playhead, không phát lệnh |
 | `LeaveRoom` | | | |
 | `ClockPing` | `clientSendMs` | `{ clientSendMs, serverReceiveMs, serverSendMs }` | 4 timestamp kiểu NTP, **số thực ms** (cắt xuống số nguyên làm offset lệch −0,5 ms, [#8](https://github.com/vantai162/Beko/issues/8)); thuật toán ở [client-playback-sync](client-playback-sync.md) |
 | `ReportClock` | `{ offsetMs, rttMs, maxRttMs, sampleCount }` | | Mẫu đã lọc (RTT nhỏ nhất trong 16) và RTT lớn nhất của 16 mẫu gần nhất; coordinator log sai số ±`rttMs/2` và dùng `maxRttMs` để chọn `CommandLeadTime` |

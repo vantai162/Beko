@@ -32,7 +32,7 @@ public sealed class TelemetryControllerTests(BekoAppFactory factory) : IClassFix
             })
             .Build();
         await hub.StartAsync(ct);
-        var snapshot = await hub.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "An", ct);
+        var snapshot = await hub.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "An", null, ct);
         var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         await hub.InvokeAsync("ReportFrameTimings", new[] { new FrameTiming(0, nowMs), new FrameTiming(100, nowMs + 100) }, ct);
         await hub.InvokeAsync("ReportViewerEvent", new ViewerEventReport("stateChanged", nowMs, "away", null, null), ct);

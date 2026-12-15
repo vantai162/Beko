@@ -4,14 +4,16 @@
 # lập mạng, rồi chạy thí nghiệm. Kết quả JSON ghi vào <outdir>.
 # Cần: ffmpeg (libx264, libvpx-vp9, libopus), Chrome, Node 22+, .NET 10 SDK, `npm ci` trong web/.
 # Chế độ có cửa sổ mở tới 5 cửa sổ Chrome nhỏ; đừng che chúng khi đang đo (cửa sổ bị che thì rVFC thưa đi).
-# Dùng: docs/research/scripts/playout-lab.sh <outdir> clock|rate|viewers|controls|hub|all [số-lần=3] [configs]
+# Dùng: docs/research/scripts/playout-lab.sh <outdir> clock|rate|viewers|controls|hub|joining|all [số-lần=3] [configs]
 # hub: lệnh play/pause/seek đi qua coordinator thật (#8, docs/research/client-playback-sync.md mục 5); coordinator phải có
 # BEKO_ADMIN_PASSWORD (script tự đặt khi tự bật coordinator).
+# joining: như hub, nhưng v3 vào Room lúc 15 s khi Room đang phát, v4 mất kết nối từ 22 s tới 26 s (lỡ lệnh seek 25 s)
+# rồi vào lại bằng token (#13).
 # configs: tên cấu hình Drift Correction trong `config_query` bên dưới, cách nhau bằng dấu phẩy.
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-  echo "dùng: $0 <outdir> clock|rate|viewers|controls|hub|all [số-lần=3] [configs]" >&2
+  echo "dùng: $0 <outdir> clock|rate|viewers|controls|hub|joining|all [số-lần=3] [configs]" >&2
   exit 1
 fi
 outdir=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -120,5 +122,17 @@ if [[ $experiment == hub || $experiment == all ]]; then
     node --experimental-strip-types --no-warnings "$scripts/telemetry-vs-lab.mjs" "$outdir/raw-hub-$i.json" \
       "$outdir/timeline-hub-$i.ndjson" >"$outdir/telemetry-vs-lab-$i.json"
     echo "hub $i xong" >&2
+  done
+fi
+if [[ $experiment == joining || $experiment == all ]]; then
+  joining_viewers='[{"id":"v0","video":"/lab/media/playout/original.mp4","profile":"loopback"},
+    {"id":"v1","video":"/lab/media/playout/remux.mp4","profile":"lan","injectMs":12345.6},
+    {"id":"v2","video":"/lab/media/playout/transcode.webm","profile":"wan","injectMs":-52000.3,"rateBias":1.002},
+    {"id":"v3","video":"/lab/media/playout/transcode-gop4.mp4","profile":"wan-asym","injectMs":7777.7,"joinAtS":15},
+    {"id":"v4","video":"/lab/media/playout/original.mp4","profile":"slow4g","injectMs":-1000,"reconnectAtS":22,"offlineMs":4000}]'
+  for i in $(seq 1 "$repeats"); do
+    VIEWERS="$joining_viewers" RAW_OUT="$outdir/raw-joining-$i.json" \
+      run hub "$base" rate "seekMs=250&preroll=1" >"$outdir/joining-$i.json"
+    echo "joining $i xong" >&2
   done
 fi

@@ -14,6 +14,8 @@ public sealed class RoomPlaybackServiceTests
     private readonly TelemetryService _telemetry = new();
     private readonly RoomPlaybackService _playback;
     private readonly string _inviteCode;
+    private readonly string _hostToken;
+    private readonly string _hostViewerId;
 
     public RoomPlaybackServiceTests()
     {
@@ -26,19 +28,21 @@ public sealed class RoomPlaybackServiceTests
             new CreateRoomRequest("test-admin-secret", "Phim tối", "Host", null, false, null, null, null),
             null);
         _inviteCode = created.Payload!.Room.InviteCode;
+        _hostToken = created.Payload.HostToken;
+        _hostViewerId = created.Payload.Room.HostViewerId;
         _playback = new RoomPlaybackService(rooms, _telemetry, _clock, NullLogger<RoomPlaybackService>.Instance);
     }
 
     [Fact]
     public void JoiningUnknownRoomFails()
     {
-        Assert.Null(_playback.Join("c1", "nope", "An"));
+        Assert.Null(_playback.Join("c1", "nope", "An", null));
     }
 
     [Fact]
     public void NewRoomStartsPausedAtZero()
     {
-        var snapshot = _playback.Join("c1", _inviteCode, "An")!;
+        var snapshot = _playback.Join("c1", _inviteCode, "An", null)!;
 
         Assert.Equal(new Anchor(0, StartMs, Playing: false), snapshot.Anchor);
         Assert.Equal("Phim tối", snapshot.Name);
@@ -47,8 +51,8 @@ public sealed class RoomPlaybackServiceTests
     [Fact]
     public void CommandIsScheduledTwiceTheWorstReportedRttAhead()
     {
-        _playback.Join("c1", _inviteCode, "An");
-        _playback.Join("c2", _inviteCode, "Bình");
+        _playback.Join("c1", _inviteCode, "An", null);
+        _playback.Join("c2", _inviteCode, "Bình", null);
         _playback.ReportClock("c1", new ClockReport(0, 4, 12, 16));
         _playback.ReportClock("c2", new ClockReport(0, 150, 395.2, 16));
 
@@ -61,7 +65,7 @@ public sealed class RoomPlaybackServiceTests
     [Fact]
     public void CommandsCarryIncreasingSeqAndIssuer()
     {
-        var viewerId = _playback.Join("c1", _inviteCode, "An")!.ViewerId;
+        var viewerId = _playback.Join("c1", _inviteCode, "An", null)!.ViewerId;
 
         var play = _playback.Play("c1")!.Command;
         _clock.Advance(TimeSpan.FromSeconds(10));
@@ -76,7 +80,7 @@ public sealed class RoomPlaybackServiceTests
     [Fact]
     public void CommandIsNeverScheduledBeforeAPendingOne()
     {
-        _playback.Join("c1", _inviteCode, "An");
+        _playback.Join("c1", _inviteCode, "An", null);
         _playback.ReportClock("c1", new ClockReport(0, 10, 1_000, 16));
         var play = _playback.Play("c1")!.Command;
 
@@ -91,7 +95,7 @@ public sealed class RoomPlaybackServiceTests
     [Fact]
     public void RedundantCommandIsNotBroadcast()
     {
-        _playback.Join("c1", _inviteCode, "An");
+        _playback.Join("c1", _inviteCode, "An", null);
 
         Assert.Null(_playback.Pause("c1"));
     }
@@ -99,11 +103,71 @@ public sealed class RoomPlaybackServiceTests
     [Fact]
     public void LeftViewerNoLongerSlowsCommands()
     {
-        _playback.Join("c1", _inviteCode, "An");
-        _playback.Join("c2", _inviteCode, "Bình");
+        _playback.Join("c1", _inviteCode, "An", null);
+        _playback.Join("c2", _inviteCode, "Bình", null);
         _playback.ReportClock("c2", new ClockReport(0, 150, 1_200, 16));
         _playback.Leave("c2");
 
         Assert.Equal(CommandLead.MinCommandLeadMs, _playback.Play("c1")!.Command.LeadMs);
+    }
+
+    [Fact]
+    public void LateJoinNeverPausesOrMovesTheRoom()
+    {
+        _playback.Join("c1", _inviteCode, "An", null);
+        var play = _playback.Play("c1")!.Command;
+        _clock.Advance(TimeSpan.FromMinutes(5));
+
+        var late = _playback.Join("c2", _inviteCode, "Bình", null)!;
+
+        Assert.Equal(play.Anchor, late.Anchor);
+        Assert.Equal(play.Seq, late.Seq);
+        Assert.False(late.Rejoined);
+        Assert.Null(_playback.Play("c1"));
+    }
+
+    [Fact]
+    public void RejoiningWithTheBrowserTokenKeepsNameAndIdentity()
+    {
+        var first = _playback.Join("c1", _inviteCode, "An", null)!;
+        _playback.Leave("c1");
+
+        var again = _playback.Join("c2", _inviteCode, "Tên khác", first.ViewerToken)!;
+
+        Assert.True(again.Rejoined);
+        Assert.Equal((first.ViewerId, "An", false), (again.ViewerId, again.DisplayName, again.IsHost));
+    }
+
+    [Fact]
+    public void HostTokenFromRoomCreationJoinsAsHost()
+    {
+        var host = _playback.Join("c1", _inviteCode, "Ai đó", _hostToken)!;
+
+        Assert.True(host.IsHost);
+        Assert.Equal((_hostViewerId, "Host"), (host.ViewerId, host.DisplayName));
+    }
+
+    [Fact]
+    public void GuessableTokenIsReplacedByAFreshOne()
+    {
+        var viewer = _playback.Join("c1", _inviteCode, "An", "short")!;
+
+        Assert.NotEqual("short", viewer.ViewerToken);
+        Assert.True(viewer.ViewerToken.Length >= RoomPlaybackService.MinViewerTokenLength);
+        Assert.False(viewer.IsHost);
+    }
+
+    [Fact]
+    public void ReconnectTakesOverTheStaleConnection()
+    {
+        var first = _playback.Join("c1", _inviteCode, "An", null)!;
+        _playback.Join("c2", _inviteCode, "An", first.ViewerToken);
+        _telemetry.Drain(0);
+
+        _playback.Leave("c1");
+
+        Assert.Null(_playback.Play("c1"));
+        Assert.NotNull(_playback.Play("c2"));
+        Assert.DoesNotContain(_telemetry.Drain(0), r => r.Kind == TelemetryKinds.ViewerLeft);
     }
 }

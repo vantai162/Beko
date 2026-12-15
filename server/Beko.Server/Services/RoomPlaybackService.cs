@@ -17,27 +17,44 @@ public sealed partial class RoomPlaybackService(
     private readonly Dictionary<string, RoomState> _rooms = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ViewerConnection> _viewers = new(StringComparer.Ordinal);
 
+    // Token ngắn hơn thì coi như không có và cấp token mới: chặn token đoán được.
+    public const int MinViewerTokenLength = 16;
+    public const int MaxViewerTokenLength = 256;
+
     private sealed class RoomState
     {
         public required Anchor Anchor { get; set; }
         public long Seq { get; set; }
+
+        // Mọi Viewer từng vào Room theo token trình duyệt; còn giữ khi họ mất kết nối để vào lại không thành người mới.
+        public Dictionary<string, RoomMember> Members { get; } = new(StringComparer.Ordinal);
     }
+
+    private sealed record RoomMember(string ViewerId, string DisplayName, bool IsHost);
 
     private sealed class ViewerConnection
     {
         public required string RoomId { get; init; }
-        public required string ViewerId { get; init; }
-        public required string DisplayName { get; init; }
+        public required RoomMember Member { get; init; }
         public double? MaxRttMs { get; set; }
+
+        public string ViewerId => Member.ViewerId;
     }
 
-    public RoomSnapshot? Join(string connectionId, string inviteCode, string? displayName)
+    // Late join và vào lại không đổi playhead của Room và không phát lệnh nào: Room không bao giờ dừng vì người mới vào
+    // (sync-policy.md mục 10). Viewer tự nhập vào bằng Joining phía trình duyệt.
+    public RoomSnapshot? Join(string connectionId, string inviteCode, string? displayName, string? viewerToken)
     {
         var room = rooms.FindRoomByInviteCode(inviteCode);
         if (room is null)
         {
             return null;
         }
+
+        var token = viewerToken?.Trim() is { Length: >= MinViewerTokenLength and <= MaxViewerTokenLength } given
+            ? given
+            : Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+        var isHost = rooms.IsHostToken(room.RoomId, token);
 
         lock (_gate)
         {
@@ -47,20 +64,41 @@ public sealed partial class RoomPlaybackService(
                 _rooms[room.RoomId] = state;
             }
 
-            var viewer = new ViewerConnection
+            var rejoined = state.Members.TryGetValue(token, out var member);
+            if (member is null)
             {
-                RoomId = room.RoomId,
-                ViewerId = $"v-{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}",
-                DisplayName = string.IsNullOrWhiteSpace(displayName) ? "Viewer" : displayName.Trim(),
-            };
-            _viewers[connectionId] = viewer;
+                member = isHost
+                    ? new RoomMember(room.HostViewerId, room.HostDisplayName, IsHost: true)
+                    : new RoomMember(
+                        $"v-{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}",
+                        string.IsNullOrWhiteSpace(displayName) ? "Viewer" : displayName.Trim(),
+                        IsHost: false);
+                state.Members[token] = member;
+            }
+
+            // Kết nối cũ của cùng Viewer (mạng rớt, server chưa thấy) nhường cho kết nối mới.
+            foreach (var stale in _viewers.Where(kv => kv.Value.Member == member).Select(kv => kv.Key).ToList())
+            {
+                _viewers.Remove(stale);
+            }
+
+            _viewers[connectionId] = new ViewerConnection { RoomId = room.RoomId, Member = member };
             telemetry.Record(
                 room.RoomId,
-                viewer.ViewerId,
+                member.ViewerId,
                 NowMs(),
                 TelemetryKinds.ViewerJoined,
-                new { displayName = viewer.DisplayName });
-            return new RoomSnapshot(room.RoomId, room.Name, state.Anchor, state.Seq, viewer.ViewerId);
+                new { displayName = member.DisplayName, isHost = member.IsHost, rejoined });
+            return new RoomSnapshot(
+                room.RoomId,
+                room.Name,
+                state.Anchor,
+                state.Seq,
+                member.ViewerId,
+                member.DisplayName,
+                member.IsHost,
+                rejoined,
+                token);
         }
     }
 
