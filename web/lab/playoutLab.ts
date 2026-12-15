@@ -15,6 +15,7 @@ import {
 import { roomHub, type ClockPong, type PlaybackCommand, type RoomSnapshot } from "~/lib/contracts";
 import { planCommand, runCommand, type CommandClock } from "~/lib/sync/commands";
 import { summarize, type SkewSummary } from "~/lib/skew/skew";
+import { createFrameTimingBatcher, FRAME_TIMING_BATCH_MS } from "~/lib/skew/telemetry";
 import {
   DEFAULT_DRIFT_CORRECTION,
   DRIFT_ERROR_WINDOW_MS,
@@ -352,10 +353,22 @@ async function viewerExperiment() {
     busy = false;
   };
 
+  // Skew telemetry như app (#20): mẫu 10 Hz theo giờ server đã sync, gửi theo lô qua hub.
+  const telemetry = createFrameTimingBatcher();
+  const telemetryTimer = hubMode
+    ? setInterval(() => {
+        const batch = telemetry.take();
+        if (batch.length > 0) {
+          connection.invoke(roomHub.reportFrameTimings, batch).catch(() => undefined);
+        }
+      }, FRAME_TIMING_BATCH_MS)
+    : undefined;
+
   const onFrame: VideoFrameRequestCallback = (_now, m) => {
     const shownAtMs = serverMs(m.expectedDisplayTime);
     const state = anchorAt(timeline, shownAtMs);
     const mediaTimeMs = m.mediaTime * 1000;
+    telemetry.offer({ mediaTimeMs, presentedAtMs: shownAtMs });
     const errorMs = state && state.playing && !busy ? playheadErrorMs(mediaTimeMs, shownAtMs, state) : null;
     frames.push({
       mediaTimeMs,
@@ -535,6 +548,7 @@ async function viewerExperiment() {
   await stallDone;
   await waitUntil(endMs);
   video.pause();
+  clearInterval(telemetryTimer);
   pinging = false;
   await pingLoop;
   await connection.stop();

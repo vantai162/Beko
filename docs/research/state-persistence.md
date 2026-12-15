@@ -112,12 +112,14 @@ Chỉ Variant tạo trước. Variant mã hoá lại khi đang phát chỉ sốn
 | Cột | Kiểu | Ghi chú |
 |---|---|---|
 | `id` | INTEGER PK | |
-| `room_id`, `viewer_id` | TEXT, INTEGER | Không khoá ngoại: Room hết hạn hay Viewer bị dọn thì số đo vẫn giữ cho báo cáo |
+| `room_id`, `viewer_id` | TEXT, TEXT | Không khoá ngoại: Room hết hạn hay Viewer bị dọn thì số đo vẫn giữ cho báo cáo. `viewer_id` là id Viewer của phiên (`v-…`) tới khi có bảng `viewers` (#20 đổi từ INTEGER) |
 | `at_server_ms` | INTEGER | |
-| `kind` | TEXT | `frameTiming`, `variantChanged`, `stateChanged`, `command` |
-| `payload_json` | TEXT | Nội dung và tần suất lấy mẫu do #20 quyết; không cần đổi schema |
+| `kind` | TEXT | `frameTiming`, `skewWindow`, `command`, `clock`, `viewerJoined`, `viewerLeft`, `stateChanged`, `variantChanged`, `syncPolicy` |
+| `payload_json` | TEXT | `frameTiming`: một lô `samples: [[mediaTimeMs, presentedAtMs], …]` (10 Hz, lô mỗi giây); `skewWindow`: Skew từng cặp và cặp xấu nhất của cửa sổ 500 ms; còn lại: nội dung sự kiện (#20) |
 
-Index theo `(room_id, at_server_ms)` để xuất timeline từng Room.
+Index theo `(room_id, at_server_ms)` để xuất timeline từng Room. Ghi theo lô mỗi giây từ RAM (`TelemetryWriter`), không
+ghi trên đường xử lý lệnh. Xuất: `GET /api/rooms/{roomId}/telemetry` (NDJSON, cần admin), phân tích bằng
+`scripts/skew-report.sh`.
 
 ## Ghi mốc playhead
 

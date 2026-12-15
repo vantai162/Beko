@@ -11,6 +11,7 @@ public sealed class RoomPlaybackServiceTests
 {
     private const long StartMs = 1_765_000_000_000;
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.FromUnixTimeMilliseconds(StartMs));
+    private readonly TelemetryService _telemetry = new();
     private readonly RoomPlaybackService _playback;
     private readonly string _inviteCode;
 
@@ -25,7 +26,7 @@ public sealed class RoomPlaybackServiceTests
             new CreateRoomRequest("test-admin-secret", "Phim tối", "Host", null, false, null, null, null),
             null);
         _inviteCode = created.Payload!.Room.InviteCode;
-        _playback = new RoomPlaybackService(rooms, _clock, NullLogger<RoomPlaybackService>.Instance);
+        _playback = new RoomPlaybackService(rooms, _telemetry, _clock, NullLogger<RoomPlaybackService>.Instance);
     }
 
     [Fact]

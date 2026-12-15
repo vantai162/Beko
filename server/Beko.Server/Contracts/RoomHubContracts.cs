@@ -29,3 +29,27 @@ public static class RoomHubEvents
 }
 
 public sealed record CoordinatorHealth(MediaHealth? Media, double? MediaRttMs, string? MediaError);
+
+// Một mẫu thời điểm frame lên màn hình (rVFC), giờ server. Gửi theo lô (skew-measurement.md, phương án B).
+public sealed record FrameTiming(double MediaTimeMs, double PresentedAtMs);
+
+// Sự kiện do Viewer báo cho timeline: StateChanged (state: inSync, correcting, lagging, joining, away) hoặc
+// VariantChanged (variantId, reason: viewer, auto, degrade).
+public sealed record ViewerEventReport(string Kind, long AtServerMs, string? State, string? VariantId, string? Reason);
+
+public static class ViewerEventKinds
+{
+    public const string StateChanged = "stateChanged";
+    public const string VariantChanged = "variantChanged";
+}
+
+// Tóm tắt Skew của một Room: phân bố trung bình cửa sổ của cặp Viewer xấu nhất (|ms|).
+public sealed record RoomSkewSummary(
+    string RoomId,
+    long WindowMs,
+    int Windows,
+    double? WorstPairP50Ms,
+    double? WorstPairP99Ms,
+    double? WorstPairMaxMs,
+    string? LastWorstPair,
+    double? LastWorstPairMs);

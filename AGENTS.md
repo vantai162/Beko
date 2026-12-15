@@ -121,8 +121,8 @@ server/Beko.Server/
 └── Contracts/     payload qua SignalR, HTTP và API nội bộ
 ```
 
-`Repositories/` đang chỉ có `Placeholder.cs` để giữ thư mục; xoá file đó khi thêm file thật
-đầu tiên vào thư mục.
+Migration của EF Core nằm trong `Repositories/Migrations/`, sinh bằng
+`dotnet ef migrations add <Tên> --project Beko.Server --output-dir Repositories/Migrations`; không sửa tay.
 
 ### Luồng
 
@@ -268,6 +268,7 @@ cd media && go run .                                            # media server �
 
 docker compose up --build -d     # cả ba service; mở http://localhost:5173
 scripts/dev-smoke.sh             # kiểm web → coordinator → media server, SignalR qua proxy; đo độ trễ C# → Go
+scripts/skew-report.sh <timeline.ndjson> [500,1000]   # phân tích timeline Skew tải ở trang chủ (admin)
 scripts/test-media.sh            # bộ file test dùng chung (cần ffmpeg); --verify kiểm đáp án; xem testdata/media/README.md
 docker compose down              # thêm -v để xoá volume (mất beko.db)
 ```
