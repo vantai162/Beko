@@ -15,7 +15,7 @@ public sealed class RoomHubTests
         var clock = new FakeTimeProvider(DateTimeOffset.FromUnixTimeMilliseconds(1_765_000_000_000).AddTicks(4_000));
         var config = new ConfigurationBuilder().Build();
         var playback = new RoomPlaybackService(
-            new InstanceCoordinatorService(config, clock), clock, NullLogger<RoomPlaybackService>.Instance);
+            new InstanceCoordinatorService(config, clock), new TelemetryService(), clock, NullLogger<RoomPlaybackService>.Instance);
 
         var pong = new RoomHub(clock, playback).ClockPing(1_764_999_999_900.25);
 

@@ -114,7 +114,11 @@ if [[ $experiment == controls || $experiment == all ]]; then
 fi
 if [[ $experiment == hub || $experiment == all ]]; then
   for i in $(seq 1 "$repeats"); do
-    RAW_OUT="$outdir/raw-hub-$i.json" run hub "$base" rate "seekMs=250&preroll=1" >"$outdir/hub-$i.json"
+    RAW_OUT="$outdir/raw-hub-$i.json" TIMELINE_OUT="$outdir/timeline-hub-$i.ndjson" \
+      run hub "$base" rate "seekMs=250&preroll=1" >"$outdir/hub-$i.json"
+    # Skew telemetry của app (#20) so với Skew thật đo theo nội dung hình, theo độ dài cửa sổ.
+    node --experimental-strip-types --no-warnings "$scripts/telemetry-vs-lab.mjs" "$outdir/raw-hub-$i.json" \
+      "$outdir/timeline-hub-$i.ndjson" >"$outdir/telemetry-vs-lab-$i.json"
     echo "hub $i xong" >&2
   done
 fi

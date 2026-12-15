@@ -219,7 +219,7 @@ lượng lưu `telemetry` ở [state-persistence](state-persistence.md).
 |---|---|---|---|
 | Phương án đo | B (thưa + nội suy) | Code | A chính xác hơn chút, gửi nhiều gấp 2,4 tới 6 lần |
 | `SKEW_SAMPLE_INTERVAL_MS` | 100 ms | Code | Ngắn: cửa sổ đủ mẫu nhanh hơn, gửi nhiều hơn; dài: ít tải, cửa sổ phải dài hơn |
-| Cửa sổ báo Skew | 10 s, trung bình | Code (#20 chốt) | Ngắn: phản ứng nhanh, nhiễu hơn (p99 từng mẫu tới 67 ms) |
+| Cửa sổ báo Skew | 500 ms, trung bình (#20 chốt, xem "Độ dài cửa sổ") | Code | Ngắn: phản ứng nhanh, nhiễu hơn; dài: che mất lệch ngắn sau lệnh |
 | Bật telemetry | Bật | Instance (env) | Máy yếu: tắt hoặc giãn chu kỳ; rVFC vẫn chạy vì Drift Correction cần |
 
 Không có tuỳ chọn cho người dùng cuối.
@@ -237,14 +237,44 @@ Named constant:
 | Tên | Giá trị | Nguồn |
 |---|---|---|
 | `MAX_INTERPOLATION_GAP_MS` (`skew.ts`) | 250 ms | *Lựa chọn*: 2,5 chu kỳ lấy mẫu; cho phép mất một mẫu, không nội suy qua lúc tua hay đứng hình |
-| `SKEW_SAMPLE_INTERVAL_MS` (#20 thêm) | 100 ms | *Lựa chọn*: 10 mẫu/s, sai số trung bình ≤ 3,7 ms (số đo); cùng ước lượng ở [state-persistence](state-persistence.md) |
+| `SKEW_SAMPLE_INTERVAL_MS` (`web/src/lib/skew/telemetry.ts`) | 100 ms | *Lựa chọn*: 10 mẫu/s, sai số trung bình ≤ 3,7 ms (số đo); cùng ước lượng ở [state-persistence](state-persistence.md) |
+| `FRAME_TIMING_BATCH_MS` (`telemetry.ts`) | 1000 ms | *Lựa chọn*: gửi lô mỗi giây, 5 bản tin/s mỗi Room thay vì 50 |
+| `Skew.SkewWindowMs` (coordinator) | 500 ms | Cùng cửa sổ với mục tiêu Skew của #4; sai số so với Skew thật ≤ 16,3 ms p99 lúc ổn định (mục "Độ dài cửa sổ") |
+| `Skew.MinSamplesPerPairWindow` | 3 | *Lựa chọn*: dưới 3 mẫu (mất ≥ 2/5 mẫu trong 500 ms) thì bỏ cặp đó khỏi cửa sổ thay vì báo số nhiễu |
+| `TelemetryService.SkewWindowLatenessMs` | 4000 ms | `MaxCommandLeadMs` (3 s) + một lô (1 s): chờ đủ mẫu của mọi Viewer trước khi tính cửa sổ |
 
 Không cập nhật `docs/scenarios.md`: đây là phương pháp đo, không phải cơ chế cho một cặp (Delivery Mode, Source).
 
+## Độ dài cửa sổ (#20)
+
+Đo bằng lab hub (`playout-lab.sh <outdir> hub 3`): 5 Viewer Chrome thật trên một máy, lệnh qua coordinator thật, mỗi
+Viewer gửi telemetry như app. `telemetry-vs-lab.mjs` so Skew của cặp xấu nhất mà telemetry đo (mẫu 10 Hz, giờ server
+đã sync, nội suy theo `mediaTime`) với Skew thật của lab (mọi frame, giờ thật, nhận frame theo số in trong hình), trên
+cùng cửa sổ. "Ổn định": cửa sổ nằm trọn sau lệnh hoặc stall gần nhất ≥ 5 s và Room đang phát.
+
+| Cửa sổ | Số cửa sổ ổn định (3 lượt) | \|telemetry − thật\| p50 | p99 | Lệch trung bình theo lượt |
+|---|---|---|---|---|
+| 500 ms | 60 / 60 / 60 | 7,0 / 5,7 / 11,5 ms | 15,1 / 15,7 / 16,3 ms | +4,9 / +1,0 / −5,0 ms |
+| 1 s | 28 / 28 / 28 | 7,0 / 3,5 / 8,9 ms | 14,2 / 16,1 / 16,1 ms | +5,4 / −0,1 / −5,0 ms |
+| 2 s | 12 / 12 / 12 | 7,4 / 4,1 / 11,9 ms | 13,9 / 13,3 / 16,1 ms | +6,3 / +1,8 / −4,9 ms |
+| 5 s | 3 / 4 / 3 | 3,3 / 1,6 / 9,6 ms | 7,9 / 3,2 / 14,3 ms | +3,6 / +1,4 / −9,6 ms |
+
+Đọc:
+
+- Kéo dài cửa sổ không làm sai số nhỏ đi đáng kể (500 ms và 2 s cùng ~16 ms p99). Phần lớn sai số là lệch cố định
+  theo lượt (+4,9, +1,0, −5,0 ms), tức sai số clock sync của từng Viewer, không phải nhiễu lấy mẫu mà trung bình dài
+  hơn khử được. Nó nằm trong sai số clock của #4 (≤ 45 ms).
+- Vì vậy chọn **500 ms**: cùng cửa sổ với mục tiêu Skew của #4, thấy được lệch ngắn sau lệnh, sai số ≤ 16,3 ms p99,
+  nhỏ so với mục tiêu p99 90 ms. Báo cáo dài hơn (p50/p99 cả buổi) lấy từ phân bố các cửa sổ 500 ms.
+- Ngay sau seek hoặc stall, hai cách đo khác nhau tới hàng trăm ms: `mediaTime` báo vị trí mới trước khi hình đổi
+  hẳn. Cửa sổ đó telemetry vẫn ghi (là lệch thật Viewer thấy, chỉ kém chính xác); timeline có sự kiện `command` để
+  tách khi phân tích.
+- Coordinator tính trong lúc phát và `skew-report.sh` tính lại từ timeline cho cùng kết quả (103/103 cửa sổ, cùng
+  p50 và p99): báo cáo offline tái lập được.
+
 ## Câu hỏi còn mở
 
-1. **Cửa sổ dài bao nhiêu thì đủ?** Số đo cho sai số trung bình trên 10 s; chưa đo sai số theo cửa sổ 1, 2, 5 s. Mặc
-   định 10 s; #20 đo lại bằng chính lab này (chia mẫu thành cửa sổ).
+1. ~~Cửa sổ dài bao nhiêu thì đủ?~~ Trả lời ở "Độ dài cửa sổ": 500 ms.
 2. **Nhiễu từng frame là thật hay lỗi đo?** Thí nghiệm một trang không tách được. Không đổi cách báo; chỉ phần cứng
    (photodiode) trả lời được.
 3. **Hai máy khác nhau**: sai số clock và trễ hiện khác nhau chưa đo; [#21](https://github.com/vantai162/Beko/issues/21)

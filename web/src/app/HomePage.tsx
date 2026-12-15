@@ -8,7 +8,8 @@ import { ServiceStatusCard } from "~/modules/status/components/ServiceStatusCard
 import { syncColors } from "~/shared/theme/tokens";
 
 export function HomePage() {
-  const { state, modalOpen, openCreateModal, closeCreateModal, submitCreateRoom, forgetAdminAccess } = useRoomLobby();
+  const { state, modalOpen, openCreateModal, closeCreateModal, submitCreateRoom, forgetAdminAccess, downloadTimeline } =
+    useRoomLobby();
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
@@ -32,7 +33,12 @@ export function HomePage() {
             </Flex>
           </Card>
           <ServiceStatusCard />
-          <InstanceRoomsCard state={state} onOpenCreate={openCreateModal} onForgetAdmin={forgetAdminAccess} />
+          <InstanceRoomsCard
+            state={state}
+            onOpenCreate={openCreateModal}
+            onForgetAdmin={forgetAdminAccess}
+            onDownloadTimeline={(roomId) => void downloadTimeline(roomId)}
+          />
           <Space wrap>
             <Button type="primary" size="large" onClick={openCreateModal}>
               Tạo phòng

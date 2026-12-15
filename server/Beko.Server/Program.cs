@@ -1,12 +1,23 @@
 using Beko.Server.Clients;
 using Beko.Server.Hubs;
+using Beko.Server.Repositories;
 using Beko.Server.Services;
+using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<InstanceCoordinatorService>();
 builder.Services.AddSingleton<RoomPlaybackService>();
+builder.Services.AddSingleton<TelemetryService>();
+builder.Services.AddSingleton<TelemetryRepository>();
+builder.Services.AddSingleton<TelemetryWriter>();
+builder.Services.AddHostedService(services => services.GetRequiredService<TelemetryWriter>());
+// beko.db (ADR 0002): /data/beko.db trong container (Dockerfile); chạy ngoài Docker thì nằm cạnh file chạy.
+var dbPath = builder.Configuration["BEKO_DB_PATH"] is { Length: > 0 } configuredDbPath
+    ? configuredDbPath
+    : Path.Combine(AppContext.BaseDirectory, "beko.db");
+builder.Services.AddDbContextFactory<BekoDbContext>(options => options.UseSqlite($"Data Source={dbPath}"));
 builder.Services.AddControllers();
 builder.Services.AddSignalR();
 builder.Services.AddHttpClient<MediaServerClient>(http =>
@@ -17,9 +28,11 @@ builder.Services.AddHttpClient<MediaServerClient>(http =>
 
 var app = builder.Build();
 
+await app.Services.GetRequiredService<TelemetryRepository>().MigrateAsync(CancellationToken.None);
+
 app.MapControllers();
 app.MapHub<RoomHub>("/hubs/room");
 
-app.Run();
+await app.RunAsync();
 
 public partial class Program;

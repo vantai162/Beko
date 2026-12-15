@@ -191,7 +191,8 @@ Client → server (method):
 | `Play` / `Pause` | | | Coordinator kiểm Playback Control |
 | `Seek` | `positionMs` | | |
 | `ReportPlayerState` | `{ state, positionMs, atServerMs }` | | Stall, Joining xong, Away |
-| `ReportFrameTimings` | lô `{ positionMs, presentedAtServerMs }` | | Đo Skew, [#19](https://github.com/vantai162/Beko/issues/19) / [#20](https://github.com/vantai162/Beko/issues/20) |
+| `ReportFrameTimings` | lô `{ mediaTimeMs, presentedAtMs }[]` | | Đo Skew, [#19](https://github.com/vantai162/Beko/issues/19) / [#20](https://github.com/vantai162/Beko/issues/20): mẫu 10 Hz, gửi mỗi giây; `presentedAtMs` là giờ server |
+| `ReportViewerEvent` | `{ kind: "stateChanged" \| "variantChanged", atServerMs, state, variantId, reason }` | | Sự kiện cho timeline Skew ([#20](https://github.com/vantai162/Beko/issues/20)): `state` là `ViewerState`; `reason` của đổi Variant là `viewer` \| `auto` \| `degrade`. Giá trị lạ bị từ chối |
 | `StartStream` | | | Xin kết nối Server Stream; coordinator trả `SdpOffer` |
 | `SendSdpAnswer` | `sdp` | | |
 | `SendIceCandidate` | `candidate` | | Trickle từ trình duyệt |

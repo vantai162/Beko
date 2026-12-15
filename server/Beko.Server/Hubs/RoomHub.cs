@@ -23,6 +23,16 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
 
     public void ReportClock(ClockReport report) => playback.ReportClock(Context.ConnectionId, report);
 
+    public void ReportFrameTimings(FrameTiming[] batch) => playback.ReportFrameTimings(Context.ConnectionId, batch);
+
+    public void ReportViewerEvent(ViewerEventReport report)
+    {
+        if (!playback.ReportViewerEvent(Context.ConnectionId, report))
+        {
+            throw new HubException("invalid_viewer_event");
+        }
+    }
+
     public Task Play() => Broadcast(playback.Play(Context.ConnectionId));
 
     public Task Pause() => Broadcast(playback.Pause(Context.ConnectionId));

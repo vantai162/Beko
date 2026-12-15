@@ -13,7 +13,7 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Beko.Server.Tests.Controllers;
 
-public sealed class RoomsControllerTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture<BekoAppFactory>
 {
     private WebApplicationFactory<Program> CreateConfiguredFactory(
         FakeTimeProvider? clock = null,

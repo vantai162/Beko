@@ -9,8 +9,8 @@ using Microsoft.Extensions.Configuration;
 
 namespace Beko.Server.Tests.Hubs;
 
-public sealed class RoomHubPlaybackTests(WebApplicationFactory<Program> factory)
-    : IClassFixture<WebApplicationFactory<Program>>
+public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
+    : IClassFixture<BekoAppFactory>
 {
     [Fact]
     public async Task EveryViewerIncludingTheIssuerReceivesTheSameScheduledCommand()

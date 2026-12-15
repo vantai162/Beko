@@ -9,6 +9,7 @@ public sealed record RoomCommand(string RoomId, PlaybackCommand Command);
 // Playhead và Viewer đang kết nối của mỗi Room, trong RAM (ADR 0001, 0002). Lưu xuống SQLite thuộc story persistence.
 public sealed partial class RoomPlaybackService(
     InstanceCoordinatorService rooms,
+    TelemetryService telemetry,
     TimeProvider clock,
     ILogger<RoomPlaybackService> logger)
 {
@@ -53,6 +54,12 @@ public sealed partial class RoomPlaybackService(
                 DisplayName = string.IsNullOrWhiteSpace(displayName) ? "Viewer" : displayName.Trim(),
             };
             _viewers[connectionId] = viewer;
+            telemetry.Record(
+                room.RoomId,
+                viewer.ViewerId,
+                NowMs(),
+                TelemetryKinds.ViewerJoined,
+                new { displayName = viewer.DisplayName });
             return new RoomSnapshot(room.RoomId, room.Name, state.Anchor, state.Seq, viewer.ViewerId);
         }
     }
@@ -61,8 +68,34 @@ public sealed partial class RoomPlaybackService(
     {
         lock (_gate)
         {
-            _viewers.Remove(connectionId);
+            if (_viewers.Remove(connectionId, out var viewer))
+            {
+                telemetry.Record(viewer.RoomId, viewer.ViewerId, NowMs(), TelemetryKinds.ViewerLeft, new { });
+            }
         }
+    }
+
+    public void ReportFrameTimings(string connectionId, IReadOnlyList<FrameTiming> batch)
+    {
+        if (FindViewer(connectionId) is { } viewer)
+        {
+            telemetry.AddFrameTimings(viewer.RoomId, viewer.ViewerId, batch);
+        }
+    }
+
+    public bool ReportViewerEvent(string connectionId, ViewerEventReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        if (FindViewer(connectionId) is not { } viewer || !ViewerEvents.IsValid(report))
+        {
+            return false;
+        }
+
+        object payload = report.Kind == ViewerEventKinds.StateChanged
+            ? new { state = report.State }
+            : new { variantId = report.VariantId, reason = report.Reason };
+        telemetry.Record(viewer.RoomId, viewer.ViewerId, report.AtServerMs, report.Kind, payload);
+        return true;
     }
 
     public void ReportClock(string connectionId, ClockReport report)
@@ -81,6 +114,13 @@ public sealed partial class RoomPlaybackService(
         {
             return;
         }
+
+        telemetry.Record(
+            viewer.RoomId,
+            viewer.ViewerId,
+            NowMs(),
+            TelemetryKinds.Clock,
+            new { report.OffsetMs, report.RttMs, report.MaxRttMs, report.SampleCount });
 
         var errorBoundMs = ClockQuality.ErrorBoundMs(report.RttMs);
         if (ClockQuality.IsWithinBudget(report.RttMs))
@@ -124,7 +164,17 @@ public sealed partial class RoomPlaybackService(
 
             room.Anchor = anchor;
             room.Seq++;
-            return new RoomCommand(viewer.RoomId, new PlaybackCommand(kind, anchor, viewer.ViewerId, room.Seq, leadMs));
+            var command = new PlaybackCommand(kind, anchor, viewer.ViewerId, room.Seq, leadMs);
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, anchor.AtServerMs, TelemetryKinds.Command, command);
+            return new RoomCommand(viewer.RoomId, command);
+        }
+    }
+
+    private ViewerConnection? FindViewer(string connectionId)
+    {
+        lock (_gate)
+        {
+            return _viewers.GetValueOrDefault(connectionId);
         }
     }
 

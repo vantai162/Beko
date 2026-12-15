@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Beko.Server.Tests.Controllers;
 
-public sealed class HealthControllerTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public sealed class HealthControllerTests(BekoAppFactory factory) : IClassFixture<BekoAppFactory>
 {
     [Fact]
     public async Task ReportsMediaErrorInsteadOfFailingWhenMediaServerIsDown()

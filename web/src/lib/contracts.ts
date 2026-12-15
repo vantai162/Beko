@@ -5,6 +5,8 @@ export const api = {
   instance: "/api/instance",
   adminSession: "/api/admin/session",
   rooms: "/api/rooms",
+  roomSkew: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/skew`,
+  roomTelemetry: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/telemetry`,
 } as const;
 
 export const ADMIN_TOKEN_HEADER = "X-Beko-Admin-Token";
@@ -17,6 +19,8 @@ export const roomHub = {
   play: "Play",
   pause: "Pause",
   seek: "Seek",
+  reportFrameTimings: "ReportFrameTimings",
+  reportViewerEvent: "ReportViewerEvent",
   playbackCommand: "PlaybackCommand",
 } as const;
 
@@ -46,6 +50,28 @@ export type PlaybackCommand = {
 };
 
 export type RoomSnapshot = { roomId: string; name: string; anchor: Anchor; seq: number; viewerId: string };
+
+// Một mẫu thời điểm frame lên màn hình (rVFC), giờ server; gửi theo lô (docs/research/skew-measurement.md, phương án B).
+export type FrameTiming = { mediaTimeMs: number; presentedAtMs: number };
+
+export type ViewerState = "inSync" | "correcting" | "lagging" | "joining" | "away";
+export type VariantChangeReason = "viewer" | "auto" | "degrade";
+
+export type ViewerEventReport =
+  | { kind: "stateChanged"; atServerMs: number; state: ViewerState; variantId: null; reason: null }
+  | { kind: "variantChanged"; atServerMs: number; state: null; variantId: string; reason: VariantChangeReason };
+
+// Phân bố |trung bình cửa sổ| của cặp Viewer xấu nhất.
+export type RoomSkewSummary = {
+  roomId: string;
+  windowMs: number;
+  windows: number;
+  worstPairP50Ms: number | null;
+  worstPairP99Ms: number | null;
+  worstPairMaxMs: number | null;
+  lastWorstPair: string | null;
+  lastWorstPairMs: number | null;
+};
 
 export type ClockReport = { offsetMs: number; rttMs: number; maxRttMs: number; sampleCount: number };
 

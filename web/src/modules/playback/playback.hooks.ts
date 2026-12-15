@@ -2,7 +2,16 @@ import { HubConnectionBuilder, type HubConnection } from "@microsoft/signalr";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { clockReport, clockSample, nextPingDelayMs, type ClockSample } from "~/lib/clock";
-import { roomHub, type Anchor, type ClockPong, type PlaybackCommand, type RoomSnapshot } from "~/lib/contracts";
+import {
+  roomHub,
+  type Anchor,
+  type ClockPong,
+  type PlaybackCommand,
+  type RoomSnapshot,
+  type ViewerEventReport,
+} from "~/lib/contracts";
+import { performanceToEpochMs, startFrameSampler } from "~/lib/skew/frameSampler";
+import { createFrameTimingBatcher, FRAME_TIMING_BATCH_MS } from "~/lib/skew/telemetry";
 import { positionAtMs } from "~/lib/sync/anchor";
 import { planCommand, runCommand, type CommandClock, type PlayoutTarget } from "~/lib/sync/commands";
 import { INITIAL_SEEK_LEAD_MS } from "~/lib/sync/driftCorrection";
@@ -24,7 +33,19 @@ function videoTarget(video: HTMLVideoElement): PlayoutTarget {
   };
 }
 
-// Lệnh play/pause/seek hẹn giờ theo đồng hồ server (#8). Drift Correction (#9) và Joining (#13) chưa có ở đây.
+// Away theo trạng thái tab (CONTEXT.md). Khi tab hiện lại, báo inSync tới khi Drift Correction (#9) báo vùng thật.
+function visibilityEvent(atServerMs: number): ViewerEventReport {
+  return {
+    kind: "stateChanged",
+    atServerMs,
+    state: document.visibilityState === "hidden" ? "away" : "inSync",
+    variantId: null,
+    reason: null,
+  };
+}
+
+// Lệnh play/pause/seek hẹn giờ theo đồng hồ server (#8) và Skew telemetry (#20). Drift Correction (#9) và Joining
+// (#13) chưa có ở đây.
 export function usePlaybackSync(
   inviteCode: string,
   displayName: string,
@@ -37,6 +58,8 @@ export function usePlaybackSync(
   const offsetRef = useRef(0);
   const anchorRef = useRef<Anchor | null>(null);
   const seqRef = useRef(0);
+  const batcherRef = useRef(createFrameTimingBatcher());
+  const stopSamplerRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     let stopped = false;
@@ -96,16 +119,40 @@ export function usePlaybackSync(
       }
     };
 
+    let joined = false;
     const join = async () => {
       const room = await hub.invoke<RoomSnapshot>(roomHub.joinRoom, inviteCode, displayName);
       anchorRef.current = room.anchor;
       seqRef.current = room.seq;
+      joined = true;
       if (!stopped) {
         setConnection({ kind: "joined", room });
       }
+      if (document.visibilityState === "hidden") {
+        reportVisibility();
+      }
     };
 
+    const reportVisibility = () => {
+      if (joined) {
+        hub.invoke(roomHub.reportViewerEvent, visibilityEvent(commandClock.serverNowMs())).catch(() => undefined);
+      }
+    };
+
+    // Mẫu chỉ có nghĩa khi đã vào Room; mất kết nối thì bỏ lô đó (Skew cửa sổ đó thiếu một Viewer).
+    const flushFrameTimings = () => {
+      const batch = batcherRef.current.take();
+      if (joined && batch.length > 0) {
+        hub.invoke(roomHub.reportFrameTimings, batch).catch(() => undefined);
+      }
+    };
+    const flushTimer = setInterval(flushFrameTimings, FRAME_TIMING_BATCH_MS);
+    document.addEventListener("visibilitychange", reportVisibility);
+
     hub.on(roomHub.playbackCommand, (command: PlaybackCommand) => void onCommand(command));
+    hub.onreconnecting(() => {
+      joined = false;
+    });
     hub.onreconnected(() => void join());
     void (async () => {
       try {
@@ -122,21 +169,32 @@ export function usePlaybackSync(
     return () => {
       stopped = true;
       hubRef.current = null;
+      clearInterval(flushTimer);
+      document.removeEventListener("visibilitychange", reportVisibility);
       void hub.stop();
     };
   }, [inviteCode, displayName, videoRef]);
+
+  useEffect(() => () => stopSamplerRef.current?.(), []);
 
   const play = useCallback(() => void hubRef.current?.invoke(roomHub.play), []);
   const pause = useCallback(() => void hubRef.current?.invoke(roomHub.pause), []);
   const seek = useCallback((positionMs: number) => void hubRef.current?.invoke(roomHub.seek, positionMs), []);
 
-  // Viewer vừa nạp file: đưa video về vị trí Room hiện tại (bản đơn giản; Joining đầy đủ ở #13).
+  // Viewer vừa nạp file: bắt đầu lấy mẫu frame cho Skew telemetry và đưa video về vị trí Room hiện tại (bản đơn giản;
+  // Joining đầy đủ ở #13).
   const alignToRoom = useCallback(() => {
     const video = videoRef.current;
     const anchor = anchorRef.current;
     if (!video || !anchor) {
       return;
     }
+    stopSamplerRef.current?.();
+    stopSamplerRef.current = startFrameSampler(
+      video,
+      (performanceMs) => performanceToEpochMs(performanceMs, offsetRef.current),
+      (frame) => batcherRef.current.offer({ mediaTimeMs: frame.mediaTimeMs, presentedAtMs: frame.presentedAtMs }),
+    );
     const target = videoTarget(video);
     if (!anchor.playing) {
       void target.seekTo(anchor.positionMs);

@@ -180,24 +180,28 @@ const VIEWERS = [
 ];
 
 async function createRoom() {
-  const response = await fetch(
-    `http://127.0.0.1:${coordinatorPort}/api/rooms`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        adminPassword: process.env.BEKO_ADMIN_PASSWORD,
-        roomName: "playout-lab",
-        rememberAdmin: false,
-      }),
-    },
-  );
+  const response = await fetch(`http://127.0.0.1:${coordinatorPort}/api/rooms`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ adminPassword: process.env.BEKO_ADMIN_PASSWORD, roomName: "playout-lab", rememberAdmin: true }),
+  });
   if (!response.ok) {
-    throw new Error(
-      `tạo Room lỗi HTTP ${response.status}: ${await response.text()}`,
-    );
+    throw new Error(`tạo Room lỗi HTTP ${response.status}: ${await response.text()}`);
   }
-  return (await response.json()).room.inviteCode;
+  const created = await response.json();
+  return { invite: created.room.inviteCode, roomId: created.room.roomId, adminToken: created.adminSession.token };
+}
+
+// Timeline telemetry (#20) mà coordinator ghi trong lượt; chờ qua độ trễ tính cửa sổ (SkewWindowLatenessMs = 4 s).
+async function downloadTimeline(room) {
+  await sleep(5_000);
+  const response = await fetch(`http://127.0.0.1:${coordinatorPort}/api/rooms/${room.roomId}/telemetry`, {
+    headers: { "X-Beko-Admin-Token": room.adminToken },
+  });
+  if (!response.ok) {
+    throw new Error(`tải timeline lỗi HTTP ${response.status}`);
+  }
+  return response.text();
 }
 
 async function runAll(pages) {
@@ -241,7 +245,8 @@ if (experiment === "clock") {
     ? JSON.parse(process.env.VIEWERS)
     : VIEWERS;
   const t0 = Date.now() + Number(process.env.LEAD_MS ?? 15_000);
-  const invite = experiment === "hub" ? await createRoom() : undefined;
+  const room = experiment === "hub" ? await createRoom() : undefined;
+  const invite = room?.invite;
   const { sessions, results } = await runAll(
     viewers.map((v) =>
       page({
@@ -261,6 +266,9 @@ if (experiment === "clock") {
       }),
     ),
   );
+  if (room && process.env.TIMELINE_OUT) {
+    await import("node:fs/promises").then(async (fs) => fs.writeFile(process.env.TIMELINE_OUT, await downloadTimeline(room)));
+  }
   if (process.env.RAW_OUT) {
     await import("node:fs/promises").then((fs) =>
       fs.writeFile(process.env.RAW_OUT, JSON.stringify(results)),
