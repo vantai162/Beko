@@ -326,6 +326,30 @@ Lệnh và đồng hồ, gộp 3 lượt:
 - **Bỏ bias cắt ms**: `ClockPong` chở số thực ms (#8 chọn đổi contract thay vì bù +0,5 ms phía client, câu hỏi mở 5);
   bias trên mạng đối xứng còn −0,9 tới +0,3 ms thay vì luôn −0,3 tới −0,5 ms.
 
+### 6. Joining: vào muộn và vào lại (#13)
+
+`playout-lab.sh <outdir> joining 3`: như mục 5, nhưng v3 (`wan-asym`) chỉ kết nối lúc 15 s khi Room đang phát, v4
+(`slow4g`) ngắt kết nối từ 22 s tới 26 s, lỡ lệnh seek lúc 25 s, rồi vào lại bằng token. Cả hai nhập vào bằng đúng
+`runJoin` của app (`web/src/lib/sync/joining.ts`). Skew tính riêng giữa người vừa nhập vào và từng người khác, cửa sổ
+500 ms, khớp frame theo số in trong hình, tính từ mốc nhập vào.
+
+| | Từ lúc yêu cầu vào tới mốc nhập vào | Cửa sổ đầu (3 lượt) | Về dưới 100 ms | Về dưới 50 ms (giữ 2 s) | Số lần thử |
+|---|---|---|---|---|---|
+| Vào muộn, preroll 200 ms (`INITIAL_SEEK_LEAD_MS`) | 3,67–3,73 s | 165 / 126 / 163 ms, đi trước | 1,5–2 s | 3–6,5 s | 1 |
+| **Vào muộn, preroll 100 ms (`JOIN_SEEK_LEAD_MS`)** | **3,68–3,72 s** | **50 / 50 / 29 ms** | **0,5 s** | **0,5–1 s** | **1** |
+| Vào lại sau 4 s mất mạng, lỡ một lệnh seek | 0,19–0,26 s | 33 / 51 / 57 ms | 0,5 s | 0,5–1,5 s | 1 |
+
+Đọc:
+
+- Preroll 200 ms làm người vào muộn đi trước 100–140 ms ở cửa sổ đầu. Lead mà Drift Correction học được lần đầu sau
+  play() từ trạng thái dừng ở mọi lượt hub là 80–137 ms (trung vị ~108 ms), nên Joining dùng 100 ms. `INITIAL_SEEK_LEAD_MS`
+  cho lệnh resume có lẽ cũng dài quá (câu hỏi mở 7).
+- 3,7 s chờ gồm ~2 s cho 8 mẫu clock (`JOIN_MIN_CLOCK_SAMPLES`, nhịp 250 ms trên `wan-asym`), nạp video và 1 s chuẩn bị
+  (`JOIN_PREPARE_MS`). Seek luôn xong trước mốc: không lượt nào phải thử lại.
+- Vào lại nhanh vì clock đã có mẫu; video trên máy vẫn chạy trong lúc mất mạng nên chỉ lệnh bị lỡ phải bù bằng một lần seek.
+- Trong lúc đó 4 Viewer còn lại không nhận lệnh nào: Room không dừng (test `LateJoinNeverPausesOrMovesTheRoom`). Skew ổn
+  định của cả phòng p99 38,7 / 56,3 / 48,6 ms.
+
 ### Sai số của phép đo và giới hạn lab
 
 - **Lượng tử vsync**: màn 75 Hz, nên Skew giữa hai cửa sổ chỉ nhận bội số của 13,3 ms; lệch thật 10 ms có thể đo thành
@@ -400,6 +424,8 @@ Named constant (giá trị đã trong code):
    số thực ms (mục 5).
 6. **Mạng bất đối xứng** cho lệch cố định nửa phần chênh. Mặc định: chấp nhận; Viewer nào có RTT lớn bất thường thì
    telemetry ([#20](https://github.com/vantai162/Beko/issues/20)) ghi lại.
+7. **Preroll của lệnh resume**: `INITIAL_SEEK_LEAD_MS` 200 ms dài hơn lead học được (80–137 ms, mục 6). Mặc định: giữ cho
+   lệnh, vì Drift Correction học lại sau lần đầu; #9 xem có nên hạ về ~100 ms như Joining.
 
 ## Giới hạn và hướng mở rộng
 
