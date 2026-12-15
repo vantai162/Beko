@@ -184,9 +184,10 @@ Client → server (method):
 
 | Method | Tham số | Trả về | Ghi chú |
 |---|---|---|---|
-| `JoinRoom` | `roomId, viewerToken, displayName` | `RoomSnapshot` | Gọi cả lúc vào lần đầu và sau reconnect |
+| `JoinRoom` | `inviteCode, displayName` | `RoomSnapshot` | Gọi cả lúc vào lần đầu và sau reconnect. Dùng mã mời thay `roomId` vì `roomId` hiện công khai trong `GET /api/instance` ([#8](https://github.com/vantai162/Beko/issues/8)); `viewerToken` thêm ở Joining ([#13](https://github.com/vantai162/Beko/issues/13)) |
 | `LeaveRoom` | | | |
-| `ClockPing` | `clientSendMs` | `{ clientSendMs, serverReceiveMs, serverSendMs }` | 4 timestamp kiểu NTP; thuật toán do [#4](https://github.com/vantai162/Beko/issues/4) / [#8](https://github.com/vantai162/Beko/issues/8) chốt |
+| `ClockPing` | `clientSendMs` | `{ clientSendMs, serverReceiveMs, serverSendMs }` | 4 timestamp kiểu NTP, **số thực ms** (cắt xuống số nguyên làm offset lệch −0,5 ms, [#8](https://github.com/vantai162/Beko/issues/8)); thuật toán ở [client-playback-sync](client-playback-sync.md) |
+| `ReportClock` | `{ offsetMs, rttMs, maxRttMs, sampleCount }` | | Mẫu đã lọc (RTT nhỏ nhất trong 16) và RTT lớn nhất của 16 mẫu gần nhất; coordinator log sai số ±`rttMs/2` và dùng `maxRttMs` để chọn `CommandLeadTime` |
 | `Play` / `Pause` | | | Coordinator kiểm Playback Control |
 | `Seek` | `positionMs` | | |
 | `ReportPlayerState` | `{ state, positionMs, atServerMs }` | | Stall, Joining xong, Away |
@@ -200,7 +201,7 @@ Server → client (event):
 | Event | Payload |
 |---|---|
 | `RoomSnapshot` | Room Settings, Host, danh sách Viewer và trạng thái, `Anchor`, Source |
-| `PlaybackCommand` | `{ kind: "play" \| "pause" \| "seek", anchor: Anchor, issuedBy, seq }` |
+| `PlaybackCommand` | `{ kind: "play" \| "pause" \| "seek", anchor: Anchor, issuedBy, seq, leadMs }`; gửi cho cả Room, kể cả người bấm |
 | `ViewerChanged` | `{ viewerId, displayName, state, variantId }` (vào, ra, đổi trạng thái, đổi Variant) |
 | `QualityChanged` | `{ variantId, chosenVariantId, reason: "network" \| "device" \| "serverLoad" \| "recovered" }`; gửi riêng cho Viewer bị đổi, và cho Host khi `serverLoad` |
 | `RoomEvent` | `{ kind, actor, ... }` cho thông báo "ai làm gì" ([user-journey](../product/user-journey.md) mục 2) |
@@ -286,7 +287,7 @@ Không có tuỳ chọn cho người dùng cuối ở issue này.
 
 | Tên | Giá trị | Nguồn |
 |---|---|---|
-| `CommandLeadTime` | `max(2 × RTT cao nhất trong Room, 500 ms)` | Jellyfin ([jellyfin-syncplay §3.1](jellyfin-syncplay.md#31-lệnh-hẹn-giờ-thực-thi-tại-t)); #8 chốt lại bằng số đo |
+| `CommandLeadTime` | `clamp(2 × RTT lớn nhất trong Room, 500 ms, 3000 ms)` | Jellyfin ([jellyfin-syncplay §3.1](jellyfin-syncplay.md#31-lệnh-hẹn-giờ-thực-thi-tại-t)); trần 3 s là lựa chọn UX; số đo ở [client-playback-sync](client-playback-sync.md) mục 5 (#8) |
 | `MediaHealthInterval` | 2 s | *Lựa chọn*: thời gian phát hiện media server restart chậm nhất; một `GET` nội bộ mỗi 2 s gần như không tốn gì |
 | `MediaStatsInterval` | 1 s | *Lựa chọn*: bằng chu kỳ Sender Report (`SenderReportInterval`, [sfu-anatomy](sfu-anatomy.md)); quyết định hạ chất lượng không cần nhanh hơn, mỗi Room một `GET` nội bộ mỗi giây |
 | `ClientTimeoutInterval` | 30 s | Mặc định SignalR (link ở trên); xem lại khi đo reconnect |

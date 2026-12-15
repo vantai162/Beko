@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { clockSample, filteredClockSample } from "~/lib/clock";
+import {
+  CLOCK_BURST_PING_MS,
+  CLOCK_FILTER_SIZE,
+  CLOCK_STEADY_PING_MS,
+  clockReport,
+  clockSample,
+  filteredClockSample,
+  nextPingDelayMs,
+} from "~/lib/clock";
 
 describe("clockSample", () => {
   it("removes server hold time from RTT and splits the path symmetrically for offset", () => {
@@ -22,5 +30,24 @@ describe("filteredClockSample", () => {
 
     expect(filteredClockSample(samples, 3)).toEqual({ rttMs: 4, offsetMs: 2 });
     expect(filteredClockSample([])).toBeUndefined();
+  });
+});
+
+describe("clock schedule and report", () => {
+  it("pings fast until the filter is full, then slowly", () => {
+    expect(nextPingDelayMs(0)).toBe(CLOCK_BURST_PING_MS);
+    expect(nextPingDelayMs(CLOCK_FILTER_SIZE - 1)).toBe(CLOCK_BURST_PING_MS);
+    expect(nextPingDelayMs(CLOCK_FILTER_SIZE)).toBe(CLOCK_STEADY_PING_MS);
+  });
+
+  it("reports the filtered sample and the worst recent RTT", () => {
+    const samples = [
+      { rttMs: 90, offsetMs: 9 },
+      { rttMs: 6, offsetMs: 1 },
+      { rttMs: 40, offsetMs: 4 },
+    ];
+
+    expect(clockReport(samples)).toEqual({ offsetMs: 1, rttMs: 6, maxRttMs: 90, sampleCount: 3 });
+    expect(clockReport([])).toBeUndefined();
   });
 });

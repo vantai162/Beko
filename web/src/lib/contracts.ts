@@ -12,6 +12,12 @@ export const ADMIN_TOKEN_HEADER = "X-Beko-Admin-Token";
 export const roomHub = {
   path: "/hubs/room",
   clockPing: "ClockPing",
+  joinRoom: "JoinRoom",
+  reportClock: "ReportClock",
+  play: "Play",
+  pause: "Pause",
+  seek: "Seek",
+  playbackCommand: "PlaybackCommand",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -22,7 +28,26 @@ export type CoordinatorHealth = {
   mediaError: string | null;
 };
 
+// Số thực ms (giữ phần lẻ ms của server).
 export type ClockPong = { clientSendMs: number; serverReceiveMs: number; serverSendMs: number };
+
+// Mốc playhead (ADR 0001): vị trí lúc t = positionMs + (t − atServerMs) khi playing.
+export type Anchor = { positionMs: number; atServerMs: number; playing: boolean };
+
+export type PlaybackCommandKind = "play" | "pause" | "seek";
+
+// seq tăng dần trong một Room: bỏ lệnh cũ tới sau lệnh mới.
+export type PlaybackCommand = {
+  kind: PlaybackCommandKind;
+  anchor: Anchor;
+  issuedBy: string;
+  seq: number;
+  leadMs: number;
+};
+
+export type RoomSnapshot = { roomId: string; name: string; anchor: Anchor; seq: number; viewerId: string };
+
+export type ClockReport = { offsetMs: number; rttMs: number; maxRttMs: number; sampleCount: number };
 
 export type QualityCeilingSpec = {
   maxHeight: number;

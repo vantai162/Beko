@@ -1,4 +1,4 @@
-import type { ClockPong } from "~/lib/contracts";
+import type { ClockPong, ClockReport } from "~/lib/contracts";
 
 export type ClockSample = { rttMs: number; offsetMs: number };
 
@@ -21,4 +21,28 @@ export function filteredClockSample(
   return samples
     .slice(-size)
     .reduce<ClockSample | undefined>((best, s) => (!best || s.rttMs < best.rttMs ? s : best), undefined);
+}
+
+// Nhịp ping: 250 ms cho 16 mẫu đầu (~4 s, trong lúc Joining) rồi 10 s; cửa sổ 16 mẫu × 10 s, đồng hồ lệch 15 ppm trôi
+// 2,4 ms (docs/research/client-playback-sync.md, đề xuất 1).
+export const CLOCK_BURST_PING_MS = 250;
+export const CLOCK_STEADY_PING_MS = 10_000;
+
+export function nextPingDelayMs(sampleCount: number): number {
+  return sampleCount < CLOCK_FILTER_SIZE ? CLOCK_BURST_PING_MS : CLOCK_STEADY_PING_MS;
+}
+
+// Offset đúng trong ±rtt/2 của mẫu đã chọn (RFC 5905 §8). maxRttMs cho coordinator chọn lead time của lệnh.
+export function clockReport(samples: readonly ClockSample[]): ClockReport | undefined {
+  const best = filteredClockSample(samples);
+  if (!best) {
+    return undefined;
+  }
+  const recent = samples.slice(-CLOCK_FILTER_SIZE);
+  return {
+    offsetMs: best.offsetMs,
+    rttMs: best.rttMs,
+    maxRttMs: Math.max(...recent.map((s) => s.rttMs)),
+    sampleCount: samples.length,
+  };
 }

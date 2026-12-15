@@ -1,4 +1,5 @@
 import { Alert, Button, Card, Descriptions, Flex, Space, Tag, Typography } from "antd";
+import { Link } from "react-router";
 
 import type { RoomLobbyState } from "~/modules/room/room.types";
 import { syncColors, tabularNums } from "~/shared/theme/tokens";
@@ -42,7 +43,8 @@ export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin }: Instan
                 Mã mời Room:{" "}
                 <Typography.Text code copyable data-testid="created-invite-code">
                   {lastCreatedRoom.room.inviteCode}
-                </Typography.Text>
+                </Typography.Text>{" "}
+                · <Link to={`/rooms/${lastCreatedRoom.room.inviteCode}`}>Vào Room</Link>
               </Typography.Text>
               <Typography.Text type="secondary" style={tabularNums}>
                 Trần Room: {lastCreatedRoom.room.ceiling.maxHeight}p · {lastCreatedRoom.room.ceiling.maxFps} fps · giữ

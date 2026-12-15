@@ -4,12 +4,14 @@
 # lập mạng, rồi chạy thí nghiệm. Kết quả JSON ghi vào <outdir>.
 # Cần: ffmpeg (libx264, libvpx-vp9, libopus), Chrome, Node 22+, .NET 10 SDK, `npm ci` trong web/.
 # Chế độ có cửa sổ mở tới 5 cửa sổ Chrome nhỏ; đừng che chúng khi đang đo (cửa sổ bị che thì rVFC thưa đi).
-# Dùng: docs/research/scripts/playout-lab.sh <outdir> clock|rate|viewers|controls|all [số-lần=3] [configs]
+# Dùng: docs/research/scripts/playout-lab.sh <outdir> clock|rate|viewers|controls|hub|all [số-lần=3] [configs]
+# hub: lệnh play/pause/seek đi qua coordinator thật (#8, docs/research/client-playback-sync.md mục 5); coordinator phải có
+# BEKO_ADMIN_PASSWORD (script tự đặt khi tự bật coordinator).
 # configs: tên cấu hình Drift Correction trong `config_query` bên dưới, cách nhau bằng dấu phẩy.
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-  echo "dùng: $0 <outdir> clock|rate|viewers|controls|all [số-lần=3] [configs]" >&2
+  echo "dùng: $0 <outdir> clock|rate|viewers|controls|hub|all [số-lần=3] [configs]" >&2
   exit 1
 fi
 outdir=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -46,6 +48,7 @@ pids=()
 cleanup() { for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done; }
 trap cleanup EXIT
 
+export BEKO_ADMIN_PASSWORD=${BEKO_ADMIN_PASSWORD:-playout-lab}
 if ! curl -fsS "http://localhost:$coordinator_port/api/health" >/dev/null 2>&1; then
   (cd "$root/server" && exec dotnet run --project Beko.Server --urls "http://127.0.0.1:$coordinator_port") \
     >"$outdir/coordinator.log" 2>&1 &
@@ -108,4 +111,10 @@ if [[ $experiment == controls || $experiment == all ]]; then
     {"id":"shifted","video":"/lab/media/playout/shifted.webm","profile":"loopback"}]' \
     run viewers "$base" rate "seekMs=250" >"$outdir/controls.json"
   echo "controls xong" >&2
+fi
+if [[ $experiment == hub || $experiment == all ]]; then
+  for i in $(seq 1 "$repeats"); do
+    RAW_OUT="$outdir/raw-hub-$i.json" run hub "$base" rate "seekMs=250&preroll=1" >"$outdir/hub-$i.json"
+    echo "hub $i xong" >&2
+  done
 fi

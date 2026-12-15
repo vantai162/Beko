@@ -121,7 +121,7 @@ server/Beko.Server/
 └── Contracts/     payload qua SignalR, HTTP và API nội bộ
 ```
 
-`Services/`, `Domain/`, `Repositories/` đang chỉ có `Placeholder.cs` để giữ thư mục; xoá file đó khi thêm file thật
+`Repositories/` đang chỉ có `Placeholder.cs` để giữ thư mục; xoá file đó khi thêm file thật
 đầu tiên vào thư mục.
 
 ### Luồng
