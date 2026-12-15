@@ -4,8 +4,16 @@
 // Viewer cộng thêm một offset giả (`injectMs`) để clock sync có cái mà đo.
 import { HttpTransportType, HubConnectionBuilder, LogLevel, type HubConnection } from "@microsoft/signalr";
 
-import { clockSample, filteredClockSample, type ClockSample } from "~/lib/clock";
-import { roomHub, type ClockPong } from "~/lib/contracts";
+import {
+  CLOCK_FILTER_SIZE,
+  clockReport,
+  clockSample,
+  filteredClockSample,
+  nextPingDelayMs,
+  type ClockSample,
+} from "~/lib/clock";
+import { roomHub, type ClockPong, type PlaybackCommand, type RoomSnapshot } from "~/lib/contracts";
+import { planCommand, runCommand, type CommandClock } from "~/lib/sync/commands";
 import { summarize, type SkewSummary } from "~/lib/skew/skew";
 import {
   DEFAULT_DRIFT_CORRECTION,
@@ -20,11 +28,13 @@ import { anchorAt, playheadErrorMs, positionAtMs, type Anchor } from "~/lib/sync
 
 const query = new URLSearchParams(location.search);
 const num = (name: string, fallback: number) => Number(query.get(name) ?? fallback);
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const once = (target: EventTarget, type: string) =>
   new Promise<void>((resolve) => target.addEventListener(type, () => resolve(), { once: true }));
 
 const FRAME_INDEX_BITS = 12;
+// Lệnh đi qua coordinator thật (#8): Viewer vào Room theo mã mời, nhận PlaybackCommand; Viewer có controller=1 bấm lệnh.
+const hubMode = query.has("invite");
 const injectMs = num("injectMs", 0);
 const perfEpochMs = (perfMs = performance.now()) => performance.timeOrigin + perfMs;
 const localNowMs = () => perfEpochMs() + injectMs;
@@ -49,7 +59,7 @@ type TimedClockSample = ClockSample & { atMs: number; truthMs: number };
 // Client giữ thời điểm gửi chính xác của mình; contract chỉ chở số nguyên ms.
 async function ping(connection: HubConnection): Promise<TimedClockSample> {
   const sentMs = localNowMs();
-  const pong = await connection.invoke<ClockPong>(roomHub.clockPing, Math.round(sentMs));
+  const pong = await connection.invoke<ClockPong>(roomHub.clockPing, hubMode ? sentMs : Math.round(sentMs));
   const receivedMs = localNowMs();
   return {
     ...clockSample({ ...pong, clientSendMs: sentMs }, receivedMs),
@@ -288,20 +298,29 @@ async function viewerExperiment() {
     deadZoneMs: num("deadZoneMs", DEFAULT_DRIFT_CORRECTION.deadZoneMs),
     convergeMs: num("convergeMs", DEFAULT_DRIFT_CORRECTION.convergeMs),
   };
-  const timeline = labTimeline(t0Ms);
+  const timeline: Anchor[] = hubMode ? [] : labTimeline(t0Ms);
   const video = createVideo(query.get("video")!);
   video.muted = query.get("muted") === "1";
   const readFrameIndex = frameIndexReader(video);
 
   const connection = await connectHub(query.get("hub")!);
+  const joined = hubMode
+    ? connection.invoke<RoomSnapshot>(roomHub.joinRoom, query.get("invite"), query.get("id"))
+    : Promise.resolve(undefined as never);
   const clock: TimedClockSample[] = [];
-  const offsetMs = () => filteredClockSample(clock, 8)?.offsetMs ?? 0;
+  const filterSize = hubMode ? CLOCK_FILTER_SIZE : 8;
+  const offsetMs = () => filteredClockSample(clock, filterSize)?.offsetMs ?? 0;
   const serverMs = (perfMs = performance.now()) => perfEpochMs(perfMs) + injectMs + offsetMs();
   let pinging = true;
   const pingLoop = (async () => {
     for (let i = 0; pinging; i++) {
       clock.push(await ping(connection));
-      await sleep(i < 8 ? num("greedyMs", 250) : num("pollMs", 2000));
+      if (hubMode) {
+        await connection.invoke(roomHub.reportClock, clockReport(clock));
+        await sleep(nextPingDelayMs(clock.length));
+      } else {
+        await sleep(i < 8 ? num("greedyMs", 250) : num("pollMs", 2000));
+      }
     }
   })();
 
@@ -372,9 +391,11 @@ async function viewerExperiment() {
   if (video.readyState < 4) {
     await once(video, "canplaythrough");
   }
-  await seekTo(video, timeline[0].positionMs / 1000);
+  if (!hubMode) {
+    await seekTo(video, timeline[0].positionMs / 1000);
+  }
   video.requestVideoFrameCallback(onFrame);
-  while (clock.length < 8) {
+  while (clock.length < filterSize) {
     await sleep(50);
   }
 
@@ -389,7 +410,7 @@ async function viewerExperiment() {
   };
 
   // Preroll: lúc đang dừng, seek trước tới vị trí + lead để frame đầu tiên sau play() khớp mốc.
-  const runCommand = async (state: Anchor, index: number) => {
+  const runLabCommand = async (state: Anchor, index: number) => {
     const previousAnchor = timeline[index - 1];
     if (preroll && state.playing && !previousAnchor?.playing) {
       await waitUntil(state.atServerMs - 1000);
@@ -418,6 +439,80 @@ async function viewerExperiment() {
     events.push({ kind: index === 0 ? "play" : "resume", atMs: state.atServerMs, detail: lateMs });
   };
 
+  // Lệnh tới qua SignalR và chạy bằng đúng code của app (planCommand, runCommand). Lệnh seek lúc đang dừng trước lần
+  // play đầu chỉ dựng vị trí xuất phát, không vào timeline phân tích.
+  async function runHubCommands() {
+    const snapshot = await joined;
+    let current = snapshot.anchor;
+    // Vào sau lệnh dựng vị trí xuất phát (mạng chậm): về đúng mốc hiện tại trước khi nhận lệnh kế tiếp.
+    if (!current.playing) {
+      await seekTo(video, current.positionMs / 1000);
+    }
+    let seq = snapshot.seq;
+    const commandClock: CommandClock = { serverNowMs: () => serverMs(), sleep };
+    const target = {
+      play: async () => {
+        errors.length = 0;
+        learnAfterSeek = preroll;
+        await video.play();
+      },
+      pause: () => video.pause(),
+      seekTo: async (positionMs: number) => {
+        busy = true;
+        await seekTo(video, positionMs / 1000);
+        busy = false;
+      },
+    };
+    const pending: Promise<void>[] = [];
+    connection.on(roomHub.playbackCommand, (command: PlaybackCommand) => {
+      if (command.seq <= seq) {
+        return;
+      }
+      seq = command.seq;
+      const previous = current;
+      current = command.anchor;
+      if (command.anchor.playing || timeline.length) {
+        timeline.push(command.anchor);
+      }
+      const plan = planCommand(previous, command, seekLeadMs);
+      events.push({ kind: `${command.kind}Arrived`, atMs: serverMs(), detail: command.anchor.atServerMs - serverMs() });
+      pending.push(
+        runCommand(plan, target, commandClock, seekLeadMs, () => seq === command.seq).then((outcome) => {
+          if ("superseded" in outcome) {
+            return;
+          }
+          if (plan.action === "seekPlaying") {
+            errors.length = 0;
+            learnAfterSeek = config.method !== "off";
+          }
+          events.push({ kind: plan.action, atMs: plan.atServerMs, detail: outcome.lateMs });
+        }),
+      );
+    });
+    if (query.get("controller") === "1") {
+      await controlRoom();
+    }
+    await waitUntil(endMs - 1000);
+    await Promise.all(pending);
+  }
+
+  // Bấm lệnh theo kịch bản của lab, trừ đi lead của lệnh trước để mốc rơi gần giờ danh nghĩa.
+  async function controlRoom() {
+    let leadMs = 500;
+    connection.on(roomHub.playbackCommand, (command: PlaybackCommand) => {
+      leadMs = command.leadMs;
+    });
+    const issue = async (atMs: number, method: string, ...args: number[]) => {
+      await waitUntil(atMs - leadMs);
+      await connection.invoke(method, ...args);
+    };
+    await issue(t0Ms - 4_000, roomHub.seek, 2_000);
+    await issue(t0Ms, roomHub.play);
+    await issue(t0Ms + 25_000, roomHub.seek, 40_000);
+    await issue(t0Ms + 35_000, roomHub.pause);
+    await issue(t0Ms + 38_000, roomHub.play);
+  }
+
   const stall = async () => {
     if (stallMs <= 0) {
       return;
@@ -430,8 +525,12 @@ async function viewerExperiment() {
   };
 
   const stallDone = stall();
-  for (const [index, state] of timeline.entries()) {
-    await runCommand(state, index);
+  if (hubMode) {
+    await runHubCommands();
+  } else {
+    for (const [index, state] of timeline.entries()) {
+      await runLabCommand(state, index);
+    }
   }
   await stallDone;
   await waitUntil(endMs);
@@ -450,8 +549,11 @@ async function viewerExperiment() {
     rateBias,
     t0Ms,
     timeline,
+    commands: hubMode ? "hub" : "url",
     clockError: absSummary(
-      clock.slice(8).map((s, i) => filteredClockSample(clock.slice(0, i + 9))!.offsetMs - s.truthMs),
+      clock
+        .slice(filterSize)
+        .map((s, i) => filteredClockSample(clock.slice(0, i + filterSize + 1))!.offsetMs - s.truthMs),
     ),
     rttMs: summarize(clock.map((s) => s.rttMs)),
     seekLeadMs,

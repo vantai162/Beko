@@ -278,6 +278,54 @@ Hệ quả: Drift Correction và phép đo Skew của app dựa trên `mediaTime
 từ khâu tạo Variant: kiểm `start_time` của mọi stream bằng ffprobe sau khi Remux hay Transcode, và lab đo theo nội dung
 frame cho mọi Playback Method.
 
+### 5. Lệnh đi qua coordinator thật (#8)
+
+Bổ sung ở [#8](https://github.com/vantai162/Beko/issues/8): mục 3 truyền lịch lệnh qua URL; ở đây lệnh đi đúng đường của
+app. Lab tạo Room qua `POST /api/rooms`, 5 Viewer (cùng cấu hình mạng, Variant, offset giả, drift, stall như mục 3) vào
+Room bằng `JoinRoom`, gửi `ReportClock` sau mỗi ping (bộ lọc 16 mẫu, nhịp `nextPingDelayMs`), v0 bấm `Seek`/`Play`/
+`Pause` qua hub theo cùng kịch bản. Viewer chạy lệnh bằng chính [`commands.ts`](../../web/src/lib/sync/commands.ts) của
+app; Drift Correction rate + seek 250 ms + preroll như cấu hình đã chọn. Coordinator chọn lead
+`clamp(2 × RTT lớn nhất, 500, 3000)` ms.
+
+```bash
+docs/research/scripts/playout-lab.sh docs/research/scripts/out-playout hub 3
+```
+
+Linux, Chrome 159.0.8154.58, màn 1920×1080 144 Hz, 5 cửa sổ một hàng ở mép trên (lượt đầu có hai cửa sổ bị che, chỉ ~1 frame/s,
+nên đổi bố cục và loại lượt đó). Mỗi Viewer ≥ 18 frame mỗi giây đang phát ở cả 3 lượt.
+
+| Lượt | p50 ổn định | p99 ổn định | p99 từng frame | Hồi phục < 100 ms sau play / stall / seek / resume |
+| ---- | ----------- | ----------- | -------------- | -------------------------------------------------- |
+| 1    | 34,4        | 62,3        | 48,9           | 1,0 / 1,5 / 0,5 / 0,5 s                            |
+| 2    | 34,6        | 51,3        | 41,5           | 0,5 / 1,5 / 1,0 / 1,0 s                            |
+| 3    | 24,7        | 37,6        | 41,7           | 0,9 / 1,5 / 0,5 / 1,0 s                            |
+
+Đơn vị Skew: ms, cặp Viewer xấu nhất, cửa sổ 500 ms, nhận diện frame theo nội dung hình.
+
+Lệnh và đồng hồ, gộp 3 lượt:
+
+| Viewer   | Sai số clock thật p99 (ms) | Mục tiêu từ mục 1 (ms) | Lệnh tới sớm trước mốc, nhỏ nhất (ms) | Làm trễ so với mốc, lớn nhất (ms) |
+| -------- | -------------------------- | ---------------------- | ------------------------------------- | --------------------------------- |
+| loopback | 0,2                        | 0,91                   | 499                                   | 2,9                               |
+| lan      | 0,3                        | 1,36                   | 498                                   | 0,1                               |
+| wan      | 0,9                        | 2,40                   | 477                                   | 3,7                               |
+| wan-asym | 15,5                       | 17,34                  | 472                                   | 0,1                               |
+| slow4g   | 7,6                        | 10,86                  | 430                                   | 2,1                               |
+
+Đọc kết quả:
+
+- **p99 37–62 ms, dưới mục tiêu 90 ms**; hồi phục nhanh như mục 3 (preroll). **p50 34,4–34,6 ms ở 2/3 lượt, hơi trên
+  mục tiêu 30 ms**. Lệnh không phải nguyên nhân: mọi lệnh làm đúng mốc trong ≤ 3,7 ms. Ứng viên là lệch cố định +15 ms
+  của v3 (mạng bất đối xứng, mục 1) cộng nhiễu của lượt; 3 lượt chưa đủ để tách. Giữ mục tiêu, đo lại nhiều lượt hơn ở
+  [#21](https://github.com/vantai162/Beko/issues/21).
+- **Lead đủ**: RTT lớn nhất Viewer báo lên là 376 ms (slow4g) nên lead 752 ms; lệnh tới Viewer chậm nhất còn ≥ 430 ms
+  trước mốc, đủ cho preroll. Không lệnh nào tới trễ.
+- **Sai số clock thật của mọi Viewer nằm trong bảng mục 1** (bộ lọc 16 mẫu). Cận ±RTT/2 coordinator log được là cận
+  trên an toàn nhưng rộng: slow4g có cận 76–103 ms (vượt ngưỡng cảnh báo 45 ms, log `Warning`) trong khi sai số thật
+  ≤ 7,6 ms.
+- **Bỏ bias cắt ms**: `ClockPong` chở số thực ms (#8 chọn đổi contract thay vì bù +0,5 ms phía client, câu hỏi mở 5);
+  bias trên mạng đối xứng còn −0,9 tới +0,3 ms thay vì luôn −0,3 tới −0,5 ms.
+
 ### Sai số của phép đo và giới hạn lab
 
 - **Lượng tử vsync**: màn 75 Hz, nên Skew giữa hai cửa sổ chỉ nhận bội số của 13,3 ms; lệch thật 10 ms có thể đo thành
@@ -348,8 +396,8 @@ Named constant (giá trị đã trong code):
 4. **`preservesPitch = false`**: audio dời đúng theo rate nhỏ, nhưng `currentTime` chỉ theo đúng ở 1,0005 (lệch ở 1,001
    và 1,002, một lần đo). Mặc định: giữ `preservesPitch = true` với bước ≥ 0,5%; đo lại nhiều lần trước khi dùng
    resample cho rate rất nhỏ.
-5. **Bù bias cắt ms của coordinator**: +0,5 ms phía client hay đổi `ClockPong` sang số thực. Mặc định: chưa bù (nhỏ hơn
-   mọi ngưỡng); quyết ở [#8](https://github.com/vantai162/Beko/issues/8).
+5. ~~**Bù bias cắt ms của coordinator**~~: đã quyết ở [#8](https://github.com/vantai162/Beko/issues/8): `ClockPong` chở
+   số thực ms (mục 5).
 6. **Mạng bất đối xứng** cho lệch cố định nửa phần chênh. Mặc định: chấp nhận; Viewer nào có RTT lớn bất thường thì
    telemetry ([#20](https://github.com/vantai162/Beko/issues/20)) ghi lại.
 

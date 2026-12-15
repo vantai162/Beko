@@ -1,0 +1,69 @@
+import { Alert, Card, Flex, Layout, Typography } from "antd";
+import { useRef, useState, type ChangeEvent } from "react";
+import { useParams } from "react-router";
+
+import { loadViewerIdentity } from "~/lib/adminAuth";
+import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
+import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
+import { usePlaybackSync } from "~/modules/playback/playback.hooks";
+
+const displayName = loadViewerIdentity().displayName;
+
+export function RoomPlaybackPage() {
+  const { inviteCode = "" } = useParams();
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [fileUrl, setFileUrl] = useState<string | null>(null);
+  const sync = usePlaybackSync(inviteCode, displayName, videoRef);
+
+  const onPickFile = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      setFileUrl((previous) => {
+        if (previous) {
+          URL.revokeObjectURL(previous);
+        }
+        return URL.createObjectURL(file);
+      });
+    }
+  };
+
+  const joined = sync.connection.kind === "joined";
+  return (
+    <Layout.Content style={{ padding: 24, maxWidth: 960, margin: "0 auto", width: "100%" }}>
+      <Flex vertical gap="middle">
+        <Typography.Title level={3}>
+          {sync.connection.kind === "joined" ? sync.connection.room.name : "Room"}
+        </Typography.Title>
+        {sync.connection.kind === "error" && (
+          <Alert type="error" showIcon title={`Không vào được Room: ${sync.connection.message}`} />
+        )}
+        <Card size="small" title="Media File">
+          <Flex vertical gap="small">
+            <Typography.Text type="secondary">
+              Tạm thời mỗi Viewer tự chọn cùng một file trên máy mình; phát Media File từ server thuộc #47.
+            </Typography.Text>
+            <input type="file" accept="video/*" onChange={onPickFile} aria-label="Chọn Media File" />
+            {fileUrl && (
+              <video
+                ref={videoRef}
+                src={fileUrl}
+                preload="auto"
+                playsInline
+                style={{ width: "100%" }}
+                onLoadedData={sync.alignToRoom}
+              />
+            )}
+            <PlaybackControls
+              disabled={!joined}
+              disabledReason={joined ? null : "Chưa vào Room"}
+              onPlay={sync.play}
+              onPause={sync.pause}
+              onSeek={sync.seek}
+            />
+          </Flex>
+        </Card>
+        <ClockStatusCard clock={sync.clock} lastCommand={sync.lastCommand} />
+      </Flex>
+    </Layout.Content>
+  );
+}
