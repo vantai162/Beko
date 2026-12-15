@@ -44,7 +44,7 @@ public sealed class TelemetryControllerTests(BekoAppFactory factory) : IClassFix
         using var export = await http.SendAsync(request, ct);
         var lines = (await export.Content.ReadAsStringAsync(ct))
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Select(line => JsonDocument.Parse(line).RootElement)
+            .Select(line => JsonElement.Parse(line))
             .ToList();
 
         Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
