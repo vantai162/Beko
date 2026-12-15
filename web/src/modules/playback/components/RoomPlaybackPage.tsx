@@ -4,6 +4,7 @@ import { useParams } from "react-router";
 
 import { loadViewerIdentity } from "~/lib/adminAuth";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
+import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
 import { usePlaybackSync } from "~/modules/playback/playback.hooks";
 
@@ -37,6 +38,7 @@ export function RoomPlaybackPage() {
         {sync.connection.kind === "error" && (
           <Alert type="error" showIcon title={`Không vào được Room: ${sync.connection.message}`} />
         )}
+        {sync.joining && <JoiningNotice phase={sync.joining.phase} />}
         <Card size="small" title="Media File">
           <Flex vertical gap="small">
             <Typography.Text type="secondary">
@@ -49,8 +51,8 @@ export function RoomPlaybackPage() {
                 src={fileUrl}
                 preload="auto"
                 playsInline
-                style={{ width: "100%" }}
-                onLoadedData={sync.alignToRoom}
+                style={{ width: "100%", visibility: sync.joining?.hidden ? "hidden" : "visible" }}
+                onLoadedData={sync.onVideoLoaded}
               />
             )}
             <PlaybackControls

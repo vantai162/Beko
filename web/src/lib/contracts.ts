@@ -49,7 +49,19 @@ export type PlaybackCommand = {
   leadMs: number;
 };
 
-export type RoomSnapshot = { roomId: string; name: string; anchor: Anchor; seq: number; viewerId: string };
+// JoinRoom(inviteCode, displayName, viewerToken). viewerToken: danh tính của trình duyệt, gửi lại khi vào lại để giữ tên và
+// vai trò (sync-policy.md mục 16); rejoined: Viewer này đã ở trong Room trước đó, không phải người mới.
+export type RoomSnapshot = {
+  roomId: string;
+  name: string;
+  anchor: Anchor;
+  seq: number;
+  viewerId: string;
+  displayName: string;
+  isHost: boolean;
+  rejoined: boolean;
+  viewerToken: string;
+};
 
 // Một mẫu thời điểm frame lên màn hình (rVFC), giờ server; gửi theo lô (docs/research/skew-measurement.md, phương án B).
 export type FrameTiming = { mediaTimeMs: number; presentedAtMs: number };

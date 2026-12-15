@@ -26,6 +26,7 @@ import {
   type DriftCorrectionConfig,
 } from "~/lib/sync/driftCorrection";
 import { anchorAt, playheadErrorMs, positionAtMs, type Anchor } from "~/lib/sync/anchor";
+import { JOIN_MIN_CLOCK_SAMPLES, JOIN_SEEK_LEAD_MS, runJoin } from "~/lib/sync/joining";
 
 const query = new URLSearchParams(location.search);
 const num = (name: string, fallback: number) => Number(query.get(name) ?? fallback);
@@ -304,9 +305,18 @@ async function viewerExperiment() {
   video.muted = query.get("muted") === "1";
   const readFrameIndex = frameIndexReader(video);
 
-  const connection = await connectHub(query.get("hub")!);
+  // Joining (#13): Viewer vào muộn chỉ kết nối lúc joinAtS (giờ thật, cùng máy với orchestrator); Viewer reconnectAtS
+  // mất kết nối offlineMs rồi vào lại bằng token của mình.
+  const joinAtMs = query.has("joinAtS") ? t0Ms + num("joinAtS", 0) * 1000 : null;
+  const reconnectAtMs = query.has("reconnectAtS") ? t0Ms + num("reconnectAtS", 0) * 1000 : null;
+  const offlineMs = num("offlineMs", 4000);
+  while (joinAtMs !== null && Date.now() < joinAtMs) {
+    await sleep(20);
+  }
+  let connection = await connectHub(query.get("hub")!);
+  const joinRequestedAtPerfMs = performance.now();
   const joined = hubMode
-    ? connection.invoke<RoomSnapshot>(roomHub.joinRoom, query.get("invite"), query.get("id"))
+    ? connection.invoke<RoomSnapshot>(roomHub.joinRoom, query.get("invite"), query.get("id"), null)
     : Promise.resolve(undefined as never);
   const clock: TimedClockSample[] = [];
   const filterSize = hubMode ? CLOCK_FILTER_SIZE : 8;
@@ -315,11 +325,16 @@ async function viewerExperiment() {
   let pinging = true;
   const pingLoop = (async () => {
     for (let i = 0; pinging; i++) {
-      clock.push(await ping(connection));
       if (hubMode) {
-        await connection.invoke(roomHub.reportClock, clockReport(clock));
+        try {
+          clock.push(await ping(connection));
+          await connection.invoke(roomHub.reportClock, clockReport(clock));
+        } catch {
+          // đang mất kết nối (thí nghiệm reconnect)
+        }
         await sleep(nextPingDelayMs(clock.length));
       } else {
+        clock.push(await ping(connection));
         await sleep(i < 8 ? num("greedyMs", 250) : num("pollMs", 2000));
       }
     }
@@ -408,7 +423,8 @@ async function viewerExperiment() {
     await seekTo(video, timeline[0].positionMs / 1000);
   }
   video.requestVideoFrameCallback(onFrame);
-  while (clock.length < filterSize) {
+  // Vào muộn: như app, nhập vào khi clock đủ mẫu cho Joining chứ không chờ đủ bộ lọc.
+  while (clock.length < (joinAtMs === null ? filterSize : JOIN_MIN_CLOCK_SAMPLES)) {
     await sleep(50);
   }
 
@@ -457,11 +473,8 @@ async function viewerExperiment() {
   async function runHubCommands() {
     const snapshot = await joined;
     let current = snapshot.anchor;
-    // Vào sau lệnh dựng vị trí xuất phát (mạng chậm): về đúng mốc hiện tại trước khi nhận lệnh kế tiếp.
-    if (!current.playing) {
-      await seekTo(video, current.positionMs / 1000);
-    }
     let seq = snapshot.seq;
+    const viewerToken = snapshot.viewerToken;
     const commandClock: CommandClock = { serverNowMs: () => serverMs(), sleep };
     const target = {
       play: async () => {
@@ -476,8 +489,27 @@ async function viewerExperiment() {
         busy = false;
       },
     };
+    // Lệnh tới lúc đang Joining chỉ cập nhật mốc, như app; runJoin tự lên kế hoạch lại.
+    let merging = false;
+    const merge = async (kind: string, requestedAtMs: number) => {
+      merging = true;
+      events.push({ kind: `${kind}Requested`, atMs: requestedAtMs, detail: 0 });
+      const outcome = await runJoin(target, commandClock, {
+        room: () => ({ anchor: current, seq }),
+        videoPlaying: () => !video.paused,
+        seekLeadMs: kind === "join" ? JOIN_SEEK_LEAD_MS : seekLeadMs,
+        onPhase: () => undefined,
+      });
+      merging = false;
+      if (outcome.plan.action === "seekPlaying") {
+        errors.length = 0;
+        learnAfterSeek = config.method !== "off";
+      }
+      events.push({ kind: `${kind}Merged`, atMs: outcome.plan.atServerMs, detail: outcome.lateMs });
+      events.push({ kind: `${kind}Attempts`, atMs: outcome.plan.atServerMs, detail: outcome.attempts });
+    };
     const pending: Promise<void>[] = [];
-    connection.on(roomHub.playbackCommand, (command: PlaybackCommand) => {
+    const onCommand = (command: PlaybackCommand) => {
       if (command.seq <= seq) {
         return;
       }
@@ -486,6 +518,9 @@ async function viewerExperiment() {
       current = command.anchor;
       if (command.anchor.playing || timeline.length) {
         timeline.push(command.anchor);
+      }
+      if (merging) {
+        return;
       }
       const plan = planCommand(previous, command, seekLeadMs);
       events.push({ kind: `${command.kind}Arrived`, atMs: serverMs(), detail: command.anchor.atServerMs - serverMs() });
@@ -501,10 +536,48 @@ async function viewerExperiment() {
           events.push({ kind: plan.action, atMs: plan.atServerMs, detail: outcome.lateMs });
         }),
       );
-    });
+    };
+    connection.on(roomHub.playbackCommand, onCommand);
+    if (joinAtMs !== null) {
+      if (current.playing) {
+        timeline.push(current);
+      }
+      await merge("join", serverMs(joinRequestedAtPerfMs));
+    } else if (!current.playing) {
+      // Vào sau lệnh dựng vị trí xuất phát (mạng chậm): về đúng mốc hiện tại trước khi nhận lệnh kế tiếp.
+      await seekTo(video, current.positionMs / 1000);
+    }
+
+    const reconnect = async () => {
+      if (reconnectAtMs === null) {
+        return;
+      }
+      await waitUntil(reconnectAtMs);
+      await connection.stop();
+      events.push({ kind: "disconnected", atMs: serverMs(), detail: offlineMs });
+      await sleep(offlineMs);
+      connection = await connectHub(query.get("hub")!);
+      connection.on(roomHub.playbackCommand, onCommand);
+      const requestedAtMs = serverMs();
+      const again = await connection.invoke<RoomSnapshot>(
+        roomHub.joinRoom,
+        query.get("invite"),
+        query.get("id"),
+        viewerToken,
+      );
+      events.push({ kind: "rejoined", atMs: requestedAtMs, detail: again.rejoined ? 1 : 0 });
+      if (again.seq !== seq) {
+        seq = again.seq;
+        current = again.anchor;
+        timeline.push(again.anchor);
+        await merge("reconnect", requestedAtMs);
+      }
+    };
+
     if (query.get("controller") === "1") {
       await controlRoom();
     }
+    await reconnect();
     await waitUntil(endMs - 1000);
     await Promise.all(pending);
   }
@@ -604,13 +677,16 @@ function pairSkews(a: ViewerResult, b: ViewerResult, key: Keyed) {
 
 // Kiểm lượt chạy hợp lệ: số frame ít nhất trong một giây đang phát (cửa sổ bị che thì rVFC thưa đi).
 function framesPerSecondMin(v: ViewerResult): number {
+  // Viewer vào muộn: chỉ tính từ giây thứ hai sau khi nhập vào.
+  const merged = v.events.find((e) => e.kind === "joinMerged");
+  const fromS = merged ? Math.ceil((merged.atMs - v.t0Ms) / 1000) + 1 : 2;
   const counts = new Map<number, number>();
   for (const f of v.frames) {
     const second = Math.floor((f.shownAtMs - v.t0Ms) / 1000);
     counts.set(second, (counts.get(second) ?? 0) + 1);
   }
   const playing = [...Array(55).keys()].filter(
-    (s) => s >= 2 && ![12, 13, 25, 26].includes(s) && (s < 35 || s >= 39) && s < 54,
+    (s) => s >= fromS && ![12, 13, 25, 26].includes(s) && (s < 35 || s >= 39) && s < 54,
   );
   return Math.min(...playing.map((s) => counts.get(s) ?? 0));
 }
@@ -622,7 +698,10 @@ const RECOVERY_HOLD_MS = 2_000;
 function analyzePlayout(viewers: ViewerResult[], key: Keyed = "pictureMs", targetsMs: readonly number[] = [50, 100]) {
   const t0 = viewers[0].t0Ms;
   const commandTimes = viewers[0].timeline.map((s) => s.atServerMs);
-  const stalls = viewers.flatMap((v) => v.events.filter((e) => e.kind === "stall").map((e) => e.atMs));
+  // Vào muộn và vào lại (#13) là nhiễu như stall: thời gian hồi phục tính từ lúc yêu cầu vào.
+  const stalls = viewers.flatMap((v) =>
+    v.events.filter((e) => ["stall", "joinRequested", "reconnectRequested"].includes(e.kind)).map((e) => e.atMs),
+  );
   const disturbances = [...commandTimes, ...stalls].sort((x, y) => x - y);
   const windows = new Map<number, number>();
   const rawWorst: number[] = [];
