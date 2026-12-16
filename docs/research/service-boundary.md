@@ -192,7 +192,7 @@ Client → server (method):
 | `Seek` | `positionMs` | | |
 | `ReportPlayerState` | `{ state, positionMs, atServerMs }` | | Stall, Joining xong, Away |
 | `ReportFrameTimings` | lô `{ mediaTimeMs, presentedAtMs }[]` | | Đo Skew, [#19](https://github.com/vantai162/Beko/issues/19) / [#20](https://github.com/vantai162/Beko/issues/20): mẫu 10 Hz, gửi mỗi giây; `presentedAtMs` là giờ server |
-| `ReportViewerEvent` | `{ kind: "stateChanged" \| "variantChanged", atServerMs, state, variantId, reason }` | | Sự kiện cho timeline Skew ([#20](https://github.com/vantai162/Beko/issues/20)): `state` là `ViewerState`; `reason` của đổi Variant là `viewer` \| `auto` \| `degrade`. Giá trị lạ bị từ chối |
+| `ReportViewerEvent` | `{ kind: "stateChanged" \| "variantChanged", atServerMs, state, variantId, reason }` | | Sự kiện cho timeline Skew ([#20](https://github.com/vantai162/Beko/issues/20)); `stateChanged` còn đổi trạng thái của Viewer trong `RoomViewers` (#9). `atServerMs` là ms nguyên; `state` là `ViewerState`; `reason` của đổi Variant là `viewer` \| `auto` \| `degrade`. Giá trị lạ bị từ chối |
 | `StartStream` | | | Xin kết nối Server Stream; coordinator trả `SdpOffer` |
 | `SendSdpAnswer` | `sdp` | | |
 | `SendIceCandidate` | `candidate` | | Trickle từ trình duyệt |
@@ -203,7 +203,7 @@ Server → client (event):
 |---|---|
 | `RoomSnapshot` | Room Settings, Host, danh sách Viewer và trạng thái, `Anchor`, Source |
 | `PlaybackCommand` | `{ kind: "play" \| "pause" \| "seek", anchor: Anchor, issuedBy, seq, leadMs }`; gửi cho cả Room, kể cả người bấm |
-| `ViewerChanged` | `{ viewerId, displayName, state, variantId }` (vào, ra, đổi trạng thái, đổi Variant) |
+| `RoomViewers` | `[{ viewerId, displayName, isHost, state, online }]`: cả danh sách, gửi cho cả Room khi có người vào, mất kết nối hoặc đổi trạng thái ([#9](https://github.com/vantai162/Beko/issues/9)); thay cho `ViewerChanged` phác thảo trước đây. `variantId` thêm khi có đổi Variant (#11) |
 | `QualityChanged` | `{ variantId, chosenVariantId, reason: "network" \| "device" \| "serverLoad" \| "recovered" }`; gửi riêng cho Viewer bị đổi, và cho Host khi `serverLoad` |
 | `RoomEvent` | `{ kind, actor, ... }` cho thông báo "ai làm gì" ([user-journey](../product/user-journey.md) mục 2) |
 | `SdpOffer` | `{ sdp }` |

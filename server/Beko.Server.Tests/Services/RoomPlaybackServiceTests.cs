@@ -170,4 +170,54 @@ public sealed class RoomPlaybackServiceTests
         Assert.NotNull(_playback.Play("c2"));
         Assert.DoesNotContain(_telemetry.Drain(0), r => r.Kind == TelemetryKinds.ViewerLeft);
     }
+
+    [Fact]
+    public void EveryViewersReportedStateIsVisibleToTheWholeRoom()
+    {
+        var an = _playback.Join("c1", _inviteCode, "An", null)!;
+        var binh = _playback.Join("c2", _inviteCode, "Bình", null)!;
+
+        var outcome = _playback.ReportViewerEvent("c2", StateChanged(ViewerStates.Lagging));
+
+        Assert.Equal(new ViewerEventOutcome(true, an.RoomId), outcome);
+        Assert.Equal(
+            [
+                new RoomViewer(an.ViewerId, "An", false, ViewerStates.Joining, true),
+                new RoomViewer(binh.ViewerId, "Bình", false, ViewerStates.Lagging, true),
+            ],
+            _playback.Viewers(an.RoomId));
+    }
+
+    [Fact]
+    public void RepeatingTheSameStateDoesNotChangeTheRoomList()
+    {
+        _playback.Join("c1", _inviteCode, "An", null);
+        _playback.ReportViewerEvent("c1", StateChanged(ViewerStates.InSync));
+
+        Assert.Equal(new ViewerEventOutcome(true, null), _playback.ReportViewerEvent("c1", StateChanged(ViewerStates.InSync)));
+    }
+
+    [Fact]
+    public void DisconnectedViewerStaysListedAsOfflineAndComesBackThroughJoining()
+    {
+        var first = _playback.Join("c1", _inviteCode, "An", null)!;
+        _playback.ReportViewerEvent("c1", StateChanged(ViewerStates.InSync));
+
+        Assert.Equal(first.RoomId, _playback.Leave("c1"));
+        Assert.False(_playback.Viewers(first.RoomId).Single().Online);
+
+        _playback.Join("c2", _inviteCode, "An", first.ViewerToken);
+        Assert.Equal(new RoomViewer(first.ViewerId, "An", false, ViewerStates.Joining, true), _playback.Viewers(first.RoomId).Single());
+    }
+
+    [Fact]
+    public void UnknownStateIsRejected()
+    {
+        _playback.Join("c1", _inviteCode, "An", null);
+
+        Assert.False(_playback.ReportViewerEvent("c1", StateChanged("sleepy")).Valid);
+    }
+
+    private ViewerEventReport StateChanged(string state) =>
+        new(ViewerEventKinds.StateChanged, _clock.GetUtcNow().ToUnixTimeMilliseconds(), state, null, null);
 }

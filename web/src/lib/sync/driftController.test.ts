@@ -1,0 +1,118 @@
+import { describe, expect, it } from "vitest";
+
+import type { Anchor } from "~/lib/contracts";
+import { DEFAULT_DRIFT_CORRECTION, INITIAL_SEEK_LEAD_MS } from "~/lib/sync/driftCorrection";
+import { createDriftController, driftCorrectionFor, type DriftController } from "~/lib/sync/driftController";
+import { CLIENT_PLAYBACK_ZONES } from "~/lib/sync/zones";
+
+const FRAME_MS = 1000 / 24;
+const TICK_MS = 100;
+const playing: Anchor = { positionMs: 0, atServerMs: 0, playing: true };
+
+// Viewer phát lệch errorMs(t) so với Room; trả quyết định cuối cùng và chuỗi vùng theo tick.
+function play(controller: DriftController, errorMs: (atMs: number) => number, durationMs: number) {
+  const corrections = [];
+  const zones = [];
+  let nextTick = TICK_MS;
+  for (let atMs = 0; atMs <= durationMs; atMs += FRAME_MS) {
+    const correction = controller.frame({
+      mediaTimeMs: atMs + errorMs(atMs),
+      shownAtMs: atMs,
+      anchor: playing,
+      measuring: true,
+    });
+    if (correction) {
+      corrections.push(correction);
+    }
+    while (nextTick <= atMs) {
+      zones.push(controller.tick({ atMs: nextTick, anchor: playing, measuring: true, videoStopped: false }));
+      nextTick += TICK_MS;
+    }
+  }
+  return { corrections, zones };
+}
+
+describe("drift controller", () => {
+  it("slows a Viewer that runs ahead and reports Correcting while it pulls them back", () => {
+    const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
+
+    const { corrections, zones } = play(controller, () => 120, 3_000);
+
+    expect(corrections.at(-1)).toEqual({ kind: "rate", rate: 1 - DEFAULT_DRIFT_CORRECTION.maxRateDelta });
+    expect(zones.at(-1)).toBe("correcting");
+  });
+
+  it("asks for a seek once the error passes the seek threshold", () => {
+    const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
+
+    const { corrections } = play(controller, () => -DEFAULT_DRIFT_CORRECTION.seekThresholdMs - 50, 1_000);
+
+    expect(corrections.at(-1)).toEqual({ kind: "seek" });
+  });
+
+  it("stays In sync and leaves the rate alone inside the dead zone", () => {
+    const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
+
+    const { corrections, zones } = play(controller, () => 5, 3_000);
+
+    expect(corrections.every((c) => c.kind === "rate" && c.rate === 1)).toBe(true);
+    expect(new Set(zones)).toEqual(new Set(["inSync"]));
+  });
+
+  it("learns the seek lead from the first window after a seek", () => {
+    const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
+    controller.restart(true);
+
+    play(controller, () => -100, 1_000);
+
+    expect(controller.seekLeadMs()).toBeGreaterThan(INITIAL_SEEK_LEAD_MS);
+  });
+
+  it("reports Lagging when the video stops while the Room plays", () => {
+    const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
+    let zone = controller.tick({ atMs: 0, anchor: playing, measuring: true, videoStopped: true });
+    for (let atMs = TICK_MS; atMs <= CLIENT_PLAYBACK_ZONES.stallMs; atMs += TICK_MS) {
+      zone = controller.tick({ atMs, anchor: playing, measuring: true, videoStopped: true });
+    }
+
+    expect(zone).toBe("lagging");
+  });
+
+  it("does not judge a Viewer while they are not measuring (seeking, Joining, Away)", () => {
+    const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
+
+    const correction = controller.frame({ mediaTimeMs: 9_000, shownAtMs: 0, anchor: playing, measuring: false });
+    let zone = controller.tick({ atMs: 0, anchor: playing, measuring: false, videoStopped: true });
+    for (let atMs = TICK_MS; atMs <= 2_000; atMs += TICK_MS) {
+      zone = controller.tick({ atMs, anchor: playing, measuring: false, videoStopped: true });
+    }
+
+    expect(correction).toBeNull();
+    expect(zone).toBe("inSync");
+  });
+});
+
+describe("Free", () => {
+  it("turns Drift Correction off: never nudges or seeks, however large the error", () => {
+    const controller = createDriftController(driftCorrectionFor("free"), CLIENT_PLAYBACK_ZONES, 0);
+
+    const { corrections } = play(controller, () => 2_000, 3_000);
+
+    expect(corrections.length).toBeGreaterThan(0);
+    expect(corrections.every((c) => c.kind === "rate" && c.rate === 1)).toBe(true);
+  });
+
+  it("still measures: a Viewer out of sync is Lagging, never Correcting", () => {
+    const controller = createDriftController(driftCorrectionFor("free"), CLIENT_PLAYBACK_ZONES, 0);
+
+    const { zones } = play(controller, () => 200, 3_000);
+
+    expect(zones).not.toContain("correcting");
+    expect(zones.at(-1)).toBe("lagging");
+  });
+
+  it("keeps Drift Correction on under every other Sync Policy", () => {
+    expect(driftCorrectionFor("waitForAll").method).toBe("rate");
+    expect(driftCorrectionFor("degradeThenSkip").method).toBe("rate");
+  });
+});

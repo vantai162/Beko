@@ -22,6 +22,7 @@ export const roomHub = {
   reportFrameTimings: "ReportFrameTimings",
   reportViewerEvent: "ReportViewerEvent",
   playbackCommand: "PlaybackCommand",
+  roomViewers: "RoomViewers",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -67,6 +68,15 @@ export type RoomSnapshot = {
 export type FrameTiming = { mediaTimeMs: number; presentedAtMs: number };
 
 export type ViewerState = "inSync" | "correcting" | "lagging" | "joining" | "away";
+
+// RoomViewers: danh sách Viewer cho cả phòng thấy (sync-policy.md mục 18); online = false khi mất kết nối.
+export type RoomViewer = {
+  viewerId: string;
+  displayName: string;
+  isHost: boolean;
+  state: ViewerState;
+  online: boolean;
+};
 export type VariantChangeReason = "viewer" | "auto" | "degrade";
 
 export type ViewerEventReport =

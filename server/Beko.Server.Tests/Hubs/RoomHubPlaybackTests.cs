@@ -47,6 +47,44 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     }
 
     [Fact]
+    public async Task ZoneReportedByOneViewerReachesTheWholeRoom()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null),
+            ct);
+        var inviteCode = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!.Room.InviteCode;
+
+        await using var host = Connect(app);
+        await using var guest = Connect(app);
+        var hostSees = new TaskCompletionSource<RoomViewer[]>();
+        host.On<RoomViewer[]>(RoomHubEvents.RoomViewers, viewers =>
+        {
+            if (viewers.Any(v => v.DisplayName == "Khách" && v.State == ViewerStates.Correcting))
+            {
+                hostSees.TrySetResult(viewers);
+            }
+        });
+        await host.StartAsync(ct);
+        await guest.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", inviteCode, "Host", null, ct);
+        await guest.InvokeAsync<RoomSnapshot>("JoinRoom", inviteCode, "Khách", null, ct);
+
+        await guest.InvokeAsync(
+            "ReportViewerEvent",
+            new ViewerEventReport(ViewerEventKinds.StateChanged, 0, ViewerStates.Correcting, null, null),
+            ct);
+
+        var viewers = await hostSees.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(2, viewers.Length);
+        Assert.All(viewers, v => Assert.True(v.Online));
+    }
+
+    [Fact]
     public async Task JoiningUnknownRoomIsRejected()
     {
         var ct = TestContext.Current.CancellationToken;

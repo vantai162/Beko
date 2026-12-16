@@ -124,7 +124,15 @@ public static class Skew
 public static class ViewerEvents
 {
     public static readonly IReadOnlySet<string> States =
-        new HashSet<string>(["inSync", "correcting", "lagging", "joining", "away"], StringComparer.Ordinal);
+        new HashSet<string>(
+            [
+                Contracts.ViewerStates.InSync,
+                Contracts.ViewerStates.Correcting,
+                Contracts.ViewerStates.Lagging,
+                Contracts.ViewerStates.Joining,
+                Contracts.ViewerStates.Away,
+            ],
+            StringComparer.Ordinal);
 
     public static readonly IReadOnlySet<string> VariantReasons =
         new HashSet<string>(["viewer", "auto", "degrade"], StringComparer.Ordinal);
