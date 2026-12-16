@@ -29,6 +29,7 @@ import { anchorAt, playheadErrorMs, positionAtMs, type Anchor } from "~/lib/sync
 import { JOIN_MIN_CLOCK_SAMPLES, JOIN_SEEK_LEAD_MS, runJoin } from "~/lib/sync/joining";
 import {
   CLIENT_PLAYBACK_ZONES,
+  ZONE_TICK_MS,
   initialZoneState,
   nextZoneState,
   type ZoneInput,
@@ -43,7 +44,6 @@ const once = (target: EventTarget, type: string) =>
 
 const FRAME_INDEX_BITS = 12;
 const HAVE_FUTURE_DATA = 3;
-const ZONE_TICK_MS = 100;
 // Không có frame mới trong khoảng này thì lệch của cửa sổ đã cũ (24 fps: một frame mỗi 41,7 ms).
 const ZONE_FRESH_ERROR_MS = 250;
 // Lệnh đi qua coordinator thật (#8): Viewer vào Room theo mã mời, nhận PlaybackCommand; Viewer có controller=1 bấm lệnh.

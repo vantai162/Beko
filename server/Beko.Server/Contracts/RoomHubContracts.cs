@@ -37,7 +37,14 @@ public sealed record ClockReport(double OffsetMs, double RttMs, double MaxRttMs,
 public static class RoomHubEvents
 {
     public const string PlaybackCommand = "PlaybackCommand";
+
+    // Danh sách Viewer của Room, gửi cho cả phòng mỗi khi có người vào, mất kết nối hoặc đổi trạng thái.
+    public const string RoomViewers = "RoomViewers";
 }
+
+// Trạng thái của một Viewer cho cả phòng thấy (sync-policy.md mục 18). State: inSync, correcting, lagging, joining, away.
+// Online = false khi mất kết nối; vào lại bằng token giữ nguyên ViewerId.
+public sealed record RoomViewer(string ViewerId, string DisplayName, bool IsHost, string State, bool Online);
 
 public sealed record CoordinatorHealth(MediaHealth? Media, double? MediaRttMs, string? MediaError);
 
@@ -47,6 +54,15 @@ public sealed record FrameTiming(double MediaTimeMs, double PresentedAtMs);
 // Sự kiện do Viewer báo cho timeline: StateChanged (state: inSync, correcting, lagging, joining, away) hoặc
 // VariantChanged (variantId, reason: viewer, auto, degrade).
 public sealed record ViewerEventReport(string Kind, long AtServerMs, string? State, string? VariantId, string? Reason);
+
+public static class ViewerStates
+{
+    public const string InSync = "inSync";
+    public const string Correcting = "correcting";
+    public const string Lagging = "lagging";
+    public const string Joining = "joining";
+    public const string Away = "away";
+}
 
 public static class ViewerEventKinds
 {

@@ -6,6 +6,7 @@ import { loadViewerIdentity } from "~/lib/adminAuth";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
+import { RoomViewersCard } from "~/modules/playback/components/RoomViewersCard";
 import { usePlaybackSync } from "~/modules/playback/playback.hooks";
 
 const displayName = loadViewerIdentity().displayName;
@@ -64,6 +65,10 @@ export function RoomPlaybackPage() {
             />
           </Flex>
         </Card>
+        <RoomViewersCard
+          viewers={sync.viewers}
+          selfViewerId={sync.connection.kind === "joined" ? sync.connection.room.viewerId : null}
+        />
         <ClockStatusCard clock={sync.clock} lastCommand={sync.lastCommand} />
       </Flex>
     </Layout.Content>

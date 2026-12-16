@@ -1,5 +1,6 @@
-import type { PlaybackCommandKind, RoomSnapshot } from "~/lib/contracts";
+import type { PlaybackCommandKind, RoomSnapshot, RoomViewer } from "~/lib/contracts";
 import type { JoinPhase } from "~/lib/sync/joining";
+import type { SyncZone } from "~/lib/sync/zones";
 
 export type ClockStatus = { offsetMs: number; rttMs: number; errorBoundMs: number; sampleCount: number };
 
@@ -22,6 +23,9 @@ export type PlaybackSync = {
   joining: JoiningStatus | null;
   clock: ClockStatus | null;
   lastCommand: LastCommand | null;
+  // Vùng của chính Viewer này (Drift Correction, #9) và trạng thái của mọi người trong Room.
+  zone: SyncZone;
+  viewers: RoomViewer[];
   play: () => void;
   pause: () => void;
   seek: (positionMs: number) => void;

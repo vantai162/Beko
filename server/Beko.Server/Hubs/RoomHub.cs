@@ -18,6 +18,7 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
         var snapshot = playback.Join(Context.ConnectionId, inviteCode, displayName, viewerToken)
                        ?? throw new HubException("room_not_found");
         await Groups.AddToGroupAsync(Context.ConnectionId, snapshot.RoomId);
+        await BroadcastViewers(snapshot.RoomId);
         return snapshot;
     }
 
@@ -25,11 +26,17 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
 
     public void ReportFrameTimings(FrameTiming[] batch) => playback.ReportFrameTimings(Context.ConnectionId, batch);
 
-    public void ReportViewerEvent(ViewerEventReport report)
+    public async Task ReportViewerEvent(ViewerEventReport report)
     {
-        if (!playback.ReportViewerEvent(Context.ConnectionId, report))
+        var outcome = playback.ReportViewerEvent(Context.ConnectionId, report);
+        if (!outcome.Valid)
         {
             throw new HubException("invalid_viewer_event");
+        }
+
+        if (outcome.ChangedRoomId is { } roomId)
+        {
+            await BroadcastViewers(roomId);
         }
     }
 
@@ -39,11 +46,18 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
 
     public Task Seek(long positionMs) => Broadcast(playback.Seek(Context.ConnectionId, positionMs));
 
-    public override Task OnDisconnectedAsync(Exception? exception)
+    public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        playback.Leave(Context.ConnectionId);
-        return base.OnDisconnectedAsync(exception);
+        if (playback.Leave(Context.ConnectionId) is { } roomId)
+        {
+            await BroadcastViewers(roomId);
+        }
+
+        await base.OnDisconnectedAsync(exception);
     }
+
+    private Task BroadcastViewers(string roomId) =>
+        Clients.Group(roomId).SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(roomId));
 
     // Người bấm cũng nhận lệnh qua cùng đường hẹn giờ với mọi người: Host không đi trước.
     private Task Broadcast(RoomCommand? command) =>

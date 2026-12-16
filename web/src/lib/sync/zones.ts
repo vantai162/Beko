@@ -3,6 +3,9 @@
 
 export type SyncZone = "inSync" | "correcting" | "lagging";
 
+// Nhịp tính vùng: bằng nhịp lab đã đo (sync-zones.md), mịn hơn mọi thời gian giữ (≥ 300 ms).
+export const ZONE_TICK_MS = 100;
+
 export type ZoneThresholds = {
   // |lệch| vượt mức này (giữ đủ leaveDwellMs) thì rời In sync.
   inSyncExitMs: number;

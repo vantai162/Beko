@@ -6,6 +6,9 @@ namespace Beko.Server.Services;
 
 public sealed record RoomCommand(string RoomId, PlaybackCommand Command);
 
+// ChangedRoomId: Room có danh sách Viewer vừa đổi (cần gửi lại cho cả phòng).
+public sealed record ViewerEventOutcome(bool Valid, string? ChangedRoomId);
+
 // Playhead và Viewer đang kết nối của mỗi Room, trong RAM (ADR 0001, 0002). Lưu xuống SQLite thuộc story persistence.
 public sealed partial class RoomPlaybackService(
     InstanceCoordinatorService rooms,
@@ -28,6 +31,9 @@ public sealed partial class RoomPlaybackService(
 
         // Mọi Viewer từng vào Room theo token trình duyệt; còn giữ khi họ mất kết nối để vào lại không thành người mới.
         public Dictionary<string, RoomMember> Members { get; } = new(StringComparer.Ordinal);
+
+        // Trạng thái Viewer báo gần nhất theo ViewerId (StateChanged); người mới vào bắt đầu ở Joining.
+        public Dictionary<string, string> States { get; } = new(StringComparer.Ordinal);
     }
 
     private sealed record RoomMember(string ViewerId, string DisplayName, bool IsHost);
@@ -83,6 +89,7 @@ public sealed partial class RoomPlaybackService(
             }
 
             _viewers[connectionId] = new ViewerConnection { RoomId = room.RoomId, Member = member };
+            state.States[member.ViewerId] = ViewerStates.Joining;
             telemetry.Record(
                 room.RoomId,
                 member.ViewerId,
@@ -102,14 +109,39 @@ public sealed partial class RoomPlaybackService(
         }
     }
 
-    public void Leave(string connectionId)
+    // Trả Room có danh sách Viewer vừa đổi (Viewer đó thành mất kết nối), hoặc null.
+    public string? Leave(string connectionId)
     {
         lock (_gate)
         {
-            if (_viewers.Remove(connectionId, out var viewer))
+            if (!_viewers.Remove(connectionId, out var viewer))
             {
-                telemetry.Record(viewer.RoomId, viewer.ViewerId, NowMs(), TelemetryKinds.ViewerLeft, new { });
+                return null;
             }
+
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, NowMs(), TelemetryKinds.ViewerLeft, new { });
+            return viewer.RoomId;
+        }
+    }
+
+    public IReadOnlyList<RoomViewer> Viewers(string roomId)
+    {
+        lock (_gate)
+        {
+            if (!_rooms.TryGetValue(roomId, out var room))
+            {
+                return [];
+            }
+
+            var online = _viewers.Values.Where(v => v.RoomId == roomId).Select(v => v.Member).ToHashSet();
+            return room.Members.Values
+                .Select(m => new RoomViewer(
+                    m.ViewerId,
+                    m.DisplayName,
+                    m.IsHost,
+                    room.States.GetValueOrDefault(m.ViewerId, ViewerStates.Joining),
+                    online.Contains(m)))
+                .ToList();
         }
     }
 
@@ -121,19 +153,34 @@ public sealed partial class RoomPlaybackService(
         }
     }
 
-    public bool ReportViewerEvent(string connectionId, ViewerEventReport report)
+    public ViewerEventOutcome ReportViewerEvent(string connectionId, ViewerEventReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
         if (FindViewer(connectionId) is not { } viewer || !ViewerEvents.IsValid(report))
         {
-            return false;
+            return new ViewerEventOutcome(false, null);
         }
 
         object payload = report.Kind == ViewerEventKinds.StateChanged
             ? new { state = report.State }
             : new { variantId = report.VariantId, reason = report.Reason };
         telemetry.Record(viewer.RoomId, viewer.ViewerId, report.AtServerMs, report.Kind, payload);
-        return true;
+        if (report.Kind != ViewerEventKinds.StateChanged)
+        {
+            return new ViewerEventOutcome(true, null);
+        }
+
+        lock (_gate)
+        {
+            if (!_rooms.TryGetValue(viewer.RoomId, out var room) ||
+                room.States.GetValueOrDefault(viewer.ViewerId) == report.State)
+            {
+                return new ViewerEventOutcome(true, null);
+            }
+
+            room.States[viewer.ViewerId] = report.State!;
+            return new ViewerEventOutcome(true, viewer.RoomId);
+        }
     }
 
     public void ReportClock(string connectionId, ClockReport report)

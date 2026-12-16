@@ -1,4 +1,4 @@
-import type { FrameTiming } from "~/lib/contracts";
+import type { FrameTiming, ViewerEventReport, ViewerState } from "~/lib/contracts";
 
 // 10 mẫu/s mỗi Viewer: sai số trung bình ≤ 3,7 ms so với khớp từng frame (docs/research/skew-measurement.md).
 export const SKEW_SAMPLE_INTERVAL_MS = 100;
@@ -26,4 +26,9 @@ export function createFrameTimingBatcher(intervalMs = SKEW_SAMPLE_INTERVAL_MS) {
       return taken;
     },
   };
+}
+
+// AtServerMs của coordinator là long (ms nguyên): số thực làm SignalR từ chối cả lời gọi.
+export function viewerStateEvent(atServerMs: number, state: ViewerState): ViewerEventReport {
+  return { kind: "stateChanged", atServerMs: Math.round(atServerMs), state, variantId: null, reason: null };
 }

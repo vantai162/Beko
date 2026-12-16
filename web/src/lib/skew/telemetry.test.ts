@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { createFrameTimingBatcher, SKEW_SAMPLE_INTERVAL_MS } from "~/lib/skew/telemetry";
+import { createFrameTimingBatcher, SKEW_SAMPLE_INTERVAL_MS, viewerStateEvent } from "~/lib/skew/telemetry";
 import { sampleEvery } from "~/lib/skew/skew";
 
 const frames = (count: number, fps: number, fromMs = 0) =>
@@ -25,5 +25,17 @@ describe("createFrameTimingBatcher", () => {
     batcher.offer({ mediaTimeMs: 40, presentedAtMs: 9_000 });
 
     expect(batcher.take()).toHaveLength(2);
+  });
+});
+
+describe("viewerStateEvent", () => {
+  it("sends whole milliseconds, which the coordinator reads as a long", () => {
+    expect(viewerStateEvent(1_797_000_000_123.6, "lagging")).toEqual({
+      kind: "stateChanged",
+      atServerMs: 1_797_000_000_124,
+      state: "lagging",
+      variantId: null,
+      reason: null,
+    });
   });
 });
