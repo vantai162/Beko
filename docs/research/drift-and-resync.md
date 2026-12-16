@@ -352,6 +352,8 @@ dự phòng nếu số đo cho thấy C không đạt SLO. Cần Spike đo trư�
 
 ## 7. Chưa chắc / cần tự đo
 
+Kết quả từng điểm (số đo hoặc lý do chưa đo được): [sync-zones](sync-zones.md), mục "11 điểm cần đo".
+
 1. **Độ trôi audio clock** giữa các máy Viewer (card âm thanh, tai nghe Bluetooth) so với đồng hồ server, đơn vị ms/giờ.
    Không có nguồn sơ cấp. Đo: phát cùng file trên 2–5 máy, ghi `rVFC.mediaTime` so với đồng hồ đã sync trong 1–2 giờ, tắt
    sửa lệch.

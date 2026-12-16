@@ -4,16 +4,19 @@
 # lập mạng, rồi chạy thí nghiệm. Kết quả JSON ghi vào <outdir>.
 # Cần: ffmpeg (libx264, libvpx-vp9, libopus), Chrome, Node 22+, .NET 10 SDK, `npm ci` trong web/.
 # Chế độ có cửa sổ mở tới 5 cửa sổ Chrome nhỏ; đừng che chúng khi đang đo (cửa sổ bị che thì rVFC thưa đi).
-# Dùng: docs/research/scripts/playout-lab.sh <outdir> clock|rate|viewers|controls|hub|joining|all [số-lần=3] [configs]
+# Dùng: docs/research/scripts/playout-lab.sh <outdir> clock|rate|viewers|controls|hub|joining|zones|zones-degraded|all [số-lần=3] [configs]
 # hub: lệnh play/pause/seek đi qua coordinator thật (#8, docs/research/client-playback-sync.md mục 5); coordinator phải có
 # BEKO_ADMIN_PASSWORD (script tự đặt khi tự bật coordinator).
 # joining: như hub, nhưng v3 vào Room lúc 15 s khi Room đang phát, v4 mất kết nối từ 22 s tới 26 s (lỡ lệnh seek 25 s)
 # rồi vào lại bằng token (#13).
+# zones: như hub, mỗi Viewer một loại nhiễu để đo ba vùng In sync / Correcting / Lagging (#6,
+# docs/research/sync-zones.md): v1 đứng hình 3 s, v2 drift 0,2%, v3 đứng hình 600 ms, v4 băng thông 650 kbps (dưới bitrate
+# ~900 kbps của bản gốc: lag mãn tính). zones-degraded: như zones nhưng v4 phát bản Transcode ~470 kbps (đã hạ).
 # configs: tên cấu hình Drift Correction trong `config_query` bên dưới, cách nhau bằng dấu phẩy.
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-  echo "dùng: $0 <outdir> clock|rate|viewers|controls|hub|joining|all [số-lần=3] [configs]" >&2
+  echo "dùng: $0 <outdir> clock|rate|viewers|controls|hub|joining|zones|zones-degraded|all [số-lần=3] [configs]" >&2
   exit 1
 fi
 outdir=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -124,6 +127,28 @@ if [[ $experiment == hub || $experiment == all ]]; then
     echo "hub $i xong" >&2
   done
 fi
+zones_viewers() {
+  cat <<JSON
+[{"id":"v0","video":"/lab/media/playout/original.mp4","profile":"loopback"},
+ {"id":"v1","video":"/lab/media/playout/remux.mp4","profile":"lan","injectMs":12345.6,"stallMs":3000,"stallAtS":12},
+ {"id":"v2","video":"/lab/media/playout/transcode.webm","profile":"wan","injectMs":-52000.3,"rateBias":1.002},
+ {"id":"v3","video":"/lab/media/playout/transcode-gop4.mp4","profile":"wan-asym","injectMs":7777.7,"stallMs":600,"stallAtS":17},
+ {"id":"v4","video":"/lab/media/playout/$1","profile":"slow4g","injectMs":-1000,"throttleKbps":650}]
+JSON
+}
+for zones_experiment in zones zones-degraded; do
+  if [[ $experiment == "$zones_experiment" || $experiment == all ]]; then
+    v4_video=original.mp4
+    [[ $zones_experiment == zones-degraded ]] && v4_video=transcode.webm
+    for i in $(seq 1 "$repeats"); do
+      VIEWERS="$(zones_viewers "$v4_video")" RAW_OUT="$outdir/raw-$zones_experiment-$i.json" \
+        run hub "$base" rate "seekMs=250&preroll=1" >"$outdir/$zones_experiment-$i.json"
+      node --experimental-strip-types --no-warnings "$scripts/zone-replay.mjs" "$outdir/raw-$zones_experiment-$i.json" \
+        >"$outdir/zone-replay-$zones_experiment-$i.json"
+      echo "$zones_experiment $i xong" >&2
+    done
+  fi
+done
 if [[ $experiment == joining || $experiment == all ]]; then
   joining_viewers='[{"id":"v0","video":"/lab/media/playout/original.mp4","profile":"loopback"},
     {"id":"v1","video":"/lab/media/playout/remux.mp4","profile":"lan","injectMs":12345.6},
