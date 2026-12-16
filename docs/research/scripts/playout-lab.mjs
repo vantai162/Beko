@@ -3,7 +3,8 @@
 // Dùng: node playout-lab.mjs clock|rate|viewers|hub <base-url> [method=rate] [extra-query]
 // hub: như viewers nhưng lệnh đi qua coordinator thật (#8): tạo Room, mọi Viewer vào Room, v0 bấm lệnh.
 // Biến môi trường: CHROME (đường dẫn Chrome), HEADLESS=1, PROXY_PORTS (profile:cổng,...), COORDINATOR_PORT,
-// BEKO_ADMIN_PASSWORD (cho thí nghiệm hub).
+// BEKO_ADMIN_PASSWORD (cho thí nghiệm hub), VIEWERS (JSON thay danh sách Viewer; throttleKbps giới hạn băng thông tải
+// của một cửa sổ).
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -89,7 +90,7 @@ async function launch(url, slot) {
     socket.onerror = reject;
   });
   let nextId = 1;
-  const evaluate = (expression) =>
+  const send = (method, params) =>
     new Promise((resolve, reject) => {
       const id = nextId++;
       socket.addEventListener("message", function onMessage(event) {
@@ -105,17 +106,37 @@ async function launch(url, slot) {
             ),
           );
         } else {
-          resolve(message.result.result.value);
+          resolve(message.result);
         }
       });
-      socket.send(
-        JSON.stringify({
-          id,
-          method: "Runtime.evaluate",
-          params: { expression, awaitPromise: true, returnByValue: true },
-        }),
-      );
+      socket.send(JSON.stringify({ id, method, params }));
     });
+  const evaluate = async (expression) =>
+    (
+      await send("Runtime.evaluate", {
+        expression,
+        awaitPromise: true,
+        returnByValue: true,
+      })
+    ).result.value;
+  // Giới hạn băng thông tải của riêng cửa sổ này (DevTools network throttling) sau khi module lab đã nạp (module tải qua
+  // Vite cũng bị giới hạn nếu bật sớm), rồi mới cho trang tạo video.
+  const throttle = async (kbps) => {
+    for (let i = 0; !(await evaluate("globalThis.playoutLab !== undefined")); i++) {
+      if (i >= 300) {
+        throw new Error("trang lab không nạp xong để nhận throttle");
+      }
+      await sleep(100);
+    }
+    await send("Network.enable", {});
+    await send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 0,
+      downloadThroughput: (kbps * 1000) / 8,
+      uploadThroughput: -1,
+    });
+    await evaluate("globalThis.labThrottled = true");
+  };
   const result = async () => {
     // Vite có thể tải lại trang một lần khi tối ưu dependency lần đầu.
     for (let attempt = 1; ; attempt++) {
@@ -137,7 +158,7 @@ async function launch(url, slot) {
     await sleep(300);
     await rm(profile, { recursive: true, force: true });
   };
-  return { evaluate, result, close };
+  return { evaluate, throttle, result, close };
 }
 
 const page = (query) =>
@@ -220,10 +241,14 @@ async function downloadTimeline(room) {
   return response.text();
 }
 
-async function runAll(pages) {
+async function runAll(pages, throttles = []) {
   const sessions = [];
   for (const [slot, url] of pages.entries()) {
-    sessions.push(await launch(url, slot));
+    const session = await launch(url, slot);
+    if (throttles[slot]) {
+      await session.throttle(throttles[slot]);
+    }
+    sessions.push(session);
   }
   try {
     return {
@@ -276,8 +301,9 @@ if (experiment === "clock") {
         injectMs: String(v.injectMs ?? 0),
         rateBias: String(v.rateBias ?? 1),
         stallMs: String(v.stallMs ?? 0),
+        ...(v.throttleKbps ? { waitThrottle: "1" } : {}),
         ...Object.fromEntries(
-          ["joinAtS", "reconnectAtS", "offlineMs"]
+          ["joinAtS", "reconnectAtS", "offlineMs", "stallAtS", "runS"]
             .filter((k) => v[k] !== undefined)
             .map((k) => [k, String(v[k])]),
         ),
@@ -286,6 +312,7 @@ if (experiment === "clock") {
           : {}),
       }),
     ),
+    viewers.map((v) => v.throttleKbps),
   );
   if (room && process.env.TIMELINE_OUT) {
     await import("node:fs/promises").then(async (fs) =>

@@ -144,6 +144,15 @@ _Avoid_: Resync, catch-up
 **Playback Control**:
 Room setting for who may play, pause, seek and change the Source: Host Only or Everyone.
 
+**In sync**:
+The state of a Viewer whose own playhead is close enough to the Room's that no correction they could notice is needed.
+_Avoid_: Synced, aligned
+
+**Correcting**:
+The state of a Viewer whose playhead has drifted out of In sync and whom Drift Correction is pulling back. Becomes Lagging
+if it takes too long.
+_Avoid_: Resyncing, catching up
+
 **Lagging Viewer**:
 A Viewer who has stalled, or whose Skew stays beyond tolerance even after Drift Correction. The Room's Sync Policy
 decides what happens to them.

@@ -27,6 +27,13 @@ import {
 } from "~/lib/sync/driftCorrection";
 import { anchorAt, playheadErrorMs, positionAtMs, type Anchor } from "~/lib/sync/anchor";
 import { JOIN_MIN_CLOCK_SAMPLES, JOIN_SEEK_LEAD_MS, runJoin } from "~/lib/sync/joining";
+import {
+  CLIENT_PLAYBACK_ZONES,
+  initialZoneState,
+  nextZoneState,
+  type ZoneInput,
+  type ZoneThresholds,
+} from "~/lib/sync/zones";
 
 const query = new URLSearchParams(location.search);
 const num = (name: string, fallback: number) => Number(query.get(name) ?? fallback);
@@ -35,6 +42,10 @@ const once = (target: EventTarget, type: string) =>
   new Promise<void>((resolve) => target.addEventListener(type, () => resolve(), { once: true }));
 
 const FRAME_INDEX_BITS = 12;
+const HAVE_FUTURE_DATA = 3;
+const ZONE_TICK_MS = 100;
+// Không có frame mới trong khoảng này thì lệch của cửa sổ đã cũ (24 fps: một frame mỗi 41,7 ms).
+const ZONE_FRESH_ERROR_MS = 250;
 // Lệnh đi qua coordinator thật (#8): Viewer vào Room theo mã mời, nhận PlaybackCommand; Viewer có controller=1 bấm lệnh.
 const hubMode = query.has("invite");
 const injectMs = num("injectMs", 0);
@@ -301,6 +312,10 @@ async function viewerExperiment() {
     convergeMs: num("convergeMs", DEFAULT_DRIFT_CORRECTION.convergeMs),
   };
   const timeline: Anchor[] = hubMode ? [] : labTimeline(t0Ms);
+  // Băng thông bị giới hạn (playout-lab.mjs, throttleKbps): chờ orchestrator bật xong rồi mới tạo video.
+  while (query.get("waitThrottle") === "1" && !globalThis.labThrottled) {
+    await sleep(20);
+  }
   const video = createVideo(query.get("video")!);
   video.muted = query.get("muted") === "1";
   const readFrameIndex = frameIndexReader(video);
@@ -368,6 +383,34 @@ async function viewerExperiment() {
     busy = false;
   };
 
+  // Vùng In sync / Correcting / Lagging (#6): tính trực tiếp như app, và ghi số đo thô 10 Hz để chạy lại offline với
+  // ngưỡng khác (docs/research/scripts/zone-replay.mjs).
+  const zoneThresholds: ZoneThresholds = Object.fromEntries(
+    Object.entries(CLIENT_PLAYBACK_ZONES).map(([name, value]) => [name, num(name, value)]),
+  ) as ZoneThresholds;
+  let zoneState = initialZoneState(serverMs());
+  const zoneTicks: ZoneInput[] = [];
+  const windowErrorMs = (atMs: number) => {
+    const fresh = errors.length > 0 && atMs - errors[errors.length - 1].atMs < ZONE_FRESH_ERROR_MS;
+    const full = fresh && errors[errors.length - 1].atMs - errors[0].atMs >= DRIFT_ERROR_WINDOW_MS * 0.8;
+    return full ? median(errors.map((e) => e.errorMs)) : null;
+  };
+  const zoneTimer = setInterval(() => {
+    const atMs = serverMs();
+    const playing = anchorAt(timeline, atMs)?.playing === true && !busy;
+    const input: ZoneInput = {
+      atMs,
+      errorMs: playing ? windowErrorMs(atMs) : null,
+      stalled: playing && (video.paused || video.readyState < HAVE_FUTURE_DATA),
+    };
+    zoneTicks.push(input);
+    const next = nextZoneState(zoneState, input, zoneThresholds);
+    if (next.zone !== zoneState.zone) {
+      events.push({ kind: `zone:${next.zone}`, atMs });
+    }
+    zoneState = next;
+  }, ZONE_TICK_MS);
+
   // Skew telemetry như app (#20): mẫu 10 Hz theo giờ server đã sync, gửi theo lô qua hub.
   const telemetry = createFrameTimingBatcher();
   const telemetryTimer = hubMode
@@ -416,8 +459,10 @@ async function viewerExperiment() {
     video.requestVideoFrameCallback(onFrame);
   };
 
-  if (video.readyState < 4) {
-    await once(video, "canplaythrough");
+  // Băng thông dưới bitrate thì canplaythrough không bao giờ tới: chỉ chờ đủ dữ liệu để bắt đầu.
+  const throttled = query.get("waitThrottle") === "1";
+  if (video.readyState < (throttled ? HAVE_FUTURE_DATA : 4)) {
+    await once(video, throttled ? "canplay" : "canplaythrough");
   }
   if (!hubMode) {
     await seekTo(video, timeline[0].positionMs / 1000);
@@ -621,6 +666,7 @@ async function viewerExperiment() {
   await stallDone;
   await waitUntil(endMs);
   video.pause();
+  clearInterval(zoneTimer);
   clearInterval(telemetryTimer);
   pinging = false;
   await pingLoop;
@@ -644,6 +690,8 @@ async function viewerExperiment() {
     ),
     rttMs: summarize(clock.map((s) => s.rttMs)),
     seekLeadMs,
+    zoneThresholds,
+    zoneTicks,
     events,
     frames,
   };
@@ -773,6 +821,7 @@ function analyzePlayout(viewers: ViewerResult[], key: Keyed = "pictureMs", targe
 
 declare global {
   var playoutLab: Promise<unknown>;
+  var labThrottled: boolean | undefined;
   var analyzePlayout: (viewers: ViewerResult[], key?: Keyed, targetsMs?: readonly number[]) => unknown;
 }
 
