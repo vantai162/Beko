@@ -220,4 +220,43 @@ public sealed class RoomPlaybackServiceTests
 
     private ViewerEventReport StateChanged(string state) =>
         new(ViewerEventKinds.StateChanged, _clock.GetUtcNow().ToUnixTimeMilliseconds(), state, null, null);
+
+    [Fact]
+    public void RoomStartsWithWaitForAllAndRecordsItOnTheTimeline()
+    {
+        var snapshot = _playback.Join("c1", _inviteCode, "An", null)!;
+
+        Assert.Equal(SyncPolicies.WaitForAll, snapshot.SyncPolicy);
+        Assert.Contains(_telemetry.Drain(0), r => r.Kind == TelemetryKinds.SyncPolicy);
+    }
+
+    [Fact]
+    public void HostSwitchesToFreeAndEveryoneJoiningLaterGetsIt()
+    {
+        _playback.Join("c1", _inviteCode, "Ai đó", _hostToken);
+        _telemetry.Drain(0);
+
+        var outcome = _playback.SetSyncPolicy("c1", SyncPolicies.Free);
+
+        Assert.Equal(SyncPolicyResult.Changed, outcome.Result);
+        Assert.Equal(new SyncPolicyChange(SyncPolicies.Free, "Host"), outcome.Change);
+        Assert.Equal(SyncPolicies.Free, _playback.Join("c2", _inviteCode, "Bình", null)!.SyncPolicy);
+        Assert.Contains(_telemetry.Drain(0), r => r.Kind == TelemetryKinds.SyncPolicy && r.PayloadJson.Contains("free", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void OnlyTheHostChangesTheSyncPolicy()
+    {
+        _playback.Join("c1", _inviteCode, "An", null);
+
+        Assert.Equal(SyncPolicyResult.NotHost, _playback.SetSyncPolicy("c1", SyncPolicies.Free).Result);
+    }
+
+    [Fact]
+    public void UnknownSyncPolicyIsRejected()
+    {
+        _playback.Join("c1", _inviteCode, "Ai đó", _hostToken);
+
+        Assert.Equal(SyncPolicyResult.Invalid, _playback.SetSyncPolicy("c1", "skipOnly").Result);
+    }
 }

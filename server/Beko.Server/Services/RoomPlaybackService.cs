@@ -9,6 +9,16 @@ public sealed record RoomCommand(string RoomId, PlaybackCommand Command);
 // ChangedRoomId: Room có danh sách Viewer vừa đổi (cần gửi lại cho cả phòng).
 public sealed record ViewerEventOutcome(bool Valid, string? ChangedRoomId);
 
+public enum SyncPolicyResult
+{
+    Changed,
+    Unchanged,
+    NotHost,
+    Invalid,
+}
+
+public sealed record SyncPolicyOutcome(SyncPolicyResult Result, string? RoomId, SyncPolicyChange? Change);
+
 // Playhead và Viewer đang kết nối của mỗi Room, trong RAM (ADR 0001, 0002). Lưu xuống SQLite thuộc story persistence.
 public sealed partial class RoomPlaybackService(
     InstanceCoordinatorService rooms,
@@ -28,6 +38,9 @@ public sealed partial class RoomPlaybackService(
     {
         public required Anchor Anchor { get; set; }
         public long Seq { get; set; }
+
+        // Mặc định của Media File là Wait for All (sync-policy.md mục 5); Host đổi giữa chừng.
+        public string SyncPolicy { get; set; } = SyncPolicies.WaitForAll;
 
         // Mọi Viewer từng vào Room theo token trình duyệt; còn giữ khi họ mất kết nối để vào lại không thành người mới.
         public Dictionary<string, RoomMember> Members { get; } = new(StringComparer.Ordinal);
@@ -68,6 +81,8 @@ public sealed partial class RoomPlaybackService(
             {
                 state = new RoomState { Anchor = Playhead.Initial(NowMs()) };
                 _rooms[room.RoomId] = state;
+                // Timeline ghi policy từ đầu để báo cáo tách được nhóm đối chứng Free (sync-policy.md mục 3).
+                telemetry.Record(room.RoomId, null, NowMs(), TelemetryKinds.SyncPolicy, new { policy = state.SyncPolicy, changedBy = (string?)null });
             }
 
             var rejoined = state.Members.TryGetValue(token, out var member);
@@ -105,7 +120,37 @@ public sealed partial class RoomPlaybackService(
                 member.DisplayName,
                 member.IsHost,
                 rejoined,
-                token);
+                token,
+                state.SyncPolicy);
+        }
+    }
+
+    // Chỉ Host đổi Sync Policy (sync-policy.md mục 5); áp dụng ngay cho cả phòng.
+    public SyncPolicyOutcome SetSyncPolicy(string connectionId, string policy)
+    {
+        if (!SyncPolicies.All.Contains(policy))
+        {
+            return new SyncPolicyOutcome(SyncPolicyResult.Invalid, null, null);
+        }
+
+        lock (_gate)
+        {
+            if (!_viewers.TryGetValue(connectionId, out var viewer) ||
+                !viewer.Member.IsHost ||
+                !_rooms.TryGetValue(viewer.RoomId, out var room))
+            {
+                return new SyncPolicyOutcome(SyncPolicyResult.NotHost, null, null);
+            }
+
+            if (room.SyncPolicy == policy)
+            {
+                return new SyncPolicyOutcome(SyncPolicyResult.Unchanged, viewer.RoomId, null);
+            }
+
+            room.SyncPolicy = policy;
+            var change = new SyncPolicyChange(policy, viewer.Member.DisplayName);
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, NowMs(), TelemetryKinds.SyncPolicy, new { policy, changedBy = viewer.ViewerId });
+            return new SyncPolicyOutcome(SyncPolicyResult.Changed, viewer.RoomId, change);
         }
     }
 

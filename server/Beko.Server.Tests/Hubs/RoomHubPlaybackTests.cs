@@ -85,6 +85,35 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     }
 
     [Fact]
+    public async Task HostSwitchToFreeIsAnnouncedToTheWholeRoomAndGuestsCannotChangeIt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var guest = Connect(app);
+        var guestGot = new TaskCompletionSource<SyncPolicyChange>();
+        guest.On<SyncPolicyChange>(RoomHubEvents.SyncPolicyChanged, c => guestGot.TrySetResult(c));
+        await host.StartAsync(ct);
+        await guest.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Host", room.HostToken, ct);
+        await guest.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Khách", null, ct);
+
+        var refused = await Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync("SetSyncPolicy", SyncPolicies.Free, ct));
+        await host.InvokeAsync("SetSyncPolicy", SyncPolicies.Free, ct);
+
+        Assert.Contains("not_host", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(new SyncPolicyChange(SyncPolicies.Free, "Host"), await guestGot.Task.WaitAsync(TimeSpan.FromSeconds(5), ct));
+    }
+
+    [Fact]
     public async Task JoiningUnknownRoomIsRejected()
     {
         var ct = TestContext.Current.CancellationToken;

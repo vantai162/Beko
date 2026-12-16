@@ -40,6 +40,21 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
         }
     }
 
+    public async Task SetSyncPolicy(string policy)
+    {
+        var outcome = playback.SetSyncPolicy(Context.ConnectionId, policy);
+        switch (outcome.Result)
+        {
+            case SyncPolicyResult.Invalid:
+                throw new HubException("invalid_sync_policy");
+            case SyncPolicyResult.NotHost:
+                throw new HubException("not_host");
+            case SyncPolicyResult.Changed:
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.SyncPolicyChanged, outcome.Change);
+                break;
+        }
+    }
+
     public Task Play() => Broadcast(playback.Play(Context.ConnectionId));
 
     public Task Pause() => Broadcast(playback.Pause(Context.ConnectionId));

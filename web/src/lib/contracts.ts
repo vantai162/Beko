@@ -23,6 +23,8 @@ export const roomHub = {
   reportViewerEvent: "ReportViewerEvent",
   playbackCommand: "PlaybackCommand",
   roomViewers: "RoomViewers",
+  setSyncPolicy: "SetSyncPolicy",
+  syncPolicyChanged: "SyncPolicyChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -62,7 +64,14 @@ export type RoomSnapshot = {
   isHost: boolean;
   rejoined: boolean;
   viewerToken: string;
+  syncPolicy: SyncPolicy;
 };
+
+// Sync Policy của Room (CONTEXT.md). Free không chống spoil: chỉ để đo đối chứng (sync-policy.md mục 3).
+export type SyncPolicy = "waitForAll" | "degradeThenSkip" | "free";
+
+// SyncPolicyChanged: gửi cho cả Room khi Host đổi Sync Policy; changedBy là tên hiển thị.
+export type SyncPolicyChange = { policy: SyncPolicy; changedBy: string };
 
 // Một mẫu thời điểm frame lên màn hình (rVFC), giờ server; gửi theo lô (docs/research/skew-measurement.md, phương án B).
 export type FrameTiming = { mediaTimeMs: number; presentedAtMs: number };

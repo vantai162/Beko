@@ -2,7 +2,7 @@
 // seek (client-playback-sync.md); mỗi tick tính vùng In sync / Correcting / Lagging (sync-zones.md). Không đụng tới
 // video: hook làm theo quyết định.
 
-import type { Anchor } from "~/lib/contracts";
+import type { Anchor, SyncPolicy } from "~/lib/contracts";
 import { playheadErrorMs } from "~/lib/sync/anchor";
 import {
   DEFAULT_DRIFT_CORRECTION,
@@ -16,10 +16,8 @@ import {
 } from "~/lib/sync/driftCorrection";
 import { initialZoneState, nextZoneState, type SyncZone, type ZoneThresholds } from "~/lib/sync/zones";
 
-export type SyncPolicyKind = "waitForAll" | "degradeThenSkip" | "free";
-
 // Drift Correction chạy ở mọi Sync Policy trừ Free (sync-policy.md mục 1, 3).
-export function driftCorrectionFor(policy: SyncPolicyKind): DriftCorrectionConfig {
+export function driftCorrectionFor(policy: SyncPolicy): DriftCorrectionConfig {
   return policy === "free" ? { ...DEFAULT_DRIFT_CORRECTION, method: "off" } : DEFAULT_DRIFT_CORRECTION;
 }
 
@@ -45,13 +43,16 @@ export type DriftController = {
   // Gọi khi Viewer vừa seek (lệnh hay sửa lệch) hoặc vừa play: bỏ cửa sổ cũ; afterSeek thì học lead từ cửa sổ kế tiếp.
   restart: (afterSeek: boolean) => void;
   seekLeadMs: () => number;
+  // Host đổi Sync Policy giữa chừng: áp dụng ngay (sync-policy.md mục 5).
+  setConfig: (next: DriftCorrectionConfig) => void;
 };
 
 export function createDriftController(
-  config: DriftCorrectionConfig,
+  initialConfig: DriftCorrectionConfig,
   zones: ZoneThresholds,
   startMs: number,
 ): DriftController {
+  let config = initialConfig;
   let errors: { atMs: number; errorMs: number }[] = [];
   let zone = initialZoneState(startMs);
   let leadMs = INITIAL_SEEK_LEAD_MS;
@@ -101,5 +102,10 @@ export function createDriftController(
     },
 
     seekLeadMs: () => leadMs,
+
+    setConfig(next) {
+      config = next;
+      learnLead = learnLead && next.method !== "off";
+    },
   };
 }

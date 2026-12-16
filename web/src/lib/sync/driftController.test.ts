@@ -115,4 +115,13 @@ describe("Free", () => {
     expect(driftCorrectionFor("waitForAll").method).toBe("rate");
     expect(driftCorrectionFor("degradeThenSkip").method).toBe("rate");
   });
+
+  it("takes effect at once when the Host switches mid-playback", () => {
+    const controller = createDriftController(driftCorrectionFor("waitForAll"), CLIENT_PLAYBACK_ZONES, 0);
+    expect(play(controller, () => 120, 1_000).corrections.at(-1)).not.toEqual({ kind: "rate", rate: 1 });
+
+    controller.setConfig(driftCorrectionFor("free"));
+
+    expect(play(controller, () => 120, 1_000).corrections.at(-1)).toEqual({ kind: "rate", rate: 1 });
+  });
 });
