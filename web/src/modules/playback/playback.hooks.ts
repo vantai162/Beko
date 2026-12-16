@@ -1,4 +1,5 @@
 import { HubConnectionBuilder, type HubConnection } from "@microsoft/signalr";
+import { App } from "antd";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { loadViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
@@ -11,13 +12,15 @@ import {
   type PlaybackCommand,
   type RoomSnapshot,
   type RoomViewer,
+  type SyncPolicy,
+  type SyncPolicyChange,
   type ViewerState,
 } from "~/lib/contracts";
 import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/skew/frameSampler";
 import { createFrameTimingBatcher, FRAME_TIMING_BATCH_MS, viewerStateEvent } from "~/lib/skew/telemetry";
 import { positionAtMs } from "~/lib/sync/anchor";
 import { planCommand, runCommand, type CommandClock, type PlayoutTarget } from "~/lib/sync/commands";
-import { createDriftController, driftCorrectionFor, type SyncPolicyKind } from "~/lib/sync/driftController";
+import { createDriftController, driftCorrectionFor } from "~/lib/sync/driftController";
 import { isClockReadyToJoin, JOIN_SEEK_LEAD_MS, runJoin, type JoinPhase } from "~/lib/sync/joining";
 import { CLIENT_PLAYBACK_ZONES, ZONE_TICK_MS, type SyncZone } from "~/lib/sync/zones";
 import type {
@@ -48,8 +51,8 @@ const isHidden = () => document.visibilityState === "hidden";
 const VIDEO_HAS_FRAME = 2; // HTMLMediaElement.HAVE_CURRENT_DATA
 const VIDEO_HAS_FUTURE_DATA = 3; // HTMLMediaElement.HAVE_FUTURE_DATA
 const JOIN_POLL_MS = 50;
-// Sync Policy chưa chọn được trong Room Settings (#12): mặc định của Media File là Wait for All (sync-policy.md mục 5).
-const DEFAULT_SYNC_POLICY: SyncPolicyKind = "waitForAll";
+// Tới khi vào Room và biết policy thật: mặc định của Media File (sync-policy.md mục 5).
+const DEFAULT_SYNC_POLICY: SyncPolicy = "waitForAll";
 
 // Lệnh play/pause/seek hẹn giờ theo đồng hồ server (#8), Skew telemetry (#20), Joining (#13) và Drift Correction với ba
 // vùng In sync / Correcting / Lagging (#9): mỗi frame đo lệch so với Room rồi nhích rate hoặc seek; vùng tính trên ticker
@@ -65,6 +68,8 @@ export function usePlaybackSync(
   const [lastCommand, setLastCommand] = useState<LastCommand | null>(null);
   const [zone, setZone] = useState<SyncZone>("inSync");
   const [viewers, setViewers] = useState<RoomViewer[]>([]);
+  const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>(DEFAULT_SYNC_POLICY);
+  const [syncPolicyChange, setSyncPolicyChange] = useState<SyncPolicyChange | null>(null);
   const hubRef = useRef<HubConnection | null>(null);
   const offsetRef = useRef(0);
   const anchorRef = useRef<Anchor | null>(null);
@@ -227,9 +232,11 @@ export function usePlaybackSync(
       }
       anchorRef.current = room.anchor;
       seqRef.current = room.seq;
+      drift.setConfig(driftCorrectionFor(room.syncPolicy));
       joined = true;
       if (!stopped) {
         setConnection({ kind: "joined", room });
+        setSyncPolicy(room.syncPolicy);
       }
     };
 
@@ -301,6 +308,14 @@ export function usePlaybackSync(
     document.addEventListener("visibilitychange", reportVisibility);
 
     hub.on(roomHub.playbackCommand, (command: PlaybackCommand) => void onCommand(command));
+    // Đổi giữa chừng áp dụng ngay và cả phòng được báo (sync-policy.md mục 5). Free: Drift Correction tắt, Skew vẫn đo.
+    hub.on(roomHub.syncPolicyChanged, (change: SyncPolicyChange) => {
+      drift.setConfig(driftCorrectionFor(change.policy));
+      if (!stopped) {
+        setSyncPolicy(change.policy);
+        setSyncPolicyChange(change);
+      }
+    });
     hub.on(roomHub.roomViewers, (list: RoomViewer[]) => {
       if (!stopped) {
         setViewers(list);
@@ -355,6 +370,10 @@ export function usePlaybackSync(
   const play = useCallback(() => void hubRef.current?.invoke(roomHub.play), []);
   const pause = useCallback(() => void hubRef.current?.invoke(roomHub.pause), []);
   const seek = useCallback((positionMs: number) => void hubRef.current?.invoke(roomHub.seek, positionMs), []);
+  const changeSyncPolicy = useCallback(
+    (policy: SyncPolicy) => hubRef.current?.invoke(roomHub.setSyncPolicy, policy) ?? Promise.resolve(),
+    [],
+  );
 
   // Video có frame đầu: lấy mẫu cho Skew telemetry. Đổi sang file khác sau khi đã vào thì đi lại Joining.
   const onVideoLoaded = useCallback(() => {
@@ -376,5 +395,37 @@ export function usePlaybackSync(
     }
   }, [videoRef]);
 
-  return { connection, joining, clock, lastCommand, zone, viewers, play, pause, seek, onVideoLoaded };
+  return {
+    connection,
+    joining,
+    clock,
+    lastCommand,
+    zone,
+    viewers,
+    syncPolicy,
+    syncPolicyChange,
+    play,
+    pause,
+    seek,
+    changeSyncPolicy,
+    onVideoLoaded,
+  };
+}
+
+const syncPolicyNames: Record<SyncPolicy, string> = {
+  waitForAll: "Wait for All",
+  degradeThenSkip: "Degrade then Skip",
+  free: "Free (không chống spoil)",
+};
+
+export const syncPolicyName = (policy: SyncPolicy) => syncPolicyNames[policy];
+
+// Toast cho cả phòng khi Host đổi Sync Policy (sync-policy.md, Gợi ý cho team).
+export function useSyncPolicyNotice(change: SyncPolicyChange | null) {
+  const { message } = App.useApp();
+  useEffect(() => {
+    if (change) {
+      void message.info(`${change.changedBy} đổi Sync Policy sang ${syncPolicyName(change.policy)}`);
+    }
+  }, [change, message]);
 }

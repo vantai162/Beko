@@ -1,4 +1,4 @@
-import type { PlaybackCommandKind, RoomSnapshot, RoomViewer } from "~/lib/contracts";
+import type { PlaybackCommandKind, RoomSnapshot, RoomViewer, SyncPolicy, SyncPolicyChange } from "~/lib/contracts";
 import type { JoinPhase } from "~/lib/sync/joining";
 import type { SyncZone } from "~/lib/sync/zones";
 
@@ -26,8 +26,12 @@ export type PlaybackSync = {
   // Vùng của chính Viewer này (Drift Correction, #9) và trạng thái của mọi người trong Room.
   zone: SyncZone;
   viewers: RoomViewer[];
+  syncPolicy: SyncPolicy;
+  // Lần Host đổi Sync Policy gần nhất (để báo cả phòng); null khi chưa ai đổi từ lúc vào.
+  syncPolicyChange: SyncPolicyChange | null;
   play: () => void;
   pause: () => void;
   seek: (positionMs: number) => void;
+  changeSyncPolicy: (policy: SyncPolicy) => Promise<void>;
   onVideoLoaded: () => void;
 };

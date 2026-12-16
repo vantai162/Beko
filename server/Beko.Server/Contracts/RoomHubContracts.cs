@@ -29,7 +29,22 @@ public sealed record RoomSnapshot(
     string DisplayName,
     bool IsHost,
     bool Rejoined,
-    string ViewerToken);
+    string ViewerToken,
+    string SyncPolicy);
+
+// Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
+public static class SyncPolicies
+{
+    public const string WaitForAll = "waitForAll";
+    public const string DegradeThenSkip = "degradeThenSkip";
+    public const string Free = "free";
+
+    public static readonly IReadOnlySet<string> All =
+        new HashSet<string>([WaitForAll, DegradeThenSkip, Free], StringComparer.Ordinal);
+}
+
+// Gửi cho cả Room khi Host đổi Sync Policy (sync-policy.md mục 5: cả phòng được báo).
+public sealed record SyncPolicyChange(string Policy, string ChangedBy);
 
 // Viewer báo mẫu clock đã lọc (RTT nhỏ nhất trong 16) và RTT lớn nhất gần đây (để chọn lead time của lệnh).
 public sealed record ClockReport(double OffsetMs, double RttMs, double MaxRttMs, int SampleCount);
@@ -40,6 +55,8 @@ public static class RoomHubEvents
 
     // Danh sách Viewer của Room, gửi cho cả phòng mỗi khi có người vào, mất kết nối hoặc đổi trạng thái.
     public const string RoomViewers = "RoomViewers";
+
+    public const string SyncPolicyChanged = "SyncPolicyChanged";
 }
 
 // Trạng thái của một Viewer cho cả phòng thấy (sync-policy.md mục 18). State: inSync, correcting, lagging, joining, away.

@@ -6,8 +6,9 @@ import { loadViewerIdentity } from "~/lib/adminAuth";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
+import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard";
 import { RoomViewersCard } from "~/modules/playback/components/RoomViewersCard";
-import { usePlaybackSync } from "~/modules/playback/playback.hooks";
+import { usePlaybackSync, useSyncPolicyNotice } from "~/modules/playback/playback.hooks";
 
 const displayName = loadViewerIdentity().displayName;
 
@@ -16,6 +17,7 @@ export function RoomPlaybackPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const sync = usePlaybackSync(inviteCode, displayName, videoRef);
+  useSyncPolicyNotice(sync.syncPolicyChange);
 
   const onPickFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -68,6 +70,11 @@ export function RoomPlaybackPage() {
         <RoomViewersCard
           viewers={sync.viewers}
           selfViewerId={sync.connection.kind === "joined" ? sync.connection.room.viewerId : null}
+        />
+        <RoomSettingsCard
+          syncPolicy={sync.syncPolicy}
+          isHost={sync.connection.kind === "joined" && sync.connection.room.isHost}
+          onChange={sync.changeSyncPolicy}
         />
         <ClockStatusCard clock={sync.clock} lastCommand={sync.lastCommand} />
       </Flex>
