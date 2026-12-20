@@ -33,6 +33,8 @@ export type ZoneState = {
   stallEndedAtMs: number | null;
   // Lagging vì đứng hình (hết đứng thì sang Correcting) hay vì sửa quá lâu (chỉ ra khi về In sync).
   laggingCause: "stall" | "timeout" | null;
+  // Đang hồi phục sau seek từ lúc này (startRecovery); null khi không.
+  recoveringSinceMs: number | null;
 };
 
 export function initialZoneState(atMs: number): ZoneState {
@@ -44,11 +46,25 @@ export function initialZoneState(atMs: number): ZoneState {
     stalledSinceMs: null,
     stallEndedAtMs: null,
     laggingCause: null,
+    recoveringSinceMs: null,
   };
 }
 
 function enter(state: ZoneState, zone: SyncZone, atMs: number, laggingCause: ZoneState["laggingCause"]): ZoneState {
-  return { ...state, zone, sinceMs: atMs, candidate: null, candidateSinceMs: atMs, laggingCause };
+  const recoveringSinceMs = zone === "inSync" ? null : state.recoveringSinceMs;
+  return { ...state, zone, sinceMs: atMs, candidate: null, candidateSinceMs: atMs, laggingCause, recoveringSinceMs };
+}
+
+// Seek: mọi người cùng nhảy, trạng thái Lagging bị xoá, chỉ tính thời gian hồi phục (sync-policy.md mục 15). Viewer ở
+// Correcting tới khi về In sync; đứng hình hay lệch trong lúc đó không thành Lagging, trừ khi hồi phục lâu hơn
+// correctingTimeoutMs (đợt Correcting dài nhất đo được khi không lag mãn tính, sync-zones.md).
+export function startRecovery(state: ZoneState, atMs: number): ZoneState {
+  return {
+    ...enter(state, "correcting", atMs, null),
+    stalledSinceMs: null,
+    stallEndedAtMs: null,
+    recoveringSinceMs: atMs,
+  };
 }
 
 // Vùng mà số đo hiện tại chỉ ra, chưa tính thời gian giữ; null: giữ vùng hiện tại (trong hysteresis, chưa có số đo).
@@ -69,7 +85,24 @@ function wantedZone(state: ZoneState, input: ZoneInput, t: ZoneThresholds): Sync
 export function nextZoneState(state: ZoneState, input: ZoneInput, t: ZoneThresholds): ZoneState {
   const stalledSinceMs = input.stalled ? (state.stalledSinceMs ?? input.atMs) : null;
   const stallEnded = !input.stalled && state.stalledSinceMs !== null;
-  const current = { ...state, stalledSinceMs, stallEndedAtMs: stallEnded ? input.atMs : state.stallEndedAtMs };
+  const recoveryOver =
+    state.recoveringSinceMs !== null && input.atMs - state.recoveringSinceMs >= t.correctingTimeoutMs;
+  const current = {
+    ...state,
+    stalledSinceMs,
+    stallEndedAtMs: stallEnded ? input.atMs : state.stallEndedAtMs,
+    recoveringSinceMs: recoveryOver ? null : state.recoveringSinceMs,
+  };
+  if (current.recoveringSinceMs !== null) {
+    const wanted = wantedZone(current, input, t);
+    if (wanted !== "inSync") {
+      return { ...current, candidate: null, candidateSinceMs: input.atMs };
+    }
+    const candidateSinceMs = current.candidate === "inSync" ? current.candidateSinceMs : input.atMs;
+    return input.atMs - candidateSinceMs >= t.settleMs
+      ? enter(current, "inSync", input.atMs, null)
+      : { ...current, candidate: "inSync", candidateSinceMs };
+  }
 
   if (stalledSinceMs !== null) {
     const stalledLongEnough = input.atMs - stalledSinceMs >= t.stallMs;

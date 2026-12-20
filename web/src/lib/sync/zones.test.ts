@@ -5,6 +5,7 @@ import {
   SERVER_STREAM_ZONES,
   initialZoneState,
   nextZoneState,
+  startRecovery,
   type ZoneInput,
   type ZoneState,
   type ZoneThresholds,
@@ -132,6 +133,34 @@ describe("zones", () => {
     );
 
     expect(zones[zones.length - 1]).toBe("correcting");
+  });
+
+  it("after a seek, clears Lagging and stays Correcting through the reload stall until back In sync", () => {
+    let state = nextZoneState(initialZoneState(0), { atMs: 0, errorMs: null, stalled: true }, t);
+    state = nextZoneState(state, { atMs: 400, errorMs: null, stalled: true }, t);
+    expect(state.zone).toBe("lagging");
+
+    state = startRecovery(state, 1_000);
+    const zones = [];
+    for (let atMs = 1_100; atMs <= 4_000; atMs += TICK_MS) {
+      // Nạp lại 1,5 s sau seek, rồi lệch nhỏ.
+      const reloading = atMs < 2_500;
+      state = nextZoneState(state, { atMs, errorMs: reloading ? null : 10, stalled: reloading }, t);
+      zones.push(state.zone);
+    }
+
+    expect(new Set(zones.slice(0, 24))).toEqual(new Set(["correcting"]));
+    expect(zones.at(-1)).toBe("inSync");
+    expect(state.recoveringSinceMs).toBeNull();
+  });
+
+  it("falls back to the normal rules when recovery takes longer than the correcting timeout", () => {
+    let state = startRecovery(initialZoneState(0), 0);
+    for (let atMs = TICK_MS; atMs <= t.correctingTimeoutMs + t.stallMs; atMs += TICK_MS) {
+      state = nextZoneState(state, { atMs, errorMs: null, stalled: true }, t);
+    }
+
+    expect(state.zone).toBe("lagging");
   });
 
   it("has a set of thresholds for each Delivery Mode, with a hysteresis band", () => {
