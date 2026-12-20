@@ -85,6 +85,63 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     }
 
     [Fact]
+    public async Task WholeRoomSeesWhoItIsWaitingForAndThatViewerCanSayDoNotWait()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null),
+            ct);
+        var inviteCode = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!.Room.InviteCode;
+
+        await using var host = Connect(app);
+        await using var guest = Connect(app);
+        var waits = new List<RoomWait>();
+        var commands = new List<string>();
+        var ended = new TaskCompletionSource();
+        host.On<PlaybackCommand>(RoomHubEvents.PlaybackCommand, c =>
+        {
+            lock (commands)
+            {
+                commands.Add($"{c.Kind}:{c.IssuedBy}");
+            }
+        });
+        host.On<RoomWait>(RoomHubEvents.RoomWaitChanged, w =>
+        {
+            lock (waits)
+            {
+                waits.Add(w);
+            }
+
+            if (!w.Active)
+            {
+                ended.TrySetResult();
+            }
+        });
+        await host.StartAsync(ct);
+        await guest.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", inviteCode, "Host", null, ct);
+        await guest.InvokeAsync<RoomSnapshot>("JoinRoom", inviteCode, "Khách", null, ct);
+        await host.InvokeAsync("Play", ct);
+
+        await guest.InvokeAsync(
+            "ReportViewerEvent",
+            new ViewerEventReport(ViewerEventKinds.StateChanged, 0, ViewerStates.Lagging, null, null),
+            ct);
+        await guest.InvokeAsync("WithdrawFromWait", ct);
+        await ended.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal("Khách", Assert.Single(waits[0].Waiting).DisplayName);
+        Assert.Equal(WaitEndReasons.Withdrawn, waits[1].EndReason);
+        Assert.Equal(
+            [$"play:{commands[0].Split(':')[1]}", $"pause:{PlaybackIssuers.WaitForAll}", $"play:{PlaybackIssuers.WaitForAll}"],
+            commands);
+    }
+
+    [Fact]
     public async Task HostSwitchToFreeIsAnnouncedToTheWholeRoomAndGuestsCannotChangeIt()
     {
         var ct = TestContext.Current.CancellationToken;

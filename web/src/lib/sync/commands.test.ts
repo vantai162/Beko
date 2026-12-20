@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { Anchor, PlaybackCommand } from "~/lib/contracts";
-import { planCommand, runCommand, type CommandClock, type PlayoutTarget } from "~/lib/sync/commands";
+import {
+  PAUSE_CATCH_UP_MIN_MS,
+  PAUSE_CATCH_UP_POLL_MS,
+  planCommand,
+  runCommand,
+  type CommandClock,
+  type PlayoutTarget,
+} from "~/lib/sync/commands";
 
 const command = (kind: PlaybackCommand["kind"], anchor: Anchor): PlaybackCommand => ({
   kind,
@@ -62,8 +69,32 @@ function recordingTarget(clock: CommandClock) {
     seekTo: async (positionMs) => {
       calls.push({ call: "seek", atMs: clock.serverNowMs(), positionMs });
     },
+    positionMs: () => 15_000,
+    advancing: () => true,
   };
   return { calls, target };
+}
+
+// Viewer đi sau Room: video tiến theo đồng hồ giả từ fromMs; đứng hình thì không tiến.
+function laggingTarget(clock: CommandClock, fromMs: number, stalled = false) {
+  const { calls, target } = recordingTarget(clock);
+  const startedAtMs = clock.serverNowMs();
+  let paused = false;
+  let pausedAtMs = 0;
+  const position = () => (stalled ? fromMs : fromMs + clock.serverNowMs() - startedAtMs);
+  return {
+    calls,
+    target: {
+      ...target,
+      pause: () => {
+        pausedAtMs = position();
+        paused = true;
+        target.pause();
+      },
+      positionMs: () => (paused ? pausedAtMs : position()),
+      advancing: () => !paused,
+    },
+  };
 }
 
 describe("runCommand", () => {
@@ -99,6 +130,51 @@ describe("runCommand", () => {
 
     expect(calls[0].positionMs).toBeGreaterThanOrEqual(40_200);
     expect(calls[0].positionMs).toBeLessThan(40_210);
+  });
+
+  it("lets a viewer behind the Room play on up to the pause position instead of jumping", async () => {
+    const clock = fakeClock(1_000);
+    const { calls, target } = laggingTarget(clock, 12_000);
+
+    await runCommand({ action: "pause", atServerMs: 1_500, seekToMs: 15_000 }, target, clock, 200, () => true);
+
+    const pause = calls.find((c) => c.call === "pause")!;
+    // Tới mốc thì còn đi sau 2,5 s: phát tiếp 2,5 s (đi đúng từng ms của đồng hồ) rồi mới dừng.
+    expect(pause.atMs).toBeGreaterThanOrEqual(4_000);
+    expect(pause.atMs).toBeLessThan(4_000 + 2 * PAUSE_CATCH_UP_POLL_MS);
+    expect(calls.at(-1)).toMatchObject({ call: "seek", positionMs: 15_000 });
+  });
+
+  it("stays put on a stalled catch-up until a newer command replaces the pause", async () => {
+    const clock = fakeClock(1_000);
+    const { calls, target } = laggingTarget(clock, 12_000, true);
+    let current = true;
+    const isCurrent = () => {
+      if (clock.serverNowMs() > 9_000) {
+        current = false;
+      }
+      return current;
+    };
+
+    const outcome = await runCommand(
+      { action: "pause", atServerMs: 1_500, seekToMs: 15_000 },
+      target,
+      clock,
+      200,
+      isCurrent,
+    );
+
+    expect(outcome).toEqual({ superseded: true });
+    expect(calls).toEqual([]);
+  });
+
+  it("pauses and snaps back when only a dead zone behind", async () => {
+    const clock = fakeClock(1_000);
+    const { calls, target } = laggingTarget(clock, 15_000 - PAUSE_CATCH_UP_MIN_MS / 2 - 500);
+
+    await runCommand({ action: "pause", atServerMs: 1_500, seekToMs: 15_000 }, target, clock, 200, () => true);
+
+    expect(calls.map((c) => c.call)).toEqual(["pause", "seek"]);
   });
 
   it("drops a command superseded while waiting for its moment", async () => {

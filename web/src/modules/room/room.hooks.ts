@@ -146,6 +146,7 @@ export function useRoomLobby(now: () => number = Date.now): {
         maxHeight: input.maxHeight,
         maxFps: input.maxFps,
         reservedUploadMbps: input.reservedUploadMbps,
+        waitTimeoutMs: input.waitTimeoutMs,
       };
 
       try {

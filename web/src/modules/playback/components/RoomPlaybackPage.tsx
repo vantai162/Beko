@@ -8,7 +8,14 @@ import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
 import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard";
 import { RoomViewersCard } from "~/modules/playback/components/RoomViewersCard";
-import { usePlaybackSync, useSyncPolicyNotice } from "~/modules/playback/playback.hooks";
+import { WaitBanner } from "~/modules/playback/components/WaitBanner";
+import { canForceRun } from "~/lib/sync/waitForAll";
+import {
+  usePlaybackSync,
+  useSyncPolicyNotice,
+  useWaitCountdown,
+  useWaitNotices,
+} from "~/modules/playback/playback.hooks";
 
 const displayName = loadViewerIdentity().displayName;
 
@@ -18,6 +25,10 @@ export function RoomPlaybackPage() {
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const sync = usePlaybackSync(inviteCode, displayName, videoRef);
   useSyncPolicyNotice(sync.syncPolicyChange);
+  const selfViewerId = sync.connection.kind === "joined" ? sync.connection.room.viewerId : null;
+  const isHost = sync.connection.kind === "joined" && sync.connection.room.isHost;
+  useWaitNotices(sync.wait, sync.waitTimeoutChange, selfViewerId, sync.viewers);
+  const secondsLeft = useWaitCountdown(sync.wait, sync.serverNowMs);
 
   const onPickFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -42,6 +53,14 @@ export function RoomPlaybackPage() {
           <Alert type="error" showIcon title={`Không vào được Room: ${sync.connection.message}`} />
         )}
         {sync.joining && <JoiningNotice phase={sync.joining.phase} />}
+        <WaitBanner
+          wait={sync.wait}
+          secondsLeft={secondsLeft}
+          selfViewerId={selfViewerId}
+          canForce={canForceRun(sync.playbackControl, isHost)}
+          onForceRun={() => void sync.forceRun().catch(() => undefined)}
+          onWithdraw={() => void sync.withdrawFromWait().catch(() => undefined)}
+        />
         <Card size="small" title="Media File">
           <Flex vertical gap="small">
             <Typography.Text type="secondary">
@@ -67,14 +86,13 @@ export function RoomPlaybackPage() {
             />
           </Flex>
         </Card>
-        <RoomViewersCard
-          viewers={sync.viewers}
-          selfViewerId={sync.connection.kind === "joined" ? sync.connection.room.viewerId : null}
-        />
+        <RoomViewersCard viewers={sync.viewers} selfViewerId={selfViewerId} />
         <RoomSettingsCard
           syncPolicy={sync.syncPolicy}
-          isHost={sync.connection.kind === "joined" && sync.connection.room.isHost}
+          isHost={isHost}
           onChange={sync.changeSyncPolicy}
+          waitTimeoutMs={sync.waitTimeoutMs}
+          onChangeWaitTimeout={sync.changeWaitTimeout}
         />
         <ClockStatusCard clock={sync.clock} lastCommand={sync.lastCommand} />
       </Flex>

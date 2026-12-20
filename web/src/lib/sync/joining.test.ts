@@ -30,6 +30,8 @@ function fakeRoom(startMs: number, seekCostMs: number[]) {
       nowMs += seekCostMs.shift() ?? 50;
       calls.push({ call: "seek", atMs: nowMs, positionMs });
     },
+    positionMs: () => 0,
+    advancing: () => playingNow,
   };
   return { clock, target, calls, videoPlaying: () => playingNow };
 }

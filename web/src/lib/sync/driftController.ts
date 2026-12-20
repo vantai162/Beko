@@ -35,7 +35,16 @@ export type FrameInput = {
   measuring: boolean;
 };
 
-export type TickInput = { atMs: number; anchor: Anchor; measuring: boolean; videoStopped: boolean };
+// videoStopped: video không chạy (pause hoặc thiếu dữ liệu) lúc Room đang phát. positionMs, buffered: vị trí video và đủ
+// dữ liệu để phát tiếp hay chưa, dùng lúc Room dừng.
+export type TickInput = {
+  atMs: number;
+  anchor: Anchor;
+  measuring: boolean;
+  videoStopped: boolean;
+  positionMs: number;
+  buffered: boolean;
+};
 
 export type DriftController = {
   frame: (input: FrameInput) => Correction | null;
@@ -85,13 +94,15 @@ export function createDriftController(
       return decideCorrection(error, config);
     },
 
-    tick({ atMs, anchor, measuring, videoStopped }) {
-      const playing = measuring && anchor.playing;
-      zone = nextZoneState(
-        zone,
-        { atMs, errorMs: playing ? windowErrorMs(atMs) : null, stalled: playing && videoStopped },
-        zones,
-      );
+    tick({ atMs, anchor, measuring, videoStopped, positionMs, buffered }) {
+      // Room dừng: In sync khi đứng đúng vị trí dừng và đủ dữ liệu để phát tiếp; thiếu dữ liệu tính như đứng hình. Wait
+      // for All chờ tới lúc này mới cho cả phòng chạy lại (#10).
+      const input = !measuring
+        ? { atMs, errorMs: null, stalled: false }
+        : anchor.playing
+          ? { atMs, errorMs: windowErrorMs(atMs), stalled: videoStopped }
+          : { atMs, errorMs: positionMs - anchor.positionMs, stalled: !buffered };
+      zone = nextZoneState(zone, input, zones);
       // Free không sửa nên không có gì "đang kéo về": lệch ngoài In sync là Lagging (sync-zones.md, đề xuất 3).
       return config.method === "off" && zone.zone === "correcting" ? "lagging" : zone.zone;
     },

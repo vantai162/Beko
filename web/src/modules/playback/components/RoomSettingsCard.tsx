@@ -2,23 +2,33 @@ import { Alert, App, Card, Collapse, Flex, Radio, Typography, type RadioChangeEv
 
 import type { SyncPolicy } from "~/lib/contracts";
 import { syncPolicyName } from "~/modules/playback/playback.hooks";
+import { WaitTimeoutInput } from "~/shared/components/WaitTimeoutInput";
 
 type RoomSettingsCardProps = {
   syncPolicy: SyncPolicy;
   isHost: boolean;
   onChange: (policy: SyncPolicy) => Promise<void>;
+  waitTimeoutMs: number;
+  onChangeWaitTimeout: (timeoutMs: number) => Promise<void>;
 };
 
-// Câu chữ theo sync-policy.md (Gợi ý cho team). Wait for All và Degrade then Skip mới có Drift Correction; phần chờ và hạ
-// chất lượng thuộc #10, #11, nên ghi rõ để không hứa điều chưa làm.
+// Câu chữ theo sync-policy.md (Gợi ý cho team). Phần hạ chất lượng của Degrade then Skip thuộc #11, nên ghi rõ để không
+// hứa điều chưa làm.
 const descriptions: Record<SyncPolicy, string> = {
-  waitForAll: "Cả phòng chờ người đang lag, có giới hạn thời gian. Hiện mới tự kéo về nhịp phòng; phần chờ thuộc #10.",
+  waitForAll:
+    "Cả phòng dừng chờ người đang lag, có giới hạn thời gian. Hết hạn thì riêng người đó nhảy tới vị trí phòng, phòng chạy tiếp.",
   degradeThenSkip:
     "Người lag hạ chất lượng rồi nhảy tới vị trí phòng; phòng không chờ. Hiện mới tự kéo về nhịp phòng; phần hạ thuộc #11.",
   free: "Không can thiệp gì: tắt cả tự kéo về nhịp phòng. Skew vẫn được đo và ghi để làm nhóm đối chứng.",
 };
 
-export function RoomSettingsCard({ syncPolicy, isHost, onChange }: RoomSettingsCardProps) {
+export function RoomSettingsCard({
+  syncPolicy,
+  isHost,
+  onChange,
+  waitTimeoutMs,
+  onChangeWaitTimeout,
+}: RoomSettingsCardProps) {
   const { message } = App.useApp();
   const change = (event: RadioChangeEvent) => {
     onChange(event.target.value as SyncPolicy).catch(() => void message.error("Không đổi được Sync Policy"));
@@ -43,6 +53,15 @@ export function RoomSettingsCard({ syncPolicy, isHost, onChange }: RoomSettingsC
             {option("degradeThenSkip")}
           </Flex>
         </Radio.Group>
+        <Flex align="center" gap="small" wrap>
+          <Typography.Text>Wait for All: chờ tối đa</Typography.Text>
+          <WaitTimeoutInput
+            valueMs={waitTimeoutMs}
+            disabled={!isHost}
+            onChange={(ms) => onChangeWaitTimeout(ms).catch(() => void message.error("Không đổi được thời gian chờ"))}
+          />
+          {!isHost && <Typography.Text type="secondary">Chỉ Host đổi được.</Typography.Text>}
+        </Flex>
         <Collapse
           size="small"
           defaultActiveKey={syncPolicy === "free" ? ["advanced"] : []}

@@ -55,7 +55,8 @@ public sealed record CreateRoomRequest(
     bool RememberAdmin,
     int? MaxHeight,
     int? MaxFps,
-    double? ReservedUploadMbps);
+    double? ReservedUploadMbps,
+    long? WaitTimeoutMs = null);
 
 public sealed record RoomInfo(
     string RoomId,
@@ -66,7 +67,8 @@ public sealed record RoomInfo(
     RoomQualityCeiling Ceiling,
     double UsedUploadMbps,
     int UsedEncodeSlots,
-    long CreatedAtMs);
+    long CreatedAtMs,
+    long WaitTimeoutMs);
 
 public sealed record AdminSessionTicket(
     string Token,

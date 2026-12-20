@@ -40,6 +40,7 @@ public sealed class InstanceCoordinatorService
         public double ReservedUploadMbps { get; init; }
         public double AllocatedStreamUploadMbps { get; set; }
         public int UsedEncodeSlots { get; set; }
+        public long WaitTimeoutMs { get; init; }
         public double TotalCommittedUploadMbps => Math.Max(ReservedUploadMbps, AllocatedStreamUploadMbps);
     }
 
@@ -179,6 +180,17 @@ public sealed class InstanceCoordinatorService
                         ceilingResult.ErrorMessage ?? "Yêu cầu Quality Ceiling không hợp lệ."));
             }
 
+            var waitTimeoutMs = request.WaitTimeoutMs ?? WaitForAllRules.DefaultTimeoutMs;
+            if (!WaitForAllRules.IsValidTimeout(waitTimeoutMs))
+            {
+                return new CreateRoomOperationResult(
+                    StatusCodes.Status400BadRequest,
+                    null,
+                    new ApiErrorResponse(
+                        "invalid_wait_timeout",
+                        $"Timeout chờ phải từ {WaitForAllRules.MinTimeoutMs / 1000} tới {WaitForAllRules.MaxTimeoutMs / 1000} giây."));
+            }
+
             var usage = ComputeUsageLocked();
             var admission = InstanceQualityPolicy.CanCreateRoom(
                 _instanceCeiling,
@@ -220,6 +232,7 @@ public sealed class InstanceCoordinatorService
                 Ceiling = ceilingResult.RoomCeiling,
                 CreatedAtMs = nowMs,
                 ReservedUploadMbps = ceilingResult.RoomCeiling.ReservedUploadMbps,
+                WaitTimeoutMs = waitTimeoutMs,
             };
             _rooms.Add(roomState);
 
@@ -370,7 +383,8 @@ public sealed class InstanceCoordinatorService
             state.Ceiling,
             state.TotalCommittedUploadMbps,
             state.UsedEncodeSlots,
-            state.CreatedAtMs);
+            state.CreatedAtMs,
+            state.WaitTimeoutMs);
 
     private static string CreateRandomToken(int byteCount) =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(byteCount))

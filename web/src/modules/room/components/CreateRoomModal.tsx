@@ -2,7 +2,9 @@ import { Alert, Button, Checkbox, Flex, Form, Input, InputNumber, Modal, Select,
 import { useMemo, useState } from "react";
 
 import { buildCeilingFpsOptions, buildCeilingHeightOptions } from "~/lib/adminAuth";
-import type { RoomLobbyState } from "~/modules/room/room.types";
+import { WaitTimeoutInput } from "~/shared/components/WaitTimeoutInput";
+import { DEFAULT_WAIT_TIMEOUT_MS } from "~/lib/sync/waitForAll";
+import type { CreateRoomFormInput, RoomLobbyState } from "~/modules/room/room.types";
 import { tabularNums } from "~/shared/theme/tokens";
 
 type CreateRoomModalProps = {
@@ -10,15 +12,7 @@ type CreateRoomModalProps = {
   state: RoomLobbyState;
   onCancel: () => void;
   onForgetAdmin: () => void;
-  onSubmit: (input: {
-    adminPassword: string;
-    rememberAdmin: boolean;
-    roomName: string;
-    hostDisplayName: string;
-    maxHeight: number;
-    maxFps: number;
-    reservedUploadMbps: number;
-  }) => Promise<void>;
+  onSubmit: (input: CreateRoomFormInput) => Promise<void>;
 };
 
 export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit }: CreateRoomModalProps) {
@@ -32,6 +26,7 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
   const [selectedHeight, setSelectedHeight] = useState<number | null>(null);
   const [selectedFps, setSelectedFps] = useState<number | null>(null);
   const [reservedUploadMbps, setReservedUploadMbps] = useState<number>(0);
+  const [waitTimeoutMs, setWaitTimeoutMs] = useState(DEFAULT_WAIT_TIMEOUT_MS);
 
   const effectiveHeight = ceiling ? Math.min(selectedHeight ?? ceiling.maxHeight, ceiling.maxHeight) : 1080;
   const effectiveFps = ceiling ? Math.min(selectedFps ?? ceiling.maxFps, ceiling.maxFps) : 60;
@@ -50,6 +45,7 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
       maxHeight: effectiveHeight,
       maxFps: effectiveFps,
       reservedUploadMbps,
+      waitTimeoutMs,
     });
   };
 
@@ -129,6 +125,13 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
             placeholder="Ví dụ: Phim tối thứ bảy"
             data-testid="room-name-input"
           />
+        </Form.Item>
+
+        <Form.Item
+          label="Wait for All: chờ người đang lag tối đa"
+          extra="Hết hạn thì phòng chạy tiếp, người lag tự nhảy tới vị trí phòng. Đổi được giữa chừng trong Room."
+        >
+          <WaitTimeoutInput valueMs={waitTimeoutMs} onChange={setWaitTimeoutMs} />
         </Form.Item>
 
         {ceiling && (

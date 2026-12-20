@@ -533,6 +533,8 @@ async function viewerExperiment() {
         await seekTo(video, positionMs / 1000);
         busy = false;
       },
+      positionMs: () => video.currentTime * 1000,
+      advancing: () => !video.paused,
     };
     // Lệnh tới lúc đang Joining chỉ cập nhật mốc, như app; runJoin tự lên kế hoạch lại.
     let merging = false;

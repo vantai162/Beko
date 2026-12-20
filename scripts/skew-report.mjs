@@ -12,6 +12,7 @@ const EVENT_KINDS = new Set([
   "stateChanged",
   "variantChanged",
   "syncPolicy",
+  "wait",
   "viewerJoined",
   "viewerLeft",
 ]);

@@ -16,7 +16,44 @@ public static class PlaybackCommandKind
 }
 
 // Seq tăng dần trong một Room: Viewer bỏ lệnh cũ tới sau lệnh mới.
+// IssuedBy: ViewerId của người bấm, hoặc PlaybackIssuers.WaitForAll khi coordinator tự dừng/chạy vì đợt chờ.
 public sealed record PlaybackCommand(string Kind, Anchor Anchor, string IssuedBy, long Seq, long LeadMs);
+
+public static class PlaybackIssuers
+{
+    public const string WaitForAll = "waitForAll";
+}
+
+// Playback Control của Room (CONTEXT.md). Chọn trong Room Settings thuộc #37; tới lúc đó mọi Room là Everyone
+// (user-journey.md).
+public static class PlaybackControls
+{
+    public const string Everyone = "everyone";
+    public const string HostOnly = "hostOnly";
+}
+
+// Đợt chờ của Wait for All (#10, sync-policy.md mục 19): đang chờ ai, tới khi nào. Hết đợt thì Active = false kèm lý do.
+// FallenBack: Viewer vừa rơi về Degrade then Skip, phòng thôi chờ họ (hết hạn, hoặc lag lại ngay sau đợt trước).
+public sealed record RoomWait(
+    bool Active,
+    long? DeadlineAtServerMs,
+    IReadOnlyList<WaitedViewer> Waiting,
+    string? EndReason,
+    string? EndedBy,
+    IReadOnlyList<string> FallenBack);
+
+public sealed record WaitedViewer(string ViewerId, string DisplayName, bool Online);
+
+public static class WaitEndReasons
+{
+    public const string Ready = "ready";
+    public const string Timeout = "timeout";
+    public const string Forced = "forced";
+    public const string Withdrawn = "withdrawn";
+    public const string Cancelled = "cancelled";
+}
+
+public sealed record WaitTimeoutChange(long TimeoutMs, string ChangedBy);
 
 // ViewerToken: danh tính của trình duyệt, gửi lại khi vào lại để giữ tên và vai trò (sync-policy.md mục 16). Rejoined:
 // Viewer này đã ở trong Room trước đó (reconnect), không phải người mới.
@@ -30,7 +67,10 @@ public sealed record RoomSnapshot(
     bool IsHost,
     bool Rejoined,
     string ViewerToken,
-    string SyncPolicy);
+    string SyncPolicy,
+    long WaitTimeoutMs,
+    string PlaybackControl,
+    RoomWait Wait);
 
 // Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
 public static class SyncPolicies
@@ -57,6 +97,10 @@ public static class RoomHubEvents
     public const string RoomViewers = "RoomViewers";
 
     public const string SyncPolicyChanged = "SyncPolicyChanged";
+
+    public const string RoomWaitChanged = "RoomWaitChanged";
+
+    public const string WaitTimeoutChanged = "WaitTimeoutChanged";
 }
 
 // Trạng thái của một Viewer cho cả phòng thấy (sync-policy.md mục 18). State: inSync, correcting, lagging, joining, away.
