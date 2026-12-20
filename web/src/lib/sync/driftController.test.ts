@@ -25,7 +25,16 @@ function play(controller: DriftController, errorMs: (atMs: number) => number, du
       corrections.push(correction);
     }
     while (nextTick <= atMs) {
-      zones.push(controller.tick({ atMs: nextTick, anchor: playing, measuring: true, videoStopped: false }));
+      zones.push(
+        controller.tick({
+          atMs: nextTick,
+          anchor: playing,
+          measuring: true,
+          videoStopped: false,
+          positionMs: 0,
+          buffered: true,
+        }),
+      );
       nextTick += TICK_MS;
     }
   }
@@ -70,9 +79,23 @@ describe("drift controller", () => {
 
   it("reports Lagging when the video stops while the Room plays", () => {
     const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
-    let zone = controller.tick({ atMs: 0, anchor: playing, measuring: true, videoStopped: true });
+    let zone = controller.tick({
+      atMs: 0,
+      anchor: playing,
+      measuring: true,
+      videoStopped: true,
+      positionMs: 0,
+      buffered: true,
+    });
     for (let atMs = TICK_MS; atMs <= CLIENT_PLAYBACK_ZONES.stallMs; atMs += TICK_MS) {
-      zone = controller.tick({ atMs, anchor: playing, measuring: true, videoStopped: true });
+      zone = controller.tick({
+        atMs,
+        anchor: playing,
+        measuring: true,
+        videoStopped: true,
+        positionMs: 0,
+        buffered: true,
+      });
     }
 
     expect(zone).toBe("lagging");
@@ -82,9 +105,23 @@ describe("drift controller", () => {
     const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
 
     const correction = controller.frame({ mediaTimeMs: 9_000, shownAtMs: 0, anchor: playing, measuring: false });
-    let zone = controller.tick({ atMs: 0, anchor: playing, measuring: false, videoStopped: true });
+    let zone = controller.tick({
+      atMs: 0,
+      anchor: playing,
+      measuring: false,
+      videoStopped: true,
+      positionMs: 0,
+      buffered: true,
+    });
     for (let atMs = TICK_MS; atMs <= 2_000; atMs += TICK_MS) {
-      zone = controller.tick({ atMs, anchor: playing, measuring: false, videoStopped: true });
+      zone = controller.tick({
+        atMs,
+        anchor: playing,
+        measuring: false,
+        videoStopped: true,
+        positionMs: 0,
+        buffered: true,
+      });
     }
 
     expect(correction).toBeNull();
@@ -123,5 +160,23 @@ describe("Free", () => {
     controller.setConfig(driftCorrectionFor("free"));
 
     expect(play(controller, () => 120, 1_000).corrections.at(-1)).toEqual({ kind: "rate", rate: 1 });
+  });
+
+  it("while the Room is paused, is In sync only at the pause position with enough data to play on", () => {
+    const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
+    const paused: Anchor = { positionMs: 42_000, atServerMs: 0, playing: false };
+    const tick = (atMs: number, positionMs: number, buffered: boolean) =>
+      controller.tick({ atMs, anchor: paused, measuring: true, videoStopped: true, positionMs, buffered });
+    const run = (fromMs: number, toMs: number, positionMs: number, buffered: boolean) => {
+      let zone = tick(fromMs, positionMs, buffered);
+      for (let atMs = fromMs + TICK_MS; atMs <= toMs; atMs += TICK_MS) {
+        zone = tick(atMs, positionMs, buffered);
+      }
+      return zone;
+    };
+
+    expect(run(0, 1_000, 42_000, false)).toBe("lagging");
+    expect(run(1_100, 2_000, 41_000, true)).toBe("correcting");
+    expect(run(2_100, 4_000, 42_000, true)).toBe("inSync");
   });
 });

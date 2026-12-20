@@ -4,10 +4,29 @@ using Beko.Server.Domain;
 
 namespace Beko.Server.Services;
 
-public sealed record RoomCommand(string RoomId, PlaybackCommand Command);
+// Thứ cần gửi cho cả Room sau một thao tác: lệnh phát (nếu có) và trạng thái đợt chờ (nếu đổi).
+public sealed record RoomUpdate(string RoomId, PlaybackCommand? Command, RoomWait? Wait);
+
+public enum WaitActionResult
+{
+    Done,
+    NotAllowed,
+    NotWaiting,
+}
+
+public sealed record WaitActionOutcome(WaitActionResult Result, RoomUpdate? Update);
+
+public enum WaitTimeoutResult
+{
+    Changed,
+    NotHost,
+    Invalid,
+}
+
+public sealed record WaitTimeoutOutcome(WaitTimeoutResult Result, string? RoomId, WaitTimeoutChange? Change);
 
 // ChangedRoomId: Room có danh sách Viewer vừa đổi (cần gửi lại cho cả phòng).
-public sealed record ViewerEventOutcome(bool Valid, string? ChangedRoomId);
+public sealed record ViewerEventOutcome(bool Valid, string? ChangedRoomId, RoomUpdate? Update = null);
 
 public enum SyncPolicyResult
 {
@@ -17,7 +36,7 @@ public enum SyncPolicyResult
     Invalid,
 }
 
-public sealed record SyncPolicyOutcome(SyncPolicyResult Result, string? RoomId, SyncPolicyChange? Change);
+public sealed record SyncPolicyOutcome(SyncPolicyResult Result, string? RoomId, SyncPolicyChange? Change, RoomUpdate? Update = null);
 
 // Playhead và Viewer đang kết nối của mỗi Room, trong RAM (ADR 0001, 0002). Lưu xuống SQLite thuộc story persistence.
 public sealed partial class RoomPlaybackService(
@@ -41,6 +60,13 @@ public sealed partial class RoomPlaybackService(
 
         // Mặc định của Media File là Wait for All (sync-policy.md mục 5); Host đổi giữa chừng.
         public string SyncPolicy { get; set; } = SyncPolicies.WaitForAll;
+
+        public required long WaitTimeoutMs { get; set; }
+
+        // Chọn được ở #37; tới lúc đó Everyone (user-journey.md).
+        public string PlaybackControl { get; init; } = PlaybackControls.Everyone;
+
+        public WaitForAll Wait { get; } = new();
 
         // Mọi Viewer từng vào Room theo token trình duyệt; còn giữ khi họ mất kết nối để vào lại không thành người mới.
         public Dictionary<string, RoomMember> Members { get; } = new(StringComparer.Ordinal);
@@ -79,7 +105,7 @@ public sealed partial class RoomPlaybackService(
         {
             if (!_rooms.TryGetValue(room.RoomId, out var state))
             {
-                state = new RoomState { Anchor = Playhead.Initial(NowMs()) };
+                state = new RoomState { Anchor = Playhead.Initial(NowMs()), WaitTimeoutMs = room.WaitTimeoutMs };
                 _rooms[room.RoomId] = state;
                 // Timeline ghi policy từ đầu để báo cáo tách được nhóm đối chứng Free (sync-policy.md mục 3).
                 telemetry.Record(room.RoomId, null, NowMs(), TelemetryKinds.SyncPolicy, new { policy = state.SyncPolicy, changedBy = (string?)null });
@@ -121,7 +147,10 @@ public sealed partial class RoomPlaybackService(
                 member.IsHost,
                 rejoined,
                 token,
-                state.SyncPolicy);
+                state.SyncPolicy,
+                state.WaitTimeoutMs,
+                state.PlaybackControl,
+                WaitViewLocked(room.RoomId, state, WaitStep.None, null));
         }
     }
 
@@ -150,7 +179,10 @@ public sealed partial class RoomPlaybackService(
             room.SyncPolicy = policy;
             var change = new SyncPolicyChange(policy, viewer.Member.DisplayName);
             telemetry.Record(viewer.RoomId, viewer.ViewerId, NowMs(), TelemetryKinds.SyncPolicy, new { policy, changedBy = viewer.ViewerId });
-            return new SyncPolicyOutcome(SyncPolicyResult.Changed, viewer.RoomId, change);
+            // Đổi giữa chừng: đợt chờ đang diễn ra kết thúc và phòng chạy tiếp (sync-policy.md mục 5).
+            var update = ApplyWaitLocked(
+                viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, NowMs()), resume: true, PlaybackIssuers.WaitForAll, null);
+            return new SyncPolicyOutcome(SyncPolicyResult.Changed, viewer.RoomId, change, update);
         }
     }
 
@@ -224,8 +256,90 @@ public sealed partial class RoomPlaybackService(
             }
 
             room.States[viewer.ViewerId] = report.State!;
-            return new ViewerEventOutcome(true, viewer.RoomId);
+            RoomUpdate? update = null;
+            if (room.SyncPolicy == SyncPolicies.WaitForAll)
+            {
+                var step = room.Wait.Report(viewer.ViewerId, report.State!, NowMs(), room.WaitTimeoutMs, room.Anchor.Playing);
+                update = ApplyWaitLocked(viewer.RoomId, room, step, resume: true, PlaybackIssuers.WaitForAll, null);
+            }
+
+            return new ViewerEventOutcome(true, viewer.RoomId, update);
         }
+    }
+
+    // Bỏ chờ cho cả phòng (sync-policy.md mục 8): theo Playback Control.
+    public WaitActionOutcome ForceRun(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return new WaitActionOutcome(WaitActionResult.NotAllowed, null);
+            }
+
+            return ForceRunLocked(viewer, room);
+        }
+    }
+
+    // Tự rút khỏi đợt chờ cho chính mình: ai cũng được, ở mọi chế độ Playback Control.
+    public WaitActionOutcome WithdrawFromWait(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return new WaitActionOutcome(WaitActionResult.NotAllowed, null);
+            }
+
+            var step = room.Wait.Withdraw(viewer.ViewerId, NowMs());
+            return step.Kind == WaitStepKind.None
+                ? new WaitActionOutcome(WaitActionResult.NotWaiting, null)
+                : new WaitActionOutcome(
+                    WaitActionResult.Done,
+                    ApplyWaitLocked(viewer.RoomId, room, step, resume: true, PlaybackIssuers.WaitForAll, viewer.Member.DisplayName));
+        }
+    }
+
+    // Host chỉnh timeout giữa chừng (sync-policy.md mục 6); áp dụng ngay cho đợt đang chờ.
+    public WaitTimeoutOutcome SetWaitTimeout(string connectionId, long timeoutMs)
+    {
+        if (!WaitForAllRules.IsValidTimeout(timeoutMs))
+        {
+            return new WaitTimeoutOutcome(WaitTimeoutResult.Invalid, null, null);
+        }
+
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room) || !viewer.Member.IsHost)
+            {
+                return new WaitTimeoutOutcome(WaitTimeoutResult.NotHost, null, null);
+            }
+
+            room.WaitTimeoutMs = timeoutMs;
+            room.Wait.SetTimeout(timeoutMs);
+            return new WaitTimeoutOutcome(
+                WaitTimeoutResult.Changed, viewer.RoomId, new WaitTimeoutChange(timeoutMs, viewer.Member.DisplayName));
+        }
+    }
+
+    // Gọi theo nhịp từ WaitForAllWorker: đợt chờ nào hết hạn thì những người còn được chờ rơi về Degrade then Skip.
+    public IReadOnlyList<RoomUpdate> ExpireWaits()
+    {
+        var updates = new List<RoomUpdate>();
+        lock (_gate)
+        {
+            foreach (var (roomId, room) in _rooms)
+            {
+                var update = ApplyWaitLocked(
+                    roomId, room, room.Wait.Expire(NowMs()), resume: true, PlaybackIssuers.WaitForAll, null);
+                if (update is not null)
+                {
+                    updates.Add(update);
+                }
+            }
+        }
+
+        return updates;
     }
 
     public void ReportClock(string connectionId, ClockReport report)
@@ -263,41 +377,161 @@ public sealed partial class RoomPlaybackService(
         }
     }
 
-    public RoomCommand? Play(string connectionId) =>
-        Issue(connectionId, PlaybackCommandKind.Play, (anchor, atMs) => Playhead.Play(anchor, atMs));
-
-    public RoomCommand? Pause(string connectionId) =>
-        Issue(connectionId, PlaybackCommandKind.Pause, (anchor, atMs) => Playhead.Pause(anchor, atMs));
-
-    public RoomCommand? Seek(string connectionId, long positionMs) =>
-        Issue(connectionId, PlaybackCommandKind.Seek, (anchor, atMs) => Playhead.Seek(anchor, atMs, positionMs));
-
-    // Playback Control (Host Only / Everyone) chưa có trong Room Settings; mặc định Everyone (user-journey.md).
-    private RoomCommand? Issue(string connectionId, string kind, Func<Anchor, long, Anchor?> next)
+    // Play lúc phòng đang chờ là bỏ chờ, cùng quyền với nút "Chạy luôn".
+    public RoomUpdate? Play(string connectionId)
     {
         lock (_gate)
         {
-            if (!_viewers.TryGetValue(connectionId, out var viewer) || !_rooms.TryGetValue(viewer.RoomId, out var room))
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
             {
                 return null;
             }
 
-            var leadMs = CommandLead.LeadMs(
-                _viewers.Values.Where(v => v.RoomId == viewer.RoomId && v.MaxRttMs is not null).Select(v => v.MaxRttMs!.Value));
-            // Lệnh trước còn chưa tới mốc thì lệnh mới không được hẹn sớm hơn nó.
-            var atMs = Math.Max(NowMs() + leadMs, room.Anchor.AtServerMs);
-            var anchor = next(room.Anchor, atMs);
-            if (anchor is null)
+            if (room.Wait.Active)
             {
-                return null;
+                return ForceRunLocked(viewer, room).Update;
             }
 
-            room.Anchor = anchor;
-            room.Seq++;
-            var command = new PlaybackCommand(kind, anchor, viewer.ViewerId, room.Seq, leadMs);
-            telemetry.Record(viewer.RoomId, viewer.ViewerId, anchor.AtServerMs, TelemetryKinds.Command, command);
-            return new RoomCommand(viewer.RoomId, command);
+            return Command(viewer, room, PlaybackCommandKind.Play, (anchor, atMs) => Playhead.Play(anchor, atMs), null);
         }
+    }
+
+    // Pause lúc phòng đang chờ: đợt chờ kết thúc, phòng giữ dừng theo ý người bấm.
+    public RoomUpdate? Pause(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return null;
+            }
+
+            var wait = room.Wait.Active
+                ? ApplyWaitLocked(viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, NowMs()), resume: false, viewer.ViewerId, viewer.Member.DisplayName)
+                : null;
+            return Command(viewer, room, PlaybackCommandKind.Pause, (anchor, atMs) => Playhead.Pause(anchor, atMs), wait?.Wait);
+        }
+    }
+
+    // Seek xoá trạng thái Lagging, mọi người cùng nhảy (sync-policy.md mục 15). Lúc phòng đang chờ thì đợt chờ kết thúc và
+    // phòng phát tiếp từ vị trí mới: dừng là của đợt chờ, không phải của ai bấm.
+    public RoomUpdate? Seek(string connectionId, long positionMs)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return null;
+            }
+
+            var resume = room.Wait.Active;
+            var wait = resume
+                ? ApplyWaitLocked(viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, NowMs()), resume: false, viewer.ViewerId, viewer.Member.DisplayName)
+                : null;
+            return Command(
+                viewer,
+                room,
+                PlaybackCommandKind.Seek,
+                (anchor, atMs) => Playhead.Seek(resume ? anchor with { Playing = true } : anchor, atMs, positionMs),
+                wait?.Wait);
+        }
+    }
+
+    private RoomUpdate? Command(ViewerConnection viewer, RoomState room, string kind, Func<Anchor, long, Anchor?> next, RoomWait? wait)
+    {
+        var command = IssueLocked(viewer.RoomId, room, viewer.ViewerId, kind, next);
+        return command is null && wait is null ? null : new RoomUpdate(viewer.RoomId, command, wait);
+    }
+
+    private WaitActionOutcome ForceRunLocked(ViewerConnection viewer, RoomState room)
+    {
+        if (!room.Wait.Active)
+        {
+            return new WaitActionOutcome(WaitActionResult.NotWaiting, null);
+        }
+
+        if (!WaitForAllRules.CanForceRun(room.PlaybackControl, viewer.Member.IsHost))
+        {
+            return new WaitActionOutcome(WaitActionResult.NotAllowed, null);
+        }
+
+        var step = room.Wait.End(WaitEndReason.Forced, NowMs());
+        return new WaitActionOutcome(
+            WaitActionResult.Done,
+            ApplyWaitLocked(viewer.RoomId, room, step, resume: true, viewer.ViewerId, viewer.Member.DisplayName));
+    }
+
+    // Đợt chờ mở thì cả phòng dừng bằng lệnh hẹn giờ như mọi lệnh; hết đợt thì chạy lại (trừ khi lệnh khác thay chỗ).
+    private RoomUpdate? ApplyWaitLocked(string roomId, RoomState room, WaitStep step, bool resume, string issuerId, string? endedBy)
+    {
+        if (step.Kind == WaitStepKind.None)
+        {
+            return null;
+        }
+
+        PlaybackCommand? command = step.Kind switch
+        {
+            WaitStepKind.Started => IssueLocked(roomId, room, PlaybackIssuers.WaitForAll, PlaybackCommandKind.Pause, Playhead.Pause),
+            WaitStepKind.Ended when resume => IssueLocked(roomId, room, issuerId, PlaybackCommandKind.Play, Playhead.Play),
+            _ => null,
+        };
+        var view = WaitViewLocked(roomId, room, step, endedBy);
+        if (step.Kind != WaitStepKind.Updated || step.FallenBack.Count > 0)
+        {
+            telemetry.Record(roomId, null, NowMs(), TelemetryKinds.Wait, view);
+        }
+
+        return new RoomUpdate(roomId, command, view);
+    }
+
+    private RoomWait WaitViewLocked(string roomId, RoomState room, WaitStep step, string? endedBy)
+    {
+        var online = _viewers.Values.Where(v => v.RoomId == roomId).Select(v => v.ViewerId).ToHashSet(StringComparer.Ordinal);
+        var names = room.Members.Values.ToDictionary(m => m.ViewerId, m => m.DisplayName, StringComparer.Ordinal);
+        var waiting = room.Wait.Waiting
+            .Select(id => new WaitedViewer(id, names.GetValueOrDefault(id, "Viewer"), online.Contains(id)))
+            .ToList();
+        return new RoomWait(
+            room.Wait.Active,
+            room.Wait.DeadlineMs,
+            waiting,
+            step.EndReason is { } reason ? EndReasonName(reason) : null,
+            step.Kind == WaitStepKind.Ended ? endedBy : null,
+            step.FallenBack);
+    }
+
+    private static string EndReasonName(WaitEndReason reason) => reason switch
+    {
+        WaitEndReason.Ready => WaitEndReasons.Ready,
+        WaitEndReason.Timeout => WaitEndReasons.Timeout,
+        WaitEndReason.Forced => WaitEndReasons.Forced,
+        WaitEndReason.Withdrawn => WaitEndReasons.Withdrawn,
+        _ => WaitEndReasons.Cancelled,
+    };
+
+    private PlaybackCommand? IssueLocked(string roomId, RoomState room, string issuerId, string kind, Func<Anchor, long, Anchor?> next)
+    {
+        var leadMs = CommandLead.LeadMs(
+            _viewers.Values.Where(v => v.RoomId == roomId && v.MaxRttMs is not null).Select(v => v.MaxRttMs!.Value));
+        // Lệnh trước còn chưa tới mốc thì lệnh mới không được hẹn sớm hơn nó.
+        var atMs = Math.Max(NowMs() + leadMs, room.Anchor.AtServerMs);
+        var anchor = next(room.Anchor, atMs);
+        if (anchor is null)
+        {
+            return null;
+        }
+
+        room.Anchor = anchor;
+        room.Seq++;
+        var command = new PlaybackCommand(kind, anchor, issuerId, room.Seq, leadMs);
+        telemetry.Record(roomId, issuerId == PlaybackIssuers.WaitForAll ? null : issuerId, anchor.AtServerMs, TelemetryKinds.Command, command);
+        return command;
+    }
+
+    private bool TryGetLocked(string connectionId, out ViewerConnection viewer, out RoomState room)
+    {
+        room = null!;
+        return _viewers.TryGetValue(connectionId, out viewer!) && _rooms.TryGetValue(viewer.RoomId, out room!);
     }
 
     private ViewerConnection? FindViewer(string connectionId)

@@ -1,4 +1,13 @@
-import type { PlaybackCommandKind, RoomSnapshot, RoomViewer, SyncPolicy, SyncPolicyChange } from "~/lib/contracts";
+import type {
+  PlaybackCommandKind,
+  PlaybackControl,
+  RoomSnapshot,
+  RoomViewer,
+  RoomWait,
+  SyncPolicy,
+  SyncPolicyChange,
+  WaitTimeoutChange,
+} from "~/lib/contracts";
 import type { JoinPhase } from "~/lib/sync/joining";
 import type { SyncZone } from "~/lib/sync/zones";
 
@@ -29,9 +38,18 @@ export type PlaybackSync = {
   syncPolicy: SyncPolicy;
   // Lần Host đổi Sync Policy gần nhất (để báo cả phòng); null khi chưa ai đổi từ lúc vào.
   syncPolicyChange: SyncPolicyChange | null;
+  // Đợt chờ của Wait for All (#10) và thời gian chờ tối đa Host đặt.
+  wait: RoomWait;
+  waitTimeoutMs: number;
+  waitTimeoutChange: WaitTimeoutChange | null;
+  playbackControl: PlaybackControl;
   play: () => void;
   pause: () => void;
   seek: (positionMs: number) => void;
   changeSyncPolicy: (policy: SyncPolicy) => Promise<void>;
+  forceRun: () => Promise<void>;
+  withdrawFromWait: () => Promise<void>;
+  changeWaitTimeout: (timeoutMs: number) => Promise<void>;
+  serverNowMs: () => number;
   onVideoLoaded: () => void;
 };

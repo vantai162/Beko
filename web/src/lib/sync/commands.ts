@@ -1,10 +1,12 @@
 import type { Anchor, PlaybackCommand } from "~/lib/contracts";
 import { positionAtMs } from "~/lib/sync/anchor";
+import { CLIENT_PLAYBACK_ZONES } from "~/lib/sync/zones";
 
 // Cách Viewer làm một lệnh hẹn giờ (docs/research/client-playback-sync.md, đề xuất 2):
 // - play/resume: lúc đang dừng, seek trước tới positionMs + lead (preroll) rồi play() đúng mốc, vì Chrome còn đứng
 //   200–265 ms sau play();
-// - pause: dừng đúng mốc rồi seek về positionMs, nên mọi Viewer dừng ở cùng một frame;
+// - pause: dừng đúng mốc rồi seek về positionMs, nên mọi Viewer dừng ở cùng một frame; Viewer đang đi sau (Lagging)
+//   thì phát tiếp tới positionMs rồi mới dừng, không nhảy, không bỏ sót (sync-policy.md mục 15);
 // - seek lúc đang phát: tới mốc thì seek tới vị trí Room tại (bây giờ + lead);
 // - seek lúc đang dừng: tới mốc thì seek tới positionMs.
 export type CommandPlan =
@@ -30,7 +32,17 @@ export type PlayoutTarget = {
   play: () => Promise<void>;
   pause: () => void;
   seekTo: (positionMs: number) => Promise<void>;
+  positionMs: () => number;
+  // Đang phát hoặc đang chờ dữ liệu để phát (video không bị pause).
+  advancing: () => boolean;
 };
+
+// Đi sau trong dead zone của In sync thì dừng rồi seek như mọi người (lệch dưới một frame rưỡi ở 24 fps).
+export const PAUSE_CATCH_UP_MIN_MS = CLIENT_PLAYBACK_ZONES.inSyncExitMs;
+// Lựa chọn UX: bằng timeout chờ mặc định của Wait for All; đi sau xa hơn thì nhảy, không bắt cả phòng chờ thêm.
+export const PAUSE_CATCH_UP_MAX_MS = 15_000;
+// Nửa frame ở 24 fps: dừng trễ nhất chừng này sau vị trí dừng rồi seek lùi về đúng frame.
+export const PAUSE_CATCH_UP_POLL_MS = 20;
 
 export type CommandClock = {
   serverNowMs: () => number;
@@ -74,10 +86,20 @@ export async function runCommand(
     case "play":
       await target.play();
       break;
-    case "pause":
+    case "pause": {
+      const behindMs = plan.seekToMs - target.positionMs();
+      if (target.advancing() && behindMs > PAUSE_CATCH_UP_MIN_MS && behindMs <= PAUSE_CATCH_UP_MAX_MS) {
+        while (target.advancing() && target.positionMs() < plan.seekToMs) {
+          if (!isCurrent()) {
+            return { superseded: true };
+          }
+          await clock.sleep(PAUSE_CATCH_UP_POLL_MS);
+        }
+      }
       target.pause();
       await target.seekTo(plan.seekToMs);
       break;
+    }
     case "seekPlaying":
       await target.seekTo(positionAtMs(plan.anchor, clock.serverNowMs() + seekLeadMs));
       break;

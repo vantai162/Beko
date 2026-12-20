@@ -25,6 +25,11 @@ export const roomHub = {
   roomViewers: "RoomViewers",
   setSyncPolicy: "SetSyncPolicy",
   syncPolicyChanged: "SyncPolicyChanged",
+  forceRun: "ForceRun",
+  withdrawFromWait: "WithdrawFromWait",
+  setWaitTimeout: "SetWaitTimeout",
+  roomWaitChanged: "RoomWaitChanged",
+  waitTimeoutChanged: "WaitTimeoutChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -43,7 +48,10 @@ export type Anchor = { positionMs: number; atServerMs: number; playing: boolean 
 
 export type PlaybackCommandKind = "play" | "pause" | "seek";
 
-// seq tăng dần trong một Room: bỏ lệnh cũ tới sau lệnh mới.
+// issuedBy của lệnh coordinator tự phát khi dừng/chạy vì đợt chờ của Wait for All (#10).
+export const WAIT_FOR_ALL_ISSUER = "waitForAll";
+
+// seq tăng dần trong một Room: bỏ lệnh cũ tới sau lệnh mới. issuedBy: ViewerId người bấm, hoặc WAIT_FOR_ALL_ISSUER.
 export type PlaybackCommand = {
   kind: PlaybackCommandKind;
   anchor: Anchor;
@@ -65,7 +73,30 @@ export type RoomSnapshot = {
   rejoined: boolean;
   viewerToken: string;
   syncPolicy: SyncPolicy;
+  waitTimeoutMs: number;
+  playbackControl: PlaybackControl;
+  wait: RoomWait;
 };
+
+// Playback Control (CONTEXT.md); chọn được ở #37, tới lúc đó luôn everyone.
+export type PlaybackControl = "everyone" | "hostOnly";
+
+export type WaitedViewer = { viewerId: string; displayName: string; online: boolean };
+
+export type WaitEndReason = "ready" | "timeout" | "forced" | "withdrawn" | "cancelled";
+
+// RoomWaitChanged: đợt chờ của Wait for All (#10, sync-policy.md mục 19). Hết đợt thì active = false kèm endReason;
+// fallenBack: Viewer vừa rơi về Degrade then Skip, phòng thôi chờ họ.
+export type RoomWait = {
+  active: boolean;
+  deadlineAtServerMs: number | null;
+  waiting: WaitedViewer[];
+  endReason: WaitEndReason | null;
+  endedBy: string | null;
+  fallenBack: string[];
+};
+
+export type WaitTimeoutChange = { timeoutMs: number; changedBy: string };
 
 // Sync Policy của Room (CONTEXT.md). Free không chống spoil: chỉ để đo đối chứng (sync-policy.md mục 3).
 export type SyncPolicy = "waitForAll" | "degradeThenSkip" | "free";
@@ -168,6 +199,7 @@ export type CreateRoomRequest = {
   maxHeight: number | null;
   maxFps: number | null;
   reservedUploadMbps: number | null;
+  waitTimeoutMs: number | null;
 };
 
 export type RoomInfo = {
@@ -180,6 +212,7 @@ export type RoomInfo = {
   usedUploadMbps: number;
   usedEncodeSlots: number;
   createdAtMs: number;
+  waitTimeoutMs: number;
 };
 
 export type AdminSessionTicket = {

@@ -13,6 +13,7 @@ builder.Services.AddSingleton<TelemetryService>();
 builder.Services.AddSingleton<TelemetryRepository>();
 builder.Services.AddSingleton<TelemetryWriter>();
 builder.Services.AddHostedService(services => services.GetRequiredService<TelemetryWriter>());
+builder.Services.AddHostedService<WaitForAllWorker>();
 // beko.db (ADR 0002): /data/beko.db trong container (Dockerfile); chạy ngoài Docker thì nằm cạnh file chạy.
 var dbPath = builder.Configuration["BEKO_DB_PATH"] is { Length: > 0 } configuredDbPath
     ? configuredDbPath

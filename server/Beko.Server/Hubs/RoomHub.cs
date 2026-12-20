@@ -38,6 +38,36 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
         {
             await BroadcastViewers(roomId);
         }
+
+        await Broadcast(outcome.Update);
+    }
+
+    public async Task ForceRun()
+    {
+        var outcome = playback.ForceRun(Context.ConnectionId);
+        if (outcome.Result == WaitActionResult.NotAllowed)
+        {
+            throw new HubException("not_allowed");
+        }
+
+        await Broadcast(outcome.Update);
+    }
+
+    public Task WithdrawFromWait() => Broadcast(playback.WithdrawFromWait(Context.ConnectionId).Update);
+
+    public async Task SetWaitTimeout(long timeoutMs)
+    {
+        var outcome = playback.SetWaitTimeout(Context.ConnectionId, timeoutMs);
+        switch (outcome.Result)
+        {
+            case WaitTimeoutResult.Invalid:
+                throw new HubException("invalid_wait_timeout");
+            case WaitTimeoutResult.NotHost:
+                throw new HubException("not_host");
+            default:
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.WaitTimeoutChanged, outcome.Change);
+                break;
+        }
     }
 
     public async Task SetSyncPolicy(string policy)
@@ -51,6 +81,7 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
                 throw new HubException("not_host");
             case SyncPolicyResult.Changed:
                 await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.SyncPolicyChanged, outcome.Change);
+                await Broadcast(outcome.Update);
                 break;
         }
     }
@@ -75,8 +106,29 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
         Clients.Group(roomId).SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(roomId));
 
     // Người bấm cũng nhận lệnh qua cùng đường hẹn giờ với mọi người: Host không đi trước.
-    private Task Broadcast(RoomCommand? command) =>
-        command is null
-            ? Task.CompletedTask
-            : Clients.Group(command.RoomId).SendAsync(RoomHubEvents.PlaybackCommand, command.Command);
+    private Task Broadcast(RoomUpdate? update) => RoomBroadcast.SendAsync(Clients, update);
+}
+
+public static class RoomBroadcast
+{
+    // Lệnh trước, trạng thái đợt chờ sau: client thấy "đã hết chờ" khi lệnh chạy lại đã tới.
+    public static async Task SendAsync(IHubClients<IClientProxy> clients, RoomUpdate? update)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        if (update is null)
+        {
+            return;
+        }
+
+        var group = clients.Group(update.RoomId);
+        if (update.Command is { } command)
+        {
+            await group.SendAsync(RoomHubEvents.PlaybackCommand, command);
+        }
+
+        if (update.Wait is { } wait)
+        {
+            await group.SendAsync(RoomHubEvents.RoomWaitChanged, wait);
+        }
+    }
 }
