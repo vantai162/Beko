@@ -3,6 +3,7 @@
 // (Node 22.6+ với --experimental-strip-types; scripts/skew-report.sh lo việc này).
 import { readFile, writeFile } from "node:fs/promises";
 
+import { recoveryAfterCommands } from "../web/src/lib/skew/recovery.ts";
 import { interpolatedSkewMs, summarize } from "../web/src/lib/skew/skew.ts";
 
 // Cùng giá trị với Skew.MinSamplesPerPairWindow của coordinator (server/Beko.Server/Domain/Skew.cs).
@@ -114,6 +115,24 @@ export function report(rows, windowLengthsMs) {
         },
       ]),
     ),
+    // Thời gian hồi phục sau mỗi seek (sync-policy.md mục 24), gồm 1 s giữ trước khi báo In sync.
+    recovery: recoveryAfterCommands(
+      rows
+        .filter((r) => r.kind === "command")
+        .map((r) => ({ atServerMs: r.atServerMs, kind: r.payload.kind })),
+      rows
+        .filter((r) => r.kind === "stateChanged")
+        .map((r) => ({
+          viewerId: r.viewerId,
+          atServerMs: r.atServerMs,
+          state: r.payload.state,
+        })),
+    ).map((r) => ({
+      atS: (r.atServerMs - t0) / 1000,
+      viewers: r.viewers,
+      recoveredMs: r.recoveredMs,
+      slowest: names[r.slowestViewerId] ?? r.slowestViewerId,
+    })),
     events: rows
       .filter((r) => EVENT_KINDS.has(r.kind))
       .map((r) => ({

@@ -214,6 +214,9 @@ export function usePlaybackSync(
       // Lead của preroll học từ các lần seek trước (client-playback-sync.md câu hỏi mở 7).
       const leadMs = drift.seekLeadMs();
       const plan = planCommand(previous, command, leadMs);
+      if (command.kind === "seek") {
+        drift.recoverFromSeek(command.anchor.atServerMs);
+      }
       busy = true;
       video.playbackRate = 1;
       const outcome = await runCommand(

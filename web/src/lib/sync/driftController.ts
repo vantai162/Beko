@@ -14,7 +14,7 @@ import {
   type Correction,
   type DriftCorrectionConfig,
 } from "~/lib/sync/driftCorrection";
-import { initialZoneState, nextZoneState, type SyncZone, type ZoneThresholds } from "~/lib/sync/zones";
+import { initialZoneState, nextZoneState, startRecovery, type SyncZone, type ZoneThresholds } from "~/lib/sync/zones";
 
 // Drift Correction chạy ở mọi Sync Policy trừ Free (sync-policy.md mục 1, 3).
 export function driftCorrectionFor(policy: SyncPolicy): DriftCorrectionConfig {
@@ -52,6 +52,8 @@ export type DriftController = {
   // Gọi khi Viewer vừa seek (lệnh hay sửa lệch) hoặc vừa play: bỏ cửa sổ cũ; afterSeek thì học lead từ cửa sổ kế tiếp.
   restart: (afterSeek: boolean) => void;
   seekLeadMs: () => number;
+  // Room vừa seek: xoá Lagging, Correcting tới khi về In sync (sync-policy.md mục 15).
+  recoverFromSeek: (atMs: number) => void;
   // Host đổi Sync Policy giữa chừng: áp dụng ngay (sync-policy.md mục 5).
   setConfig: (next: DriftCorrectionConfig) => void;
 };
@@ -113,6 +115,10 @@ export function createDriftController(
     },
 
     seekLeadMs: () => leadMs,
+
+    recoverFromSeek(atMs) {
+      zone = startRecovery(zone, atMs);
+    },
 
     setConfig(next) {
       config = next;
