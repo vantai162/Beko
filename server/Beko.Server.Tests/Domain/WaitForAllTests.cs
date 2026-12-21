@@ -57,6 +57,26 @@ public sealed class WaitForAllTests
             Report("an", ViewerStates.Lagging, 120_000 + WaitForAllRules.FallbackStableMs).Kind);
     }
 
+    [Theory]
+    [InlineData(ViewerStates.Away)]
+    [InlineData(ViewerStates.Correcting)]
+    [InlineData(ViewerStates.Joining)]
+    public void FallbackStabilityClockDoesNotCountTimeSpentInAwayCorrectingOrJoining(string nonInSyncState)
+    {
+        Report("an", ViewerStates.Lagging, 0);
+        _wait.Expire(TimeoutMs);
+
+        Report("an", ViewerStates.InSync, 20_000);
+        Report("an", nonInSyncState, 25_000);
+        Report("an", ViewerStates.InSync, 75_000);
+
+        Assert.Equal(WaitStepKind.None, Report("an", ViewerStates.Lagging, 80_000).Kind);
+        Report("an", ViewerStates.InSync, 81_000);
+        Assert.Equal(
+            WaitStepKind.Started,
+            Report("an", ViewerStates.Lagging, 81_000 + WaitForAllRules.FallbackStableMs).Kind);
+    }
+
     [Fact]
     public void LaggingAgainRightAfterBeingWaitedForFallsBackInsteadOfPausingTheRoomAgain()
     {

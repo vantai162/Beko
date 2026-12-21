@@ -1,9 +1,11 @@
-import { Alert, Card, Flex, Layout, Typography } from "antd";
+import { CopyOutlined } from "@ant-design/icons";
+import { Alert, App, Button, Card, Flex, Layout, Typography } from "antd";
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useParams } from "react-router";
 
 import { loadViewerIdentity } from "~/lib/adminAuth";
 import { trackProbe } from "~/lib/playback/capability";
+import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
@@ -11,7 +13,6 @@ import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard
 import { RoomViewersCard } from "~/modules/playback/components/RoomViewersCard";
 import { ViewerCapabilityCard } from "~/modules/playback/components/ViewerCapabilityCard";
 import { WaitBanner } from "~/modules/playback/components/WaitBanner";
-import { canForceRun } from "~/lib/sync/waitForAll";
 import {
   usePlaybackSync,
   useSyncPolicyNotice,
@@ -20,10 +21,10 @@ import {
 } from "~/modules/playback/playback.hooks";
 import { useViewerCapabilities } from "~/modules/player/player.hooks";
 
-const displayName = loadViewerIdentity().displayName;
-
 export function RoomPlaybackPage() {
   const { inviteCode = "" } = useParams();
+  const { message } = App.useApp();
+  const { displayName } = loadViewerIdentity();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [pickedFile, setPickedFile] = useState<File | null>(null);
@@ -68,12 +69,34 @@ export function RoomPlaybackPage() {
   const capabilities = useViewerCapabilities(sourceTracks, { needsMse: true });
 
   const joined = sync.connection.kind === "joined";
+  const canControl = joined && canControlPlayback(sync.playbackControl, isHost);
+  const controlsDisabledReason = !joined
+    ? "Chưa vào Room"
+    : !canControl
+      ? "Playback Control là Host Only: chỉ Host điều khiển Play, Pause và Seek."
+      : null;
+
+  const onCopyInviteLink = () => {
+    const inviteUrl = `${window.location.origin}/rooms/${encodeURIComponent(inviteCode)}`;
+    navigator.clipboard
+      .writeText(inviteUrl)
+      .then(() => void message.success("Đã copy link mời Room"))
+      .catch(() => void message.error("Không copy được link mời Room"));
+  };
+
   return (
     <Layout.Content style={{ padding: 24, maxWidth: 960, margin: "0 auto", width: "100%" }}>
       <Flex vertical gap="middle">
-        <Typography.Title level={3}>
-          {sync.connection.kind === "joined" ? sync.connection.room.name : "Room"}
-        </Typography.Title>
+        <Flex justify="space-between" align="center" wrap gap="small">
+          <Typography.Title level={3} style={{ margin: 0 }}>
+            {sync.connection.kind === "joined" ? sync.connection.room.name : "Room"}
+          </Typography.Title>
+          {inviteCode && (
+            <Button icon={<CopyOutlined />} onClick={onCopyInviteLink} data-testid="copy-invite-link">
+              Copy link mời
+            </Button>
+          )}
+        </Flex>
         {sync.connection.kind === "error" && (
           <Alert type="error" showIcon title={`Không vào được Room: ${sync.connection.message}`} />
         )}
@@ -103,8 +126,8 @@ export function RoomPlaybackPage() {
               />
             )}
             <PlaybackControls
-              disabled={!joined}
-              disabledReason={joined ? null : "Chưa vào Room"}
+              disabled={!canControl}
+              disabledReason={controlsDisabledReason}
               onPlay={sync.play}
               onPause={sync.pause}
               onSeek={sync.seek}

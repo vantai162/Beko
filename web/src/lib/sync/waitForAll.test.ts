@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { canForceRun, IDLE_WAIT, isWaitingFor, waitSecondsLeft } from "~/lib/sync/waitForAll";
+import { canControlPlayback, canForceRun, IDLE_WAIT, isWaitingFor, waitSecondsLeft } from "~/lib/sync/waitForAll";
 
 const waiting = {
   ...IDLE_WAIT,
@@ -26,5 +26,11 @@ describe("wait for all", () => {
     expect(canForceRun("everyone", false)).toBe(true);
     expect(canForceRun("hostOnly", false)).toBe(false);
     expect(canForceRun("hostOnly", true)).toBe(true);
+  });
+
+  it("restricts Play, Pause and Seek to the Host under Host Only", () => {
+    expect(canControlPlayback("everyone", false)).toBe(true);
+    expect(canControlPlayback("hostOnly", false)).toBe(false);
+    expect(canControlPlayback("hostOnly", true)).toBe(true);
   });
 });

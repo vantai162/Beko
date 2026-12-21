@@ -353,17 +353,8 @@ async function runBrowserE2E(browserName, browserPath, baseUrl) {
       return m ? { count: Number(m[1]), mode: m[2] } : { count: 0, mode: "unknown" };
     };
 
-    // 1. Điều hướng từ HomePage sang /away và bật phát media + Worker ticker.
-    await waitUntil(
-      async () => {
-        const hasLink = await cdp.evalIn(sessionId, `Boolean(document.querySelector('[data-testid="nav-away-link"]'))`);
-        return { ok: Boolean(hasLink), hasLink };
-      },
-      5000,
-      "HomePage nav link",
-    );
-
-    await cdp.evalIn(sessionId, `document.querySelector('[data-testid="nav-away-link"]').click()`, true);
+    // 1. Mở thẳng route nháp /away (đã tạm ẩn nút trên HomePage) và bật phát media + Worker ticker.
+    await cdp.evalIn(sessionId, `window.location.assign("/away")`, true);
     await waitUntil(
       async () => {
         const s = await readSnap();

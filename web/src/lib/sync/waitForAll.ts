@@ -5,9 +5,13 @@ export const DEFAULT_WAIT_TIMEOUT_MS = 15_000;
 export const MIN_WAIT_TIMEOUT_MS = 5_000;
 export const MAX_WAIT_TIMEOUT_MS = 120_000;
 
-// sync-policy.md mục 8: bỏ chờ cho cả phòng theo Playback Control; tự rút cho chính mình thì ai cũng được.
-export const canForceRun = (playbackControl: PlaybackControl, isHost: boolean) =>
+// CONTEXT.md — Playback Control: Host Only chỉ cho Host điều khiển Play/Pause/Seek và bỏ chờ cho cả phòng
+// (sync-policy.md mục 8); tự rút khỏi đợt chờ cho chính mình thì ai cũng được.
+export const canControlPlayback = (playbackControl: PlaybackControl, isHost: boolean) =>
   playbackControl === "everyone" || isHost;
+
+export const canForceRun = (playbackControl: PlaybackControl, isHost: boolean) =>
+  canControlPlayback(playbackControl, isHost);
 
 // Số giây còn lại hiện trên màn chờ, làm tròn lên để không hiện "còn 0 s" khi chưa hết.
 export function waitSecondsLeft(wait: RoomWait, serverNowMs: number): number {

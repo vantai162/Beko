@@ -46,6 +46,7 @@ public sealed class InstanceCoordinatorService
         public double AllocatedStreamUploadMbps { get; set; }
         public int UsedEncodeSlots { get; set; }
         public long WaitTimeoutMs { get; init; }
+        public string PlaybackControl { get; init; } = PlaybackControls.Everyone;
         public double TotalCommittedUploadMbps => Math.Max(ReservedUploadMbps, AllocatedStreamUploadMbps);
     }
 
@@ -248,6 +249,17 @@ public sealed class InstanceCoordinatorService
                         $"Timeout chờ phải từ {WaitForAllRules.MinTimeoutMs / 1000} tới {WaitForAllRules.MaxTimeoutMs / 1000} giây."));
             }
 
+            var playbackControl = request.PlaybackControl ?? PlaybackControls.Everyone;
+            if (!PlaybackControls.All.Contains(playbackControl))
+            {
+                return new CreateRoomOperationResult(
+                    StatusCodes.Status400BadRequest,
+                    null,
+                    new ApiErrorResponse(
+                        "invalid_playback_control",
+                        "Playback Control chỉ chấp nhận everyone hoặc hostOnly."));
+            }
+
             var usage = ComputeUsageLocked();
             var admission = InstanceQualityPolicy.CanCreateRoom(
                 effectiveCeiling,
@@ -290,6 +302,7 @@ public sealed class InstanceCoordinatorService
                 CreatedAtMs = nowMs,
                 ReservedUploadMbps = ceilingResult.RoomCeiling.ReservedUploadMbps,
                 WaitTimeoutMs = waitTimeoutMs,
+                PlaybackControl = playbackControl,
             };
             _rooms.Add(roomState);
 
@@ -451,7 +464,8 @@ public sealed class InstanceCoordinatorService
             state.TotalCommittedUploadMbps,
             state.UsedEncodeSlots,
             state.CreatedAtMs,
-            state.WaitTimeoutMs);
+            state.WaitTimeoutMs,
+            state.PlaybackControl);
 
     private static string CreateRandomToken(int byteCount) =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(byteCount))
