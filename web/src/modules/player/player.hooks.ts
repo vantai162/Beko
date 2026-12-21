@@ -21,12 +21,19 @@ import {
   isDirectPlay,
   playbackMethodLabel,
   type FileCapability,
+  type HdrDecision,
   type PlaybackMethod,
   type TrackCapability,
   type TrackProbe,
 } from "~/lib/playback/capability";
 import { createSessionCache, trackKey } from "~/lib/playback/capabilityCache";
-import { browserCapabilitySource, probeTrack, trackMime, type CapabilitySource } from "~/lib/playback/probe";
+import {
+  browserCapabilitySource,
+  detectDisplayHdr,
+  probeTrack,
+  trackMime,
+  type CapabilitySource,
+} from "~/lib/playback/probe";
 import {
   clampManualOffset,
   estimatePerceivedSkewMs,
@@ -596,6 +603,7 @@ export type ViewerTrackDecision = {
   method: PlaybackMethod;
   methodLabel: string;
   reason: string;
+  hdr: HdrDecision;
   // true khi không Direct Play: UI phải hiện lý do (khoá kèm lý do, không ẩn).
   degraded: boolean;
 };
@@ -607,11 +615,19 @@ export type ViewerCapabilitiesViewModel = {
   error: string | null;
 };
 
-// Dò khả năng phát cho các track của Source đang mở, cache theo phiên (#105, quality.md mục 10: từng Viewer, từng
-// track, không theo tên trình duyệt). Mọi track được dò song song; kết quả đã dò trong phiên không dò lại.
+// Dò khả năng phát cho các track của Source đang mở, cache theo phiên (#105, #128, quality.md mục 10: từng Viewer,
+// từng track, không theo tên trình duyệt). Mọi track được dò song song; kết quả đã dò trong phiên không dò lại.
 export function useViewerCapabilities(
   tracks: readonly ViewerTrack[],
-  options: { needsMse?: boolean; allowLosslessAudio?: boolean; source?: CapabilitySource } = {},
+  options: {
+    needsMse?: boolean;
+    allowLosslessAudio?: boolean;
+    lowBandwidth?: boolean;
+    preferServerToneMap?: boolean;
+    serverHasGpu?: boolean;
+    hasPreEncodedSdr?: boolean;
+    source?: CapabilitySource;
+  } = {},
 ): ViewerCapabilitiesViewModel {
   const source = useMemo(() => options.source ?? browserCapabilitySource(), [options.source]);
   const cacheRef = useRef(createSessionCache<TrackDecisionCacheValue>());
@@ -620,6 +636,10 @@ export function useViewerCapabilities(
   const [error, setError] = useState<string | null>(null);
   const needsMse = options.needsMse ?? false;
   const allowLosslessAudio = options.allowLosslessAudio ?? true;
+  const lowBandwidth = options.lowBandwidth ?? false;
+  const preferServerToneMap = options.preferServerToneMap ?? false;
+  const serverHasGpu = options.serverHasGpu ?? false;
+  const hasPreEncodedSdr = options.hasPreEncodedSdr ?? false;
 
   // Khoá theo nội dung chứ không theo mảng: mảng track dựng lại mỗi render vẫn không dò lại.
   const tracksKey = tracks.map((t) => `${t.id}:${trackKey(t.probe)}`).join(",");
@@ -638,11 +658,13 @@ export function useViewerCapabilities(
     }
     setPending(true);
     setError(null);
+    const displayHdr = detectDisplayHdr(source);
     void Promise.all(
       current.map(async (track) => {
-        const key = trackKey(track.probe);
+        const decodingType = track.probe.container === "mkv" || needsMse ? "media-source" : "file";
+        const key = `${decodingType}:${trackKey(track.probe)}`;
         const cached = cacheRef.current.get(key);
-        const capability = cached ?? (await probeTrack(track.probe, source));
+        const capability = cached ?? (await probeTrack(track.probe, source, { decodingType }));
         if (!cached) {
           cacheRef.current.put(key, capability);
         }
@@ -653,10 +675,16 @@ export function useViewerCapabilities(
           mseSupported: source.isTypeSupported
             ? source.isTypeSupported(trackMime({ ...track.probe, container: "mp4" }))
             : null,
-          canPlayStatic: source.canPlayType ? source.canPlayType(trackMime(track.probe)) !== "" : false,
           needsMse,
+          displayHdr,
         };
-        const decision = decidePlaybackMethod(file, { allowLosslessAudio });
+        const decision = decidePlaybackMethod(file, {
+          allowLosslessAudio,
+          lowBandwidth,
+          preferServerToneMap,
+          serverHasGpu,
+          hasPreEncodedSdr,
+        });
         return {
           id: track.id,
           label: track.label,
@@ -664,6 +692,7 @@ export function useViewerCapabilities(
           method: decision.method,
           methodLabel: playbackMethodLabel(decision.method),
           reason: decision.reason,
+          hdr: decision.hdr,
           degraded: !isDirectPlay(decision.method),
         };
       }),
@@ -683,7 +712,16 @@ export function useViewerCapabilities(
     return () => {
       cancelled = true;
     };
-  }, [tracksKey, source, needsMse, allowLosslessAudio]);
+  }, [
+    tracksKey,
+    source,
+    needsMse,
+    allowLosslessAudio,
+    lowBandwidth,
+    preferServerToneMap,
+    serverHasGpu,
+    hasPreEncodedSdr,
+  ]);
 
   return { tracks: decisions, pending, error };
 }

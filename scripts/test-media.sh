@@ -115,6 +115,13 @@ font_path() {
       return
     fi
   done
+  if command -v fc-match >/dev/null 2>&1; then
+    candidate=$(fc-match -f '%{file}' sans 2>/dev/null || true)
+    if [[ -n "$candidate" && -f "$candidate" ]]; then
+      echo "$candidate"
+      return
+    fi
+  fi
   die "không tìm thấy font để đính kèm; dùng --font <file.ttf>"
 }
 
@@ -180,11 +187,15 @@ gen_1080p_h264_sdr() {
 gen_2160p_hevc_hdr10() {
   local file="$out_dir/2160p-hevc-hdr10.mkv"
   exists_skip "$file" && return
-  ffmpeg -y -hide_banner -loglevel error -i "$src" -t "$duration" \
-    -vf "scale=3840:2160:flags=lanczos,fps=24000/1001,format=yuv420p10le" \
+  # Chuyển không gian màu BT.709 SDR sang BT.2020 PQ (100 nit reference white ánh xạ chuẩn sang SMPTE ST 2084) bằng
+  # zscale thay vì gắn nhãn HDR10 giả lên pixel SDR; lưu ý đây vẫn là clip tổng hợp từ nguồn SDR 100 nit, không phải
+  # master HDR 1000 nit thật.
+  ffmpeg -y -hide_banner -loglevel error -t "$duration" -i "$src" \
+    -vf "scale=3840:2160:flags=lanczos,fps=24000/1001,zscale=pin=bt709:min=bt709:tin=bt709:rin=tv:p=bt2020:m=bt2020nc:t=smpte2084:r=tv:npl=100,format=yuv420p10le" \
     -c:v libx265 -preset veryfast -crf 24 \
+    -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc -color_range tv \
     -x265-params "log-level=error:hdr10=1:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1):max-cll=1000,400" \
-    $common_audio_aac "$file"
+    $common_audio_aac -t "$duration" "$file"
 }
 
 gen_av1_1080p() {
@@ -204,13 +215,13 @@ gen_anime_ass() {
   font=$(font_path)
   ass_tmp="$out_dir/.anime.ass"
   write_ass "$ass_tmp" "$(basename "${font%.*}")"
-  ffmpeg -y -hide_banner -loglevel error -i "$src" -t "$duration" -i "$ass_tmp" \
+  ffmpeg -y -hide_banner -loglevel error -t "$duration" -i "$src" -i "$ass_tmp" \
     -map 0:v:0 -map 0:a:0 -map 1:s:0 \
     -vf "scale=1920:1080:flags=lanczos,fps=24000/1001" \
     -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p \
     $common_audio_aac -c:s ass -metadata:s:s:0 language=jpn \
     -attach "$font" -metadata:s:t:0 mimetype=application/x-truetype-font \
-    "$file"
+    -t "$duration" "$file"
   rm -f "$ass_tmp"
 }
 
@@ -262,7 +273,7 @@ gen_multi_track() {
     sup_in=(-i "$sup_file")
     codec_s2=(-c:s:2 copy)
   fi
-  ffmpeg -y -hide_banner -loglevel error -i "$src" -t "$duration" \
+  ffmpeg -y -hide_banner -loglevel error -t "$duration" -i "$src" \
     -f lavfi -t "$duration" -i "sine=frequency=440:sample_rate=48000" \
     -f lavfi -t "$duration" -i "sine=frequency=220:sample_rate=48000" \
     -i "$srt_tmp" -i "$ass_tmp" "${sup_in[@]}" \
@@ -275,8 +286,8 @@ gen_multi_track() {
     -metadata:s:a:0 language=eng -metadata:s:a:0 title="Main" \
     -metadata:s:a:1 language=eng -metadata:s:a:1 title="Commentary" \
     -metadata:s:s:0 language=eng \
-    -metadata:s:s:1 language=eng -metadata:s:s:1 forced=1 \
-    "$file"
+    -metadata:s:s:1 language=eng -disposition:s:1 forced \
+    -t "$duration" "$file"
   rm -f "$srt_tmp" "$ass_tmp"
 }
 
@@ -396,6 +407,9 @@ for (const entry of manifest.files) {
   const extraSubs = subs.slice(entry.subtitles.length);
   for (const extra of extraSubs) {
     check(id, "phụ đề thêm là PGS", "hdmv_pgs_subtitle", extra.codec_name);
+  }
+  if (id === "multi-track" && subs[1]) {
+    check(id, "phụ đề 1 disposition forced", 1, (subs[1].disposition || {}).forced);
   }
 
   check(id, "số attachment", entry.attachments || 0, attachments.length);

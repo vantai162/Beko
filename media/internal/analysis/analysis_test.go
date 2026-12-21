@@ -75,17 +75,22 @@ func TestDecideDetectsVfr(t *testing.T) {
 	}
 }
 
-// File telecine (#50): container khai 29.97, idet thấy phần lớn frame có field lặp -> fps thật 23.976.
+// File telecine (#50): container khai 29.97, idet thấy phần lớn frame có field lặp VÀ pullup bỏ ~20% frame -> fps thật 23.976.
 func TestDecideTelecineUsesIdetAndReportsTrueFps(t *testing.T) {
 	result := Decide(Input{
 		Metadata: Metadata{
 			FormatName: "matroska,webm",
 			RFrameRate: "30000/1001",
 			FieldOrder: "tt",
-			Video:      &VideoInfo{Codec: "h264", Width: 1920, Height: 1080, Hdr: "sdr"},
+			Video:      &VideoInfo{Codec: "h264", Width: 1920, Height: 1080, Hdr: "sdr", Interlaced: true},
 		},
-		Pts:  ptsFromIntervals(1.0/29.97, 1.0/29.97, 1.0/29.97, 1.0/29.97),
-		Idet: &IdetSample{Frames: 90, RepeatedFields: 71},
+		Pts: ptsFromIntervals(1.0/29.97, 1.0/29.97, 1.0/29.97, 1.0/29.97),
+		Idet: &IdetSample{
+			Frames:             90,
+			RepeatedFields:     71,
+			PullupInputFrames:  90,
+			PullupOutputFrames: 72,
+		},
 	})
 	if result.Fps.Kind != FpsTelecine {
 		t.Fatalf("kind = %s, want telecine", result.Fps.Kind)
@@ -93,11 +98,89 @@ func TestDecideTelecineUsesIdetAndReportsTrueFps(t *testing.T) {
 	if result.Fps.Tier != TierIdet {
 		t.Fatalf("tier = %s, want idet", result.Fps.Tier)
 	}
-	if math.Abs(result.Fps.TrueFps-23.976) > 0.05 {
-		t.Fatalf("trueFps = %v, want ~23.976 (29.97 × 4/5)", result.Fps.TrueFps)
+	if result.Fps.TrueFps != 23.976 {
+		t.Fatalf("trueFps = %v, want 23.976 (làm tròn chuẩn sau 29.97 × 4/5)", result.Fps.TrueFps)
 	}
 	if !hasWarning(result, WarnTelecine) {
 		t.Fatalf("warnings = %v, want telecine", result.Warnings)
+	}
+}
+
+// Video interlaced thật (29.97i và 25i): idet thấy (TFF+BFF) > 50% nhưng pullup hầu như không bỏ frame -> KHÔNG bị nhận
+// nhầm là telecine và KHÔNG bị nhân fps × 4/5 (#128).
+func TestDecideTrueInterlacedIsNotMisclassifiedAsTelecine(t *testing.T) {
+	cases := []struct {
+		name      string
+		rate      string
+		intervalS float64
+		wantFps   float64
+	}{
+		{"29.97i NTSC", "30000/1001", 1.0 / 29.97, 29.97},
+		{"25i PAL", "25", 1.0 / 25.0, 25},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			result := Decide(Input{
+				Metadata: Metadata{
+					FormatName: "mpegts",
+					RFrameRate: tc.rate,
+					FieldOrder: "tt",
+					Video:      &VideoInfo{Codec: "h264", Width: 1920, Height: 1080, Hdr: "sdr", Interlaced: true},
+				},
+				Pts: ptsFromIntervals(tc.intervalS, tc.intervalS, tc.intervalS, tc.intervalS),
+				Idet: &IdetSample{
+					Frames:             120,
+					RepeatedFields:     120,
+					PullupInputFrames:  120,
+					PullupOutputFrames: 118, // chỉ mất ~1.7% ở biên lookahead, không phải 2:3 pulldown
+				},
+			})
+			if result.Fps.Kind != FpsInterlaced {
+				t.Fatalf("kind = %s, want interlaced (không được nhận nhầm là telecine)", result.Fps.Kind)
+			}
+			if result.Fps.TrueFps != tc.wantFps {
+				t.Fatalf("trueFps = %v, want %v (không được nhân 4/5)", result.Fps.TrueFps, tc.wantFps)
+			}
+			if hasWarning(result, WarnTelecine) {
+				t.Fatalf("video interlaced thật không được phát cảnh báo telecine: %v", result.Warnings)
+			}
+			if !hasWarning(result, WarnInterlaced) {
+				t.Fatalf("thiếu cảnh báo interlaced: %v", result.Warnings)
+			}
+		})
+	}
+}
+
+// Làm tròn trueFps CFR về chuẩn danh định khi sai lệch nằm trong dung sai timebase MKV (1/1000) (#128).
+func TestDecideSnapsCfrTrueFpsToNominalStandard(t *testing.T) {
+	cases := []struct {
+		name      string
+		claimed   string
+		measured  float64
+		wantFps   float64
+		wantValid bool
+	}{
+		{"MKV 23.978 -> 23.976", "24000/1001", 23.978, 23.976, true},
+		{"MKV 23.972 -> 23.976", "24000/1001", 23.972, 23.976, true},
+		{"24.003 -> 24", "24", 24.003, 24, true},
+		{"29.966 -> 29.97", "30000/1001", 29.966, 29.97, true},
+		{"59.944 -> 59.94", "60000/1001", 59.944, 59.94, true},
+		{"17 fps lạ giữ nguyên", "17", 17.002, 17.002, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			interval := 1.0 / tc.measured
+			result := Decide(Input{
+				Metadata: Metadata{FormatName: "matroska,webm", RFrameRate: tc.claimed, FieldOrder: "progressive"},
+				Pts:      ptsFromIntervals(interval, interval, interval, interval),
+			})
+			if result.Fps.Kind != FpsCFR {
+				t.Fatalf("kind = %s, want cfr", result.Fps.Kind)
+			}
+			if result.Fps.TrueFps != tc.wantFps {
+				t.Fatalf("trueFps = %v, want %v", result.Fps.TrueFps, tc.wantFps)
+			}
+		})
 	}
 }
 

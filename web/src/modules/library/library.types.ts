@@ -4,7 +4,7 @@
 export type FpsVerdict = {
   trueFps: number;
   claimedFps: number;
-  // "cfr" | "vfr" | "telecine"
+  // "cfr" | "vfr" | "telecine" | "interlaced"
   kind: string;
   // "metadata" | "pts" | "idet": đã phải chạy tới tầng nào.
   tier: string;

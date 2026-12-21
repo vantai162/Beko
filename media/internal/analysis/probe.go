@@ -7,10 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 )
+
+var frameCountPattern = regexp.MustCompile(`frame=\s*(\d+)`)
 
 // Tools là hai chương trình ngoài; lấy từ env để triển khai khác đi được mà không sửa code.
 type Tools struct {
@@ -123,20 +126,9 @@ func ReadMetadata(ctx context.Context, tools Tools, path string) (Metadata, erro
 	return meta, nil
 }
 
-// ReadPts là tầng B: đọc PTS của toàn bộ frame hình rồi tính các khoảng cách.
-func ReadPts(ctx context.Context, tools Tools, path string) (PtsSample, error) {
-	cmd := exec.CommandContext(ctx, tools.FFprobe,
-		"-v", "error",
-		"-select_streams", "v:0",
-		"-show_entries", "frame=pts_time",
-		"-of", "csv=p=0", path)
-	out, err := cmd.Output()
-	if err != nil {
-		return PtsSample{}, fmt.Errorf("ffprobe pts %s: %w", path, err)
-	}
-
+func parsePtsLines(out string) []float64 {
 	var pts []float64
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(strings.Trim(line, ","))
 		if line == "" {
 			continue
@@ -145,21 +137,124 @@ func ReadPts(ctx context.Context, tools Tools, path string) (PtsSample, error) {
 			pts = append(pts, value)
 		}
 	}
-	if len(pts) < 2 {
-		return PtsSample{}, fmt.Errorf("không đủ PTS để đo fps (%d frame)", len(pts))
-	}
-	intervals := make([]float64, 0, len(pts)-1)
-	for i := 1; i < len(pts); i++ {
-		intervals = append(intervals, pts[i]-pts[i-1])
-	}
-	slices.Sort(intervals)
-	return PtsSample{FirstPtsS: pts[0], LastPtsS: pts[len(pts)-1], Count: len(pts), IntervalsS: intervals}, nil
+	// packet=pts_time trả theo thứ tự decode (DTS); sắp tăng dần để về thứ tự hiển thị (PTS) cho stream có B-frame.
+	slices.Sort(pts)
+	return pts
 }
 
-// ReadIdet là tầng C: giải mã toàn bộ video qua filter idet và đếm frame có field lặp.
+func readPtsWindow(ctx context.Context, tools Tools, path string, readInterval string) ([]float64, error) {
+	args := []string{
+		"-v", "error",
+		"-select_streams", "v:0",
+		"-show_entries", "packet=pts_time",
+		"-of", "csv=p=0",
+	}
+	if readInterval != "" {
+		args = append(args, "-read_intervals", readInterval)
+	}
+	args = append(args, path)
+	cmd := exec.CommandContext(ctx, tools.FFprobe, args...)
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("ffprobe pts %s: %w", path, err)
+	}
+	return parsePtsLines(string(out)), nil
+}
+
+func sampleIntervalsForDuration(durationMs int64) []string {
+	if durationMs <= PtsLongFileThresholdMs {
+		return []string{""}
+	}
+	durationS := float64(durationMs) / 1000.0
+	windowS := float64(PtsSampleWindowS)
+	anchors := []float64{0.10, 0.50, 0.85}
+	intervals := make([]string, 0, len(anchors))
+	for _, ratio := range anchors {
+		start := durationS * ratio
+		if start+windowS > durationS {
+			start = max(0, durationS-windowS)
+		}
+		intervals = append(intervals, fmt.Sprintf("%.2f%%+%d", start, PtsSampleWindowS))
+	}
+	return intervals
+}
+
+func buildPtsSample(windows [][]float64) (PtsSample, error) {
+	var intervals []float64
+	totalSteps := 0
+	totalSpan := 0.0
+	validWindows := 0
+	var singleFirst, singleLast float64
+	var singleCount int
+
+	for _, pts := range windows {
+		if len(pts) < 2 {
+			continue
+		}
+		span := pts[len(pts)-1] - pts[0]
+		if span <= 0 {
+			continue
+		}
+		validWindows++
+		singleFirst = pts[0]
+		singleLast = pts[len(pts)-1]
+		singleCount = len(pts)
+		totalSteps += len(pts) - 1
+		totalSpan += span
+		for i := 1; i < len(pts); i++ {
+			delta := pts[i] - pts[i-1]
+			if delta > 0 {
+				intervals = append(intervals, delta)
+			}
+		}
+	}
+	if totalSteps < 1 || len(intervals) == 0 {
+		return PtsSample{}, fmt.Errorf("không đủ PTS để đo fps")
+	}
+	slices.Sort(intervals)
+	if validWindows == 1 {
+		return PtsSample{FirstPtsS: singleFirst, LastPtsS: singleLast, Count: singleCount, IntervalsS: intervals}, nil
+	}
+	return PtsSample{FirstPtsS: 0, LastPtsS: totalSpan, Count: totalSteps + 1, IntervalsS: intervals}, nil
+}
+
+// ReadPts là tầng B: đọc packet=pts_time từ index gói (không giải mã frame bằng CPU) rồi tính các khoảng cách.
+func ReadPts(ctx context.Context, tools Tools, path string) (PtsSample, error) {
+	return ReadPtsForDuration(ctx, tools, path, 0)
+}
+
+// ReadPtsForDuration lấy mẫu nhiều cửa sổ (-read_intervals) khi file dài hơn PtsLongFileThresholdMs.
+func ReadPtsForDuration(ctx context.Context, tools Tools, path string, durationMs int64) (PtsSample, error) {
+	specs := sampleIntervalsForDuration(durationMs)
+	windows := make([][]float64, 0, len(specs))
+	for _, spec := range specs {
+		pts, err := readPtsWindow(ctx, tools, path, spec)
+		if err != nil {
+			return PtsSample{}, err
+		}
+		windows = append(windows, pts)
+	}
+	return buildPtsSample(windows)
+}
+
+func parseLastFrameCount(stderr string) int {
+	matches := frameCountPattern.FindAllStringSubmatch(stderr, -1)
+	if len(matches) == 0 {
+		return 0
+	}
+	value, err := strconv.Atoi(matches[len(matches)-1][1])
+	if err != nil {
+		return 0
+	}
+	return value
+}
+
+// ReadIdet là tầng C: chạy idet giới hạn số frame; khi nghi interlace/telecine thì chạy thêm pullup với
+// -fps_mode passthrough và lấy dòng frame= cuối cùng để tách telecine (2:3 pulldown) khỏi interlaced thật.
 func ReadIdet(ctx context.Context, tools Tools, path string) (IdetSample, error) {
+	idetFilter := fmt.Sprintf("trim=end_frame=%d,idet", IdetMaxFrames)
 	cmd := exec.CommandContext(ctx, tools.FFmpeg,
-		"-hide_banner", "-nostats", "-i", path, "-map", "0:v:0", "-vf", "idet", "-f", "null", "-")
+		"-hide_banner", "-nostats", "-i", path, "-map", "0:v:0", "-vf", idetFilter, "-an", "-f", "null", "-")
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	_ = cmd.Run() // idet ghi thống kê ra stderr; exit code không quan trọng vì "-f null" luôn thành công
@@ -177,10 +272,26 @@ func ReadIdet(ctx context.Context, tools Tools, path string) (IdetSample, error)
 		}
 	}
 	frames := counts["TFF"] + counts["BFF"] + counts["Progressive"] + counts["Undetermined"]
-	return IdetSample{Frames: frames, RepeatedFields: counts["TFF"] + counts["BFF"]}, nil
+	repeated := counts["TFF"] + counts["BFF"]
+	sample := IdetSample{Frames: frames, RepeatedFields: repeated}
+
+	if frames > 0 && float64(repeated)/float64(frames) > FpsTelecineFieldRatio {
+		pullupFilter := fmt.Sprintf("trim=end_frame=%d,pullup", IdetMaxFrames)
+		pullupCmd := exec.CommandContext(ctx, tools.FFmpeg,
+			"-hide_banner", "-stats", "-i", path, "-map", "0:v:0", "-vf", pullupFilter,
+			"-fps_mode", "passthrough", "-an", "-f", "null", "-")
+		var pullupStderr bytes.Buffer
+		pullupCmd.Stderr = &pullupStderr
+		_ = pullupCmd.Run()
+		if pulledFrames := parseLastFrameCount(pullupStderr.String()); pulledFrames > 0 {
+			sample.PullupInputFrames = frames
+			sample.PullupOutputFrames = pulledFrames
+		}
+	}
+	return sample, nil
 }
 
-// Run chạy đủ ba tầng theo thuật toán §5.1 và trả Result. options quyết định có chạy tầng C cho mọi file không.
+// Run chạy đủ ba tầng theo thuật toán §5.1 và trả Result. forceIdet quyết định có chạy tầng C cho mọi file không.
 func Run(ctx context.Context, tools Tools, path string, bitrateHeavyBps int64, forceIdet bool) (Result, error) {
 	meta, err := ReadMetadata(ctx, tools, path)
 	if err != nil && !errors.Is(err, ErrNoVideo) {
@@ -191,7 +302,7 @@ func Run(ctx context.Context, tools Tools, path string, bitrateHeavyBps int64, f
 		return Decide(input), nil
 	}
 
-	pts, err := ReadPts(ctx, tools, path)
+	pts, err := ReadPtsForDuration(ctx, tools, path, meta.DurationMs)
 	if err == nil {
 		input.Pts = &pts
 	}

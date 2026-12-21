@@ -9,7 +9,7 @@ import {
   type FileCapability,
   type TrackProbe,
 } from "~/lib/playback/capability";
-import { probeFile, probeTrack, trackMime } from "~/lib/playback/probe";
+import { detectDisplayHdr, probeFile, probeTrack, trackMime } from "~/lib/playback/probe";
 
 type Row = {
   id: string;
@@ -22,7 +22,7 @@ type Row = {
   smooth: boolean | null;
   invalidContentType: string | null;
   mse: boolean | null;
-  canPlayType: string;
+  hdrMode: string;
   method: string;
   direct: boolean;
   reason: string;
@@ -52,25 +52,34 @@ const AUDIO_TRACKS = [
     id: "dv-profile8",
     probe: trackProbe({ kind: "video", codec: "dvh1.08.07", container: "mp4", hdr: "dolbyVision" }),
   },
-  // HDR10 bằng HEVC: phát được, nhưng phải khác SDR ở chỗ dI thấy transfer function.
+  // HDR10 bằng HEVC / AV1 / VP9: chuỗi codec HDR đủ tham số màu (#128).
   {
     id: "hevc-hdr10",
     probe: trackProbe({ kind: "video", codec: "hvc1.2.4.L150.B0", container: "mp4", hdr: "hdr10" }),
   },
+  {
+    id: "av1-hdr10",
+    probe: trackProbe({ kind: "video", codec: "av01.0.09M.10", container: "mp4", hdr: "hdr10" }),
+  },
+  {
+    id: "vp9-hdr10",
+    probe: trackProbe({ kind: "video", codec: "vp09.02.10.10", container: "mp4", hdr: "hdr10" }),
+  },
 ] as const;
 
 async function run(): Promise<LabResult> {
+  const displayHdr = detectDisplayHdr();
   const rows: Row[] = [];
   for (const { id, probe } of AUDIO_TRACKS) {
-    const capability = await probeTrack(probe);
+    const capability = await probeTrack(probe, undefined, { decodingType: "media-source" });
     const verdict = capability.verdict;
     const file: FileCapability = {
       container: probe.container,
       video: probe.kind === "video" ? capability : { probe: VIDEO_H264, verdict: { kind: "unavailable" } },
       audio: probe.kind === "audio" ? capability : null,
       mseSupported: typeof MediaSource === "undefined" ? null : MediaSource.isTypeSupported(trackMime(probe)),
-      canPlayStatic: document.createElement("video").canPlayType(trackMime(probe)) !== "",
       needsMse: true,
+      displayHdr,
     };
     const decision = decidePlaybackMethod(file);
     rows.push({
@@ -84,7 +93,7 @@ async function run(): Promise<LabResult> {
       smooth: verdict.kind === "supported" ? verdict.smooth : null,
       invalidContentType: verdict.kind === "invalidContentType" ? verdict.message : null,
       mse: file.mseSupported,
-      canPlayType: document.createElement("video").canPlayType(trackMime(probe)),
+      hdrMode: decision.hdr.mode,
       method: playbackMethodLabel(decision.method),
       direct: isDirectPlay(decision.method),
       reason: decision.reason,
