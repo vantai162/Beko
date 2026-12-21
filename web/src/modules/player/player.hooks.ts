@@ -27,11 +27,20 @@ import {
 } from "~/lib/playback/capability";
 import { createSessionCache, trackKey } from "~/lib/playback/capabilityCache";
 import { browserCapabilitySource, probeTrack, trackMime, type CapabilitySource } from "~/lib/playback/probe";
+import {
+  clampManualOffset,
+  estimatePerceivedSkewMs,
+  perceivedAudioSnapshot,
+  readOutputLatencyMs,
+  type PerceivedAudioDevice,
+} from "~/lib/skew/perceived";
+import { loadPerceivedSettings, savePerceivedSettings } from "~/lib/skew/perceivedSettings";
 import type {
   AwaySessionViewModel,
   AwayTelemetrySnapshot,
   DeliveryScenarioPreset,
   DeliveryScenarioPresetId,
+  PerceivedSkewViewModel,
 } from "~/modules/player/player.types";
 import { fonts, palette } from "~/shared/theme/tokens";
 
@@ -680,3 +689,72 @@ export function useViewerCapabilities(
 }
 
 type TrackDecisionCacheValue = TrackCapability;
+
+// Đọc outputLatency thường xuyên vì trình duyệt có thể đổi thiết bị âm thanh khi đang phát (skew-budget.md mục 4.2).
+export function usePerceivedSkew(
+  audioContext: { outputLatency?: number } | null,
+  device: PerceivedAudioDevice | null,
+  renderSkewMs: number | null,
+  onSampleProp: (sample: { atMs: number; renderSkewMs: number; perceivedSkewMs: number }) => void = () => {},
+  nowProp: () => number = () => Date.now(),
+): {
+  model: PerceivedSkewViewModel;
+  setManualOffsetMs: (ms: number) => void;
+} {
+  const [manualOffsetMs, setManualOffset] = useState(() => loadPerceivedSettings().manualOffsetMs);
+  const [outputLatencyMs, setOutputLatencyMs] = useState<number | null>(() => readOutputLatencyMs(audioContext));
+  useEffect(() => {
+    if (!audioContext) {
+      return;
+    }
+    const handle = window.setInterval(() => {
+      setOutputLatencyMs(readOutputLatencyMs(audioContext));
+    }, 1000);
+    return () => window.clearInterval(handle);
+  }, [audioContext]);
+
+  const setManualOffsetMs = useCallback((ms: number) => {
+    const clamped = clampManualOffset(ms);
+    setManualOffset(clamped);
+    savePerceivedSettings({ manualOffsetMs: clamped });
+  }, []);
+
+  const snapshot = perceivedAudioSnapshot({
+    outputLatencyMs,
+    manualOffsetMs,
+    device,
+    outputLatencyAvailable: audioContext !== null,
+  });
+
+  const lastSample =
+    renderSkewMs === null
+      ? null
+      : {
+          renderSkewMs,
+          perceivedSkewMs: estimatePerceivedSkewMs({ renderSkewMs, snapshot }),
+        };
+
+  useEffect(() => {
+    if (renderSkewMs === null) {
+      return;
+    }
+    const handle = window.setInterval(() => {
+      onSampleProp({
+        atMs: nowProp(),
+        renderSkewMs,
+        perceivedSkewMs: estimatePerceivedSkewMs({
+          renderSkewMs,
+          snapshot: perceivedAudioSnapshot({
+            outputLatencyMs: readOutputLatencyMs(audioContext),
+            manualOffsetMs,
+            device,
+            outputLatencyAvailable: audioContext !== null,
+          }),
+        }),
+      });
+    }, 1000);
+    return () => window.clearInterval(handle);
+  }, [audioContext, device, manualOffsetMs, nowProp, onSampleProp, renderSkewMs]);
+
+  return { model: { snapshot, lastSample }, setManualOffsetMs };
+}

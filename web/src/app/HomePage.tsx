@@ -1,8 +1,11 @@
 import { Badge, Button, Card, Flex, Layout, Space, Typography } from "antd";
 import { Link } from "react-router";
 
+import { useEffect, useState } from "react";
+
 import { CreateRoomModal } from "~/modules/room/components/CreateRoomModal";
 import { InstanceRoomsCard } from "~/modules/room/components/InstanceRoomsCard";
+import { PerceivedSkewSettingsCard } from "~/modules/player/components/PerceivedSkewSettingsCard";
 import { useRoomLobby } from "~/modules/room/room.hooks";
 import { ServiceStatusCard } from "~/modules/status/components/ServiceStatusCard";
 import { syncColors } from "~/shared/theme/tokens";
@@ -10,6 +13,17 @@ import { syncColors } from "~/shared/theme/tokens";
 export function HomePage() {
   const { state, modalOpen, openCreateModal, closeCreateModal, submitCreateRoom, forgetAdminAccess, downloadTimeline } =
     useRoomLobby();
+  const [audioContext] = useState<AudioContext | null>(() =>
+    typeof AudioContext === "undefined" ? null : new AudioContext(),
+  );
+
+  useEffect(() => {
+    return () => {
+      if (audioContext) {
+        void audioContext.close().catch(() => {});
+      }
+    };
+  }, [audioContext]);
 
   return (
     <Layout style={{ minHeight: "100vh" }}>
@@ -33,6 +47,7 @@ export function HomePage() {
             </Flex>
           </Card>
           <ServiceStatusCard />
+          <PerceivedSkewSettingsCard audioContext={audioContext} device={null} />
           <InstanceRoomsCard
             state={state}
             onOpenCreate={openCreateModal}
