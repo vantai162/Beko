@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Beko #70 — Prototype Pion fan-out</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 8px;
+        background: #111;
+        color: #eee;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+      }
+      video {
+        width: 340px;
+        height: 192px;
+        background: #000;
+        display: block;
+      }
+      #meta {
+        margin-top: 6px;
+        white-space: pre-wrap;
+        line-height: 1.35;
+      }
+    </style>
+  </head>
+  <body>
+    <video id="v" autoplay playsinline muted></video>
+    <pre id="meta">Đang kết nối...</pre>
+    <script>
+      const q = new URLSearchParams(location.search);
+      const viewerId = q.get("viewer") || "v" + Math.floor(Math.random() * 1000);
+      const profile = q.get("profile") || "lan";
+      const autoMode = q.get("auto") === "1";
+      const warmupS = Number(q.get("warmupS") || 4);
+      const measureS = Number(q.get("measureS") || 20);
+      const startAtMs = Number(q.get("startAtMs") || 0);
+      const readStrip = q.get("strip") !== "0";
+
+      const video = document.getElementById("v");
+      const metaEl = document.getElementById("meta");
+
+      // Căn đồng hồ performance (monotonic) sang Date.now() (OS epoch ms) giống playoutLab.ts:
+      // Date.now() làm tròn xuống nguyên ms nên cộng 0,5 ms để không lệch âm.
+      const perfEpochMs = (p = performance.now()) => performance.timeOrigin + p;
+      const wallMinusPerf = [];
+      const wallTimer = setInterval(() => wallMinusPerf.push(Date.now() - perfEpochMs()), 20);
+      const perfOffsetToWall = () =>
+        wallMinusPerf.length > 0
+          ? wallMinusPerf.reduce((s, v) => s + v, 0) / wallMinusPerf.length + 0.5
+          : 0;
+      const toEpochMs = (perfMs) => perfEpochMs(perfMs) + perfOffsetToWall();
+
+      // Đọc dải 12-bit đánh số frame ở mép trên giống playout-lab.sh để đối chứng rtpTimestamp với frame hiển thị thật.
+      const stripCanvas = document.createElement("canvas");
+      stripCanvas.width = 192;
+      stripCanvas.height = 108;
+      const stripCtx = stripCanvas.getContext("2d", { willReadFrequently: true });
+      function readFrameIndex() {
+        if (!readStrip || video.videoWidth === 0) return null;
+        stripCtx.drawImage(video, 0, 0, stripCanvas.width, stripCanvas.height);
+        const row = stripCtx.getImageData(0, 3, stripCanvas.width, 1).data;
+        let idx = 0;
+        for (let bit = 0; bit < 12; bit++) {
+          const x = Math.floor(((bit + 0.5) * stripCanvas.width) / 12);
+          if (row[x * 4] > 128) idx += 1 << bit;
+        }
+        return idx;
+      }
+
+      async function start() {
+        const pc = new RTCPeerConnection();
+        const stream = new MediaStream();
+        video.srcObject = stream;
+        pc.ontrack = (ev) => {
+          stream.addTrack(ev.track);
+          video.play().catch(() => {});
+        };
+
+        // Server tạo SDP Offer (đúng luồng service-boundary.md) để chủ động đàm phán abs-capture-time và FlexFEC-03.
+        const joinParams = new URLSearchParams(q);
+        joinParams.set("viewer", viewerId);
+        joinParams.set("profile", profile);
+        const joinResp = await fetch(`/join?${joinParams.toString()}`, { method: "POST" });
+        if (!joinResp.ok) {
+          throw new Error(`join lỗi HTTP ${joinResp.status}: ${await joinResp.text()}`);
+        }
+        const serverOffer = await joinResp.json();
+        await pc.setRemoteDescription({ type: serverOffer.type, sdp: serverOffer.sdp });
+
+        const localAnswer = await pc.createAnswer();
+        await pc.setLocalDescription(localAnswer);
+        await new Promise((resolve) => {
+          if (pc.iceGatheringState === "complete") return resolve();
+          const done = () => {
+            if (pc.iceGatheringState === "complete") {
+              pc.removeEventListener("icegatheringstatechange", done);
+              resolve();
+            }
+          };
+          pc.addEventListener("icegatheringstatechange", done);
+          setTimeout(resolve, 1000);
+        });
+
+        const ansResp = await fetch(`/answer?viewer=${encodeURIComponent(viewerId)}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ type: pc.localDescription.type, sdp: pc.localDescription.sdp }),
+        });
+        if (!ansResp.ok) {
+          throw new Error(`answer lỗi HTTP ${ansResp.status}: ${await ansResp.text()}`);
+        }
+
+        const answer = serverOffer;
+        const offerHasFlexFec = /flexfec-03/i.test(serverOffer.sdp);
+        const answerHasFlexFec = /flexfec-03/i.test(pc.localDescription.sdp);
+        const offerHasAbsCapture = /abs-capture-time/i.test(serverOffer.sdp);
+        const answerHasAbsCapture = /abs-capture-time/i.test(pc.localDescription.sdp);
+
+        const frames = [];
+        const statsSamples = [];
+        const syncSourceSamples = [];
+        let firstFrameAtMs = null;
+        let measureStart = startAtMs > 0 ? startAtMs : null;
+        let measureEnd = startAtMs > 0 ? startAtMs + measureS * 1000 : null;
+        let finished = false;
+        let lastFrameMeta = null;
+
+        function onVideoFrame(_now, metadata) {
+          const presentedAtMs = toEpochMs(metadata.expectedDisplayTime);
+          const submittedAtMs = toEpochMs(metadata.presentationTime);
+          const receiveTimeMs =
+            typeof metadata.receiveTime === "number" ? toEpochMs(metadata.receiveTime) : null;
+          if (firstFrameAtMs === null) {
+            firstFrameAtMs = presentedAtMs;
+            if (measureStart === null) {
+              measureStart = firstFrameAtMs + warmupS * 1000;
+              measureEnd = measureStart + measureS * 1000;
+            }
+          }
+          lastFrameMeta = metadata;
+          if (!finished && presentedAtMs >= measureStart && presentedAtMs <= measureEnd) {
+            frames.push({
+              rtpTimestamp: metadata.rtpTimestamp ?? null,
+              mediaTimeMs: metadata.mediaTime * 1000,
+              presentedAtMs,
+              submittedAtMs,
+              receiveTimeMs,
+              captureTime: metadata.captureTime ?? null,
+              processingDurationMs:
+                typeof metadata.processingDuration === "number"
+                  ? metadata.processingDuration * 1000
+                  : null,
+              presentedFrames: metadata.presentedFrames,
+              pictureIndex: readFrameIndex(),
+            });
+          }
+          if (!finished) {
+            video.requestVideoFrameCallback(onVideoFrame);
+          }
+        }
+        video.requestVideoFrameCallback(onVideoFrame);
+
+        const statsTimer = setInterval(async () => {
+          const nowMs = Date.now();
+          let vStat = null;
+          let aStat = null;
+          let pairStat = null;
+          try {
+            const report = await pc.getStats();
+            report.forEach((s) => {
+              if (s.type === "inbound-rtp" && s.kind === "video") {
+                vStat = {
+                  timestamp: s.timestamp,
+                  packetsReceived: s.packetsReceived ?? 0,
+                  packetsLost: s.packetsLost ?? 0,
+                  bytesReceived: s.bytesReceived ?? 0,
+                  framesReceived: s.framesReceived ?? 0,
+                  framesDecoded: s.framesDecoded ?? 0,
+                  framesDropped: s.framesDropped ?? 0,
+                  keyFramesDecoded: s.keyFramesDecoded ?? 0,
+                  jitter: s.jitter ?? 0,
+                  jitterBufferDelay: s.jitterBufferDelay ?? 0,
+                  jitterBufferTargetDelay: s.jitterBufferTargetDelay ?? 0,
+                  jitterBufferMinimumDelay: s.jitterBufferMinimumDelay ?? 0,
+                  jitterBufferEmittedCount: s.jitterBufferEmittedCount ?? 0,
+                  totalDecodeTime: s.totalDecodeTime ?? 0,
+                  totalProcessingDelay: s.totalProcessingDelay ?? 0,
+                  totalAssemblyTime: s.totalAssemblyTime ?? 0,
+                  framesAssembledFromMultiplePackets: s.framesAssembledFromMultiplePackets ?? 0,
+                  nackCount: s.nackCount ?? 0,
+                  pliCount: s.pliCount ?? 0,
+                  firCount: s.firCount ?? 0,
+                  estimatedPlayoutTimestamp: s.estimatedPlayoutTimestamp ?? null,
+                  decoderImplementation: s.decoderImplementation ?? null,
+                  powerEfficientDecoder: s.powerEfficientDecoder ?? null,
+                };
+              } else if (s.type === "inbound-rtp" && s.kind === "audio") {
+                aStat = {
+                  timestamp: s.timestamp,
+                  packetsReceived: s.packetsReceived ?? 0,
+                  packetsLost: s.packetsLost ?? 0,
+                  jitter: s.jitter ?? 0,
+                  jitterBufferDelay: s.jitterBufferDelay ?? 0,
+                  jitterBufferTargetDelay: s.jitterBufferTargetDelay ?? 0,
+                  jitterBufferMinimumDelay: s.jitterBufferMinimumDelay ?? 0,
+                  jitterBufferEmittedCount: s.jitterBufferEmittedCount ?? 0,
+                  estimatedPlayoutTimestamp: s.estimatedPlayoutTimestamp ?? null,
+                  insertedSamplesForDeceleration: s.insertedSamplesForDeceleration ?? 0,
+                  removedSamplesForAcceleration: s.removedSamplesForAcceleration ?? 0,
+                };
+              } else if (s.type === "candidate-pair" && s.state === "succeeded") {
+                pairStat = {
+                  currentRoundTripTime: s.currentRoundTripTime ?? null,
+                };
+              }
+            });
+          } catch {}
+
+          const receivers = pc.getReceivers();
+          const vRecv = receivers.find((r) => r.track && r.track.kind === "video");
+          const aRecv = receivers.find((r) => r.track && r.track.kind === "audio");
+          const vSync = vRecv ? vRecv.getSynchronizationSources() : [];
+          const aSync = aRecv ? aRecv.getSynchronizationSources() : [];
+
+          if (measureStart !== null && nowMs >= measureStart && nowMs <= measureEnd) {
+            statsSamples.push({ atMs: nowMs, video: vStat, audio: aStat, pair: pairStat });
+            syncSourceSamples.push({
+              atMs: nowMs,
+              video: vSync.map((s) => ({
+                rtpTimestamp: s.rtpTimestamp,
+                timestamp: s.timestamp,
+                captureTimestamp: s.captureTimestamp ?? null,
+                senderCaptureTimeOffset: s.senderCaptureTimeOffset ?? null,
+                source: s.source,
+              })),
+              audio: aSync.map((s) => ({
+                rtpTimestamp: s.rtpTimestamp,
+                timestamp: s.timestamp,
+                captureTimestamp: s.captureTimestamp ?? null,
+                senderCaptureTimeOffset: s.senderCaptureTimeOffset ?? null,
+                source: s.source,
+              })),
+            });
+          }
+
+          const jbMs =
+            vStat && vStat.jitterBufferEmittedCount > 0
+              ? ((vStat.jitterBufferDelay / vStat.jitterBufferEmittedCount) * 1000).toFixed(1)
+              : "-";
+          const decMs =
+            vStat && vStat.framesDecoded > 0
+              ? ((vStat.totalDecodeTime / vStat.framesDecoded) * 1000).toFixed(1)
+              : "-";
+          metaEl.textContent =
+            `${viewerId} [${profile}] · rVFC=${frames.length} · ` +
+            `rtp=${lastFrameMeta?.rtpTimestamp ?? "-"} · JB=${jbMs}ms · dec=${decMs}ms\n` +
+            `loss=${vStat?.packetsLost ?? 0} nack=${vStat?.nackCount ?? 0} drop=${vStat?.framesDropped ?? 0} ` +
+            `playout=${vStat?.estimatedPlayoutTimestamp ? Math.round(vStat.estimatedPlayoutTimestamp) : "-"} ` +
+            `capTS=${vSync[0]?.captureTimestamp ?? "-"}`;
+
+          if (autoMode && measureEnd !== null && nowMs > measureEnd + 300 && !finished) {
+            finished = true;
+            clearInterval(statsTimer);
+            clearInterval(wallTimer);
+            globalThis.pionFanoutResult = {
+              viewerId,
+              profile,
+              userAgent: navigator.userAgent,
+              firstFrameAtMs,
+              measureStartMs: measureStart,
+              measureEndMs: measureEnd,
+              wallOffsetMs: perfOffsetToWall(),
+              negotiation: {
+                offerHasFlexFec,
+                answerHasFlexFec,
+                offerHasAbsCapture,
+                answerHasAbsCapture,
+                serverAbsCaptureEnabled: answer.absCaptureEnabled,
+                serverFlexFecEnabled: answer.flexFecEnabled,
+                srMode: answer.srMode,
+              },
+              serverClock: {
+                baseWallMs: answer.baseWallMs,
+                baseVideoRTP: answer.baseVideoRTP,
+                baseAudioRTP: answer.baseAudioRTP,
+                fps: answer.fps,
+              },
+              frames,
+              statsSamples,
+              syncSourceSamples,
+            };
+          }
+        }, 500);
+      }
+
+      start().catch((err) => {
+        metaEl.textContent = "LỖI: " + String(err);
+        globalThis.pionFanoutResult = { viewerId, profile, error: String(err) };
+      });
+    </script>
+  </body>
+</html>
