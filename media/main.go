@@ -5,7 +5,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"time"
 
+	"github.com/vantai162/Beko/media/internal/analysis"
 	"github.com/vantai162/Beko/media/internal/api"
 )
 
@@ -18,6 +20,7 @@ func main() {
 		addr = ":8080"
 	}
 	health := api.Health{BootID: rand.Text(), Version: version}
+	analyzer := api.NewAnalysisCache(analysis.DefaultTools(os.Getenv), time.Now)
 	log.Printf("media server %s, bootId %s, nghe ở %s", health.Version, health.BootID, addr)
-	log.Fatal(http.ListenAndServe(addr, api.NewHandler(health)))
+	log.Fatal(http.ListenAndServe(addr, api.NewHandler(health, analyzer)))
 }

@@ -17,7 +17,8 @@ tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](sc
 | [skew-measurement.md](skew-measurement.md) | Đo Skew trong app: rVFC, sai số của phép đo, đo được gì theo (Delivery Mode, Source) |
 | [playback-method.md](playback-method.md) | Playback Method và ma trận codec theo từng Viewer: ba API dò khả năng phát, bảng quyết định, Remux |
 | [transcode-variants.md](transcode-variants.md) | Transcode và Variant: tạo trước hay khi cần, GPU trong Docker, tone-map HDR, dùng chung Variant |
-| [media-analysis-fps.md](media-analysis-fps.md) | Media Analysis: fps thật, VFR, telecine, interlace; tỉ lệ đúng của ba cách dò |
+  | [media-analysis-fps.md](media-analysis-fps.md) | Media Analysis: fps thật, VFR, telecine, interlace; tỉ lệ đúng của ba cách dò |
+  | [variant-switching.md](variant-switching.md) | Đổi Variant giữa chừng mượt: đứng hình và lệch mốc thời gian khi đổi chất lượng/track, cho Client Playback và Server Stream |
 | [hidden-tab-away.md](hidden-tab-away.md) | Tab bị ẩn trên Chrome/Edge (occlusion, pause/track video, WebRTC, timer throttling) và thiết kế Away |
 | [client-playback-sync.md](client-playback-sync.md) | Clock sync, lệnh hẹn giờ và Drift Correction cho Client Playback; `playbackRate` trên Chrome; mục tiêu Skew (Client Playback, Media File) |
 | [sync-zones.md](sync-zones.md) | Ngưỡng ba vùng In sync / Correcting / Lagging, ngưỡng Degrade then Skip, 11 điểm cần đo của drift-and-resync |

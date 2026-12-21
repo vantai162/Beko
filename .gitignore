@@ -35,5 +35,8 @@ docs/research/scripts/out-*/
 *.mkv
 *.webm
 
+# Media File của Host khi chạy docker compose (mount vào /media)
+media-files/
+
 # Go
 media/media
