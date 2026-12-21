@@ -12,6 +12,7 @@ public sealed class RoomPlaybackServiceTests
     private const long StartMs = 1_765_000_000_000;
     private readonly FakeTimeProvider _clock = new(DateTimeOffset.FromUnixTimeMilliseconds(StartMs));
     private readonly TelemetryService _telemetry = new();
+    private readonly InstanceCoordinatorService _rooms;
     private readonly RoomPlaybackService _playback;
     private readonly string _inviteCode;
     private readonly string _hostToken;
@@ -22,15 +23,15 @@ public sealed class RoomPlaybackServiceTests
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })
             .Build();
-        var rooms = new InstanceCoordinatorService(config, _clock);
-        var created = rooms.CreateRoom(
+        _rooms = new InstanceCoordinatorService(config, _clock);
+        var created = _rooms.CreateRoom(
             "test",
             new CreateRoomRequest("test-admin-secret", "Phim tối", "Host", null, false, null, null, null),
             null);
         _inviteCode = created.Payload!.Room.InviteCode;
         _hostToken = created.Payload.HostToken;
         _hostViewerId = created.Payload.Room.HostViewerId;
-        _playback = new RoomPlaybackService(rooms, _telemetry, _clock, NullLogger<RoomPlaybackService>.Instance);
+        _playback = new RoomPlaybackService(_rooms, _telemetry, _clock, NullLogger<RoomPlaybackService>.Instance);
     }
 
     [Fact]
@@ -56,7 +57,7 @@ public sealed class RoomPlaybackServiceTests
         _playback.ReportClock("c1", new ClockReport(0, 4, 12, 16));
         _playback.ReportClock("c2", new ClockReport(0, 150, 395.2, 16));
 
-        var command = _playback.Play("c1")!.Command!;
+        var command = _playback.Play("c1").Update!.Command!;
 
         Assert.Equal(791, command.LeadMs);
         Assert.Equal(new Anchor(0, StartMs + 791, Playing: true), command.Anchor);
@@ -67,9 +68,9 @@ public sealed class RoomPlaybackServiceTests
     {
         var viewerId = _playback.Join("c1", _inviteCode, "An", null)!.ViewerId;
 
-        var play = _playback.Play("c1")!.Command!;
+        var play = _playback.Play("c1").Update!.Command!;
         _clock.Advance(TimeSpan.FromSeconds(10));
-        var pause = _playback.Pause("c1")!.Command!;
+        var pause = _playback.Pause("c1").Update!.Command!;
 
         Assert.Equal((1, 2), (play.Seq, pause.Seq));
         Assert.Equal(viewerId, pause.IssuedBy);
@@ -82,10 +83,10 @@ public sealed class RoomPlaybackServiceTests
     {
         _playback.Join("c1", _inviteCode, "An", null);
         _playback.ReportClock("c1", new ClockReport(0, 10, 1_000, 16));
-        var play = _playback.Play("c1")!.Command!;
+        var play = _playback.Play("c1").Update!.Command!;
 
         _playback.ReportClock("c1", new ClockReport(0, 10, 10, 16));
-        var seek = _playback.Seek("c1", 60_000)!.Command!;
+        var seek = _playback.Seek("c1", 60_000).Update!.Command!;
 
         Assert.Equal(StartMs + 2_000, play.Anchor.AtServerMs);
         Assert.Equal(play.Anchor.AtServerMs, seek.Anchor.AtServerMs);
@@ -97,7 +98,7 @@ public sealed class RoomPlaybackServiceTests
     {
         _playback.Join("c1", _inviteCode, "An", null);
 
-        Assert.Null(_playback.Pause("c1"));
+        Assert.Null(_playback.Pause("c1").Update);
     }
 
     [Fact]
@@ -108,14 +109,14 @@ public sealed class RoomPlaybackServiceTests
         _playback.ReportClock("c2", new ClockReport(0, 150, 1_200, 16));
         _playback.Leave("c2");
 
-        Assert.Equal(CommandLead.MinCommandLeadMs, _playback.Play("c1")!.Command!.LeadMs);
+        Assert.Equal(CommandLead.MinCommandLeadMs, _playback.Play("c1").Update!.Command!.LeadMs);
     }
 
     [Fact]
     public void LateJoinNeverPausesOrMovesTheRoom()
     {
         _playback.Join("c1", _inviteCode, "An", null);
-        var play = _playback.Play("c1")!.Command!;
+        var play = _playback.Play("c1").Update!.Command!;
         _clock.Advance(TimeSpan.FromMinutes(5));
 
         var late = _playback.Join("c2", _inviteCode, "Bình", null)!;
@@ -123,7 +124,7 @@ public sealed class RoomPlaybackServiceTests
         Assert.Equal(play.Anchor, late.Anchor);
         Assert.Equal(play.Seq, late.Seq);
         Assert.False(late.Rejoined);
-        Assert.Null(_playback.Play("c1"));
+        Assert.Null(_playback.Play("c1").Update);
     }
 
     [Fact]
@@ -166,8 +167,8 @@ public sealed class RoomPlaybackServiceTests
 
         _playback.Leave("c1");
 
-        Assert.Null(_playback.Play("c1"));
-        Assert.NotNull(_playback.Play("c2"));
+        Assert.False(_playback.Play("c1").Allowed);
+        Assert.NotNull(_playback.Play("c2").Update);
         Assert.DoesNotContain(_telemetry.Drain(0), r => r.Kind == TelemetryKinds.ViewerLeft);
     }
 
@@ -203,7 +204,7 @@ public sealed class RoomPlaybackServiceTests
         var first = _playback.Join("c1", _inviteCode, "An", null)!;
         _playback.ReportViewerEvent("c1", StateChanged(ViewerStates.InSync));
 
-        Assert.Equal(first.RoomId, _playback.Leave("c1"));
+        Assert.Equal(first.RoomId, _playback.Leave("c1")?.RoomId);
         Assert.False(_playback.Viewers(first.RoomId).Single().Online);
 
         _playback.Join("c2", _inviteCode, "An", first.ViewerToken);
@@ -352,7 +353,7 @@ public sealed class RoomPlaybackServiceTests
         WatchingTogether();
         _playback.ReportViewerEvent("c2", StateChanged(ViewerStates.Lagging));
 
-        var update = _playback.Pause("c1")!;
+        var update = _playback.Pause("c1").Update!;
 
         Assert.Null(update.Command);
         Assert.Equal(WaitEndReasons.Cancelled, update.Wait!.EndReason);
@@ -365,7 +366,7 @@ public sealed class RoomPlaybackServiceTests
         WatchingTogether();
         _playback.ReportViewerEvent("c2", StateChanged(ViewerStates.Lagging));
 
-        var update = _playback.Seek("c1", 60_000)!;
+        var update = _playback.Seek("c1", 60_000).Update!;
 
         Assert.Equal(PlaybackCommandKind.Seek, update.Command!.Kind);
         Assert.Equal((60_000L, true), (update.Command.Anchor.PositionMs, update.Command.Anchor.Playing));
@@ -382,6 +383,124 @@ public sealed class RoomPlaybackServiceTests
 
         Assert.Equal(PlaybackCommandKind.Play, outcome.Update!.Command!.Kind);
         Assert.False(outcome.Update.Wait!.Active);
+    }
+
+    [Fact]
+    public void SwitchingToWaitForAllStartsWaitingForAlreadyLaggingViewers()
+    {
+        var binh = WatchingTogether();
+        var chi = _playback.Join("c3", _inviteCode, "Chi", null)!.ViewerId;
+        _playback.SetSyncPolicy("c1", SyncPolicies.DegradeThenSkip);
+        _playback.ReportViewerEvent("c2", StateChanged(ViewerStates.Lagging));
+        _playback.ReportViewerEvent("c3", StateChanged(ViewerStates.Lagging));
+
+        var outcome = _playback.SetSyncPolicy("c1", SyncPolicies.WaitForAll);
+
+        Assert.Equal(SyncPolicyResult.Changed, outcome.Result);
+        Assert.NotNull(outcome.Update);
+        Assert.Equal(PlaybackCommandKind.Pause, outcome.Update!.Command!.Kind);
+        Assert.Equal(PlaybackIssuers.WaitForAll, outcome.Update.Command.IssuedBy);
+        Assert.True(outcome.Update.Wait!.Active);
+        Assert.Equal(new[] { binh, chi }.Order(), outcome.Update.Wait.Waiting.Select(v => v.ViewerId).Order());
+    }
+
+    [Fact]
+    public void ChangingWaitTimeoutDuringAWaitReturnsUpdatedDeadlineAndExpiresImmediatelyIfAlreadyPast()
+    {
+        var binh = WatchingTogether();
+        _playback.ReportViewerEvent("c2", StateChanged(ViewerStates.Lagging));
+
+        var extended = _playback.SetWaitTimeout("c1", 45_000);
+        Assert.NotNull(extended.Update?.Wait);
+        Assert.True(extended.Update!.Wait!.Active);
+        Assert.Equal(StartMs + 10_000 + 45_000, extended.Update.Wait.DeadlineAtServerMs);
+
+        _clock.Advance(TimeSpan.FromSeconds(10));
+        var shortenedPastElapsed = _playback.SetWaitTimeout("c1", 5_000);
+        Assert.Equal(PlaybackCommandKind.Play, shortenedPastElapsed.Update?.Command?.Kind);
+        Assert.Equal(WaitEndReasons.Timeout, shortenedPastElapsed.Update?.Wait?.EndReason);
+        Assert.Equal([binh], shortenedPastElapsed.Update?.Wait?.FallenBack);
+    }
+
+    [Fact]
+    public void DisconnectingMidPlaybackTriggersWaitForAllAndKeepsSameTimeoutIfAlreadyWaiting()
+    {
+        var binh = WatchingTogether();
+        _playback.ReportViewerEvent("c2", StateChanged(ViewerStates.InSync));
+
+        var wait = _playback.Leave("c2")!.Update!;
+        Assert.Equal(PlaybackCommandKind.Pause, wait.Command!.Kind);
+        Assert.Equal(PlaybackIssuers.WaitForAll, wait.Command.IssuedBy);
+        Assert.Equal([new WaitedViewer(binh, "Bình", false)], wait.Wait!.Waiting);
+        Assert.Equal(StartMs + 10_000 + WaitForAllRules.DefaultTimeoutMs, wait.Wait.DeadlineAtServerMs);
+
+        // Người thứ 3 đang bị chờ vì Lagging rồi mất kết nối: giữ nguyên deadline, chuyển trạng thái sang mất kết nối.
+        var chi = _playback.Join("c3", _inviteCode, "Chi", null)!.ViewerId;
+        _clock.Advance(TimeSpan.FromSeconds(2));
+        _playback.ReportViewerEvent("c3", StateChanged(ViewerStates.Lagging));
+        var chiLeft = _playback.Leave("c3")!.Update!;
+        Assert.Null(chiLeft.Command);
+        Assert.Equal(wait.Wait.DeadlineAtServerMs, chiLeft.Wait!.DeadlineAtServerMs);
+        Assert.Contains(new WaitedViewer(chi, "Chi", false), chiLeft.Wait.Waiting);
+    }
+
+    [Theory]
+    [InlineData(ViewerStates.Away)]
+    [InlineData(ViewerStates.Joining)]
+    public void DisconnectingWhileAwayOrJoiningNeverStartsAWait(string state)
+    {
+        WatchingTogether();
+        if (state != ViewerStates.Joining)
+        {
+            _playback.ReportViewerEvent("c2", StateChanged(state));
+        }
+
+        Assert.Null(_playback.Leave("c2")!.Update);
+    }
+
+    [Theory]
+    [InlineData(SyncPolicies.DegradeThenSkip)]
+    [InlineData(SyncPolicies.Free)]
+    public void DisconnectingUnderOtherPoliciesNeverStartsAWait(string policy)
+    {
+        WatchingTogether();
+        _playback.ReportViewerEvent("c2", StateChanged(ViewerStates.InSync));
+        _playback.SetSyncPolicy("c1", policy);
+
+        Assert.Null(_playback.Leave("c2")!.Update);
+    }
+
+    [Fact]
+    public void HostOnlyBlocksGuestsFromPlayPauseAndSeekWhileAllowingHost()
+    {
+        var created = _rooms.CreateRoom(
+            "test",
+            new CreateRoomRequest("test-admin-secret", "Riêng tư", "Host", null, false, null, null, null, null, PlaybackControls.HostOnly),
+            null).Payload!;
+        _playback.Join("h1", created.Room.InviteCode, "Host", created.HostToken);
+        _playback.Join("g1", created.Room.InviteCode, "Khách", null);
+
+        // Khách không được Play, Seek khi Room đang dừng.
+        Assert.Equal(new PlaybackActionOutcome(false, null), _playback.Play("g1"));
+        Assert.Equal(new PlaybackActionOutcome(false, null), _playback.Seek("g1", 30_000));
+
+        // Host bấm Play thành công; sau đó Khách vẫn không được Pause hay Seek.
+        var play = _playback.Play("h1");
+        Assert.True(play.Allowed);
+        Assert.NotNull(play.Update?.Command);
+        Assert.Equal(new PlaybackActionOutcome(false, null), _playback.Pause("g1"));
+        Assert.Equal(new PlaybackActionOutcome(false, null), _playback.Seek("g1", 45_000));
+
+        // Lúc đang có đợt chờ, Khách cũng không được Pause/Seek để huỷ đợt chờ.
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        _playback.ReportViewerEvent("g1", StateChanged(ViewerStates.Lagging));
+        Assert.Equal(new PlaybackActionOutcome(false, null), _playback.Pause("g1"));
+        Assert.Equal(new PlaybackActionOutcome(false, null), _playback.Seek("g1", 60_000));
+        Assert.Equal(new PlaybackActionOutcome(false, null), _playback.Play("g1"));
+
+        // Host vẫn Pause và Seek được bình thường.
+        Assert.NotNull(_playback.Seek("h1", 60_000).Update?.Command);
+        Assert.NotNull(_playback.Pause("h1").Update?.Command);
     }
 
     [Fact]

@@ -225,6 +225,7 @@ export type CreateRoomRequest = {
   maxFps: number | null;
   reservedUploadMbps: number | null;
   waitTimeoutMs: number | null;
+  playbackControl?: PlaybackControl | null;
 };
 
 export type RoomInfo = {
@@ -238,6 +239,7 @@ export type RoomInfo = {
   usedEncodeSlots: number;
   createdAtMs: number;
   waitTimeoutMs: number;
+  playbackControl?: PlaybackControl;
 };
 
 export type AdminSessionTicket = {

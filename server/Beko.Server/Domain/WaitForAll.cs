@@ -48,9 +48,13 @@ public static class WaitForAllRules
 
     public static bool IsValidTimeout(long timeoutMs) => timeoutMs is >= MinTimeoutMs and <= MaxTimeoutMs;
 
-    // sync-policy.md mục 8: bỏ chờ cho cả phòng theo Playback Control. Tự rút cho chính mình thì ai cũng được.
-    public static bool CanForceRun(string playbackControl, bool isHost) =>
+    // CONTEXT.md — Playback Control: ai được điều khiển Play/Pause/Seek và bỏ chờ cho cả phòng (sync-policy.md mục 8).
+    // Tự rút khỏi đợt chờ cho chính mình thì ai cũng được.
+    public static bool CanControlPlayback(string playbackControl, bool isHost) =>
         playbackControl == PlaybackControls.Everyone || isHost;
+
+    public static bool CanForceRun(string playbackControl, bool isHost) =>
+        CanControlPlayback(playbackControl, isHost);
 }
 
 // Đợt chờ của Wait for All trong một Room (sync-policy.md mục 6–8). Thuần: nhận giờ server, không I/O; service gọi dưới
@@ -86,9 +90,14 @@ public sealed class WaitForAll
             return Lagging(viewerId, record, nowMs, timeoutMs, roomPlaying);
         }
 
-        if (state == ViewerStates.InSync && record.StableSinceMs is null)
+        // Chỉ thời gian liên tục ở In sync mới tính là "phát ổn định" (sync-policy.md mục 7).
+        if (state == ViewerStates.InSync)
         {
-            record.StableSinceMs = nowMs;
+            record.StableSinceMs ??= nowMs;
+        }
+        else
+        {
+            record.StableSinceMs = null;
         }
 
         // Correcting chưa xong; In sync thì xong; Away và Joining thì phòng không chờ (sync-policy.md mục 10, 12).

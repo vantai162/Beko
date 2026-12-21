@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { Anchor } from "~/lib/contracts";
 import { DEFAULT_DRIFT_CORRECTION, INITIAL_SEEK_LEAD_MS } from "~/lib/sync/driftCorrection";
-import { createDriftController, driftCorrectionFor, type DriftController } from "~/lib/sync/driftController";
+import {
+  createDriftController,
+  driftCorrectionFor,
+  isViewerAway,
+  type DriftController,
+} from "~/lib/sync/driftController";
 import { CLIENT_PLAYBACK_ZONES } from "~/lib/sync/zones";
 
 const FRAME_MS = 1000 / 24;
@@ -178,5 +183,73 @@ describe("Free", () => {
     expect(run(0, 1_000, 42_000, false)).toBe("lagging");
     expect(run(1_100, 2_000, 41_000, true)).toBe("correcting");
     expect(run(2_100, 4_000, 42_000, true)).toBe("inSync");
+  });
+});
+
+describe("Away safeguards in Room", () => {
+  it("exempts Picture-in-Picture from Away even when the tab is hidden", () => {
+    expect(isViewerAway("visible", false)).toBe(false);
+    expect(isViewerAway("hidden", false)).toBe(true);
+    expect(isViewerAway("hidden", true)).toBe(false);
+  });
+
+  it("keeps Drift Correction running for audio on the Worker tick while the tab is hidden", () => {
+    const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
+    controller.restart(true);
+    const corrections = [];
+    let zone = "inSync";
+
+    // Tab ẩn: rVFC ngừng, chỉ có Worker tick mỗi 100 ms đo currentTime âm thanh; không đánh giá Lagging khi Away.
+    for (let atMs = 0; atMs <= 1_500; atMs += TICK_MS) {
+      const correction = controller.audioSample({
+        positionMs: atMs + 120,
+        atMs,
+        anchor: playing,
+        measuring: true,
+      });
+      if (correction) {
+        corrections.push(correction);
+      }
+      zone = controller.tick({
+        atMs,
+        anchor: playing,
+        measuring: false,
+        videoStopped: false,
+        positionMs: atMs + 120,
+        buffered: true,
+      });
+    }
+
+    expect(corrections.at(-1)).toEqual({ kind: "rate", rate: 1 - DEFAULT_DRIFT_CORRECTION.maxRateDelta });
+    expect(zone).toBe("inSync");
+    // Mẫu currentTime nền không làm sai lệch seekLeadMs vốn học từ frame video rVFC.
+    expect(controller.seekLeadMs()).toBe(INITIAL_SEEK_LEAD_MS);
+  });
+
+  it("requests a seek for large audio drift while Away and stays off under Free", () => {
+    const controller = createDriftController(DEFAULT_DRIFT_CORRECTION, CLIENT_PLAYBACK_ZONES, 0);
+    let last = null;
+    for (let atMs = 0; atMs <= 1_000; atMs += TICK_MS) {
+      last = controller.audioSample({
+        positionMs: atMs - DEFAULT_DRIFT_CORRECTION.seekThresholdMs - 50,
+        atMs,
+        anchor: playing,
+        measuring: true,
+      });
+    }
+    expect(last).toEqual({ kind: "seek" });
+
+    controller.setConfig(driftCorrectionFor("free"));
+    controller.restart(false);
+    let freeLast = null;
+    for (let atMs = 0; atMs <= 1_000; atMs += TICK_MS) {
+      freeLast = controller.audioSample({
+        positionMs: atMs + 2_000,
+        atMs,
+        anchor: playing,
+        measuring: true,
+      });
+    }
+    expect(freeLast).toEqual({ kind: "rate", rate: 1 });
   });
 });

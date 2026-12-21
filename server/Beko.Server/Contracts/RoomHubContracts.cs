@@ -30,6 +30,9 @@ public static class PlaybackControls
 {
     public const string Everyone = "everyone";
     public const string HostOnly = "hostOnly";
+
+    public static readonly IReadOnlySet<string> All =
+        new HashSet<string>([Everyone, HostOnly], StringComparer.Ordinal);
 }
 
 // Đợt chờ của Wait for All (#10, sync-policy.md mục 19): đang chờ ai, tới khi nào. Hết đợt thì Active = false kèm lý do.

@@ -77,7 +77,8 @@ public sealed record CreateRoomRequest(
     int? MaxHeight,
     int? MaxFps,
     double? ReservedUploadMbps,
-    long? WaitTimeoutMs = null);
+    long? WaitTimeoutMs = null,
+    string? PlaybackControl = null);
 
 public sealed record RoomInfo(
     string RoomId,
@@ -89,7 +90,8 @@ public sealed record RoomInfo(
     double UsedUploadMbps,
     int UsedEncodeSlots,
     long CreatedAtMs,
-    long WaitTimeoutMs);
+    long WaitTimeoutMs,
+    string PlaybackControl = PlaybackControls.Everyone);
 
 public sealed record AdminSessionTicket(
     string Token,

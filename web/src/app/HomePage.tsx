@@ -1,5 +1,4 @@
-import { Badge, Button, Card, Flex, Layout, Space, Typography } from "antd";
-import { Link } from "react-router";
+import { Badge, Card, Flex, Layout, Typography } from "antd";
 
 import { useEffect, useState } from "react";
 
@@ -46,13 +45,13 @@ export function HomePage() {
           <Typography.Text strong type="secondary">
             BEKO
           </Typography.Text>
-          <Typography.Title style={{ margin: 0 }}>Watch Party độ trễ thấp</Typography.Title>
+          <Typography.Title style={{ margin: 0 }}>Watch Party với Synchronized Playout</Typography.Title>
           <Typography.Text type="secondary">Mọi người thấy cùng một khung hình cùng lúc.</Typography.Text>
           <Card size="small">
             <Flex gap="middle">
-              <Badge color={syncColors.ok} text="đồng bộ" />
-              <Badge color={syncColors.adjusting} text="đang chỉnh" />
-              <Badge color={syncColors.off} text="lệch" />
+              <Badge color={syncColors.ok} text="In sync" />
+              <Badge color={syncColors.adjusting} text="Correcting" />
+              <Badge color={syncColors.off} text="Lagging" />
             </Flex>
           </Card>
           <ServiceStatusCard />
@@ -65,16 +64,6 @@ export function HomePage() {
             onSetUploadOverride={setUploadOverrideMbps}
             onRecordUploadMeasurement={recordUploadMeasurement}
           />
-          <Space wrap>
-            <Button type="primary" size="large" onClick={openCreateModal}>
-              Tạo phòng
-            </Button>
-            <Link to="/away">
-              <Button size="large" data-testid="nav-away-link">
-                Chế độ ẩn tab (Away)
-              </Button>
-            </Link>
-          </Space>
           <CreateRoomModal
             open={modalOpen}
             state={state}
