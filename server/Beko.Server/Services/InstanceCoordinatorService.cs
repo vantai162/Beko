@@ -27,6 +27,11 @@ public sealed class InstanceCoordinatorService
     private readonly AdminAttemptTracker _attemptTracker;
     private readonly List<MutableRoomState> _rooms = [];
 
+    // Đo on-demand / override của admin sống trong RAM; restart về env (ADR 0002: instance config không vào SQLite).
+    private double? _measuredUploadMbps;
+    private long? _measuredUploadAtMs;
+    private double? _overrideUploadMbps;
+
     private sealed class MutableRoomState
     {
         public required string RoomId { get; init; }
@@ -88,16 +93,67 @@ public sealed class InstanceCoordinatorService
                     r.CreatedAtMs))
                 .ToArray();
 
+            // Variant registry chưa có (#57/#11): chưa biết có bản nhẹ đang chạy, nên luôn để Degrade then Skip lo.
+            var budgetDegrade = UploadBudgetPolicy.ResolveBudgetDegrade(
+                EffectiveUploadMbpsLocked(),
+                usage.UsedUploadMbps,
+                lighterVariantAvailable: false,
+                degradeAllowed: true);
             return new InstanceOverview(
                 AdminPasswordConfigured: !string.IsNullOrEmpty(_configuredAdminPassword),
                 Ceiling: _instanceCeiling,
                 Usage: usage,
+                UploadBudget: new UploadBudgetSpec(
+                    EffectiveMbps: EffectiveUploadMbpsLocked(),
+                    Source: _overrideUploadMbps is not null
+                        ? UploadSources.Declared
+                        : _measuredUploadMbps is not null
+                            ? UploadSources.Measured
+                            : UploadSources.Declared,
+                    DeclaredMbps: _instanceCeiling.TotalUploadMbps,
+                    MeasuredMbps: _measuredUploadMbps,
+                    MeasuredAtMs: _measuredUploadAtMs,
+                    OverrideMbps: _overrideUploadMbps),
+                BudgetDegrade: new BudgetDegradeSpec(
+                    budgetDegrade.Degrade,
+                    budgetDegrade.Action,
+                    budgetDegrade.Reason,
+                    budgetDegrade.Message),
                 AuthPolicy: new AdminAuthPolicySpec(
                     InstanceDefaults.AdminMaxFailedAttempts,
                     InstanceDefaults.AdminFailureWindowMs,
                     InstanceDefaults.AdminLockoutDurationMs),
                 Rooms: summaries);
         }
+    }
+
+    // Admin override (khai tay) thắng kết quả đo; mbps = null xoá override, về measurement/env.
+    public ApiErrorResponse? SetUploadOverride(double? mbps)
+    {
+        if (mbps is { } value && (!double.IsFinite(value) || value <= 0))
+        {
+            return new ApiErrorResponse("invalid_upload", "Upload phải là số lớn hơn 0 Mbit/s.");
+        }
+        lock (_gate)
+        {
+            _overrideUploadMbps = mbps;
+        }
+        return null;
+    }
+
+    // Nhận kết quả từ scripts/upload-probe.mjs chạy on-demand; không phát traffic nền (docs/research/self-host-network.md).
+    public ApiErrorResponse? RecordUploadMeasurement(double mbps, long? measuredAtMs)
+    {
+        if (!double.IsFinite(mbps) || mbps <= 0)
+        {
+            return new ApiErrorResponse("invalid_upload", "Kết quả đo upload phải là số lớn hơn 0 Mbit/s.");
+        }
+        lock (_gate)
+        {
+            _measuredUploadMbps = mbps;
+            _measuredUploadAtMs = measuredAtMs ?? _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        }
+        return null;
     }
 
     public AdminSessionStatus VerifyAdminSessionToken(string? adminToken)
@@ -165,8 +221,9 @@ public sealed class InstanceCoordinatorService
                         authOutcome.RetryAfterMs));
             }
 
+            var effectiveCeiling = EffectiveCeilingLocked();
             var ceilingResult = InstanceQualityPolicy.ResolveRoomCeiling(
-                _instanceCeiling,
+                effectiveCeiling,
                 request.MaxHeight,
                 request.MaxFps,
                 request.ReservedUploadMbps);
@@ -193,7 +250,7 @@ public sealed class InstanceCoordinatorService
 
             var usage = ComputeUsageLocked();
             var admission = InstanceQualityPolicy.CanCreateRoom(
-                _instanceCeiling,
+                effectiveCeiling,
                 _maxConcurrentRooms,
                 usage.ActiveRoomCount,
                 usage.UsedUploadMbps,
@@ -281,7 +338,7 @@ public sealed class InstanceCoordinatorService
             var deltaUpload = Math.Max(0, newRoomCommitment - previousRoomCommitment);
 
             var admission = InstanceQualityPolicy.CanAllocateStreamResources(
-                _instanceCeiling,
+                EffectiveCeilingLocked(),
                 usage.UsedUploadMbps,
                 usage.UsedEncodeSlots,
                 deltaUpload,
@@ -360,17 +417,27 @@ public sealed class InstanceCoordinatorService
         }
     }
 
+    private double EffectiveUploadMbpsLocked() =>
+        UploadBudgetPolicy.ResolveEffectiveUploadMbps(
+            _instanceCeiling.TotalUploadMbps,
+            _overrideUploadMbps,
+            _measuredUploadMbps);
+
+    private QualityCeilingSpec EffectiveCeilingLocked() =>
+        _instanceCeiling with { TotalUploadMbps = EffectiveUploadMbpsLocked() };
+
     private InstanceUsageSpec ComputeUsageLocked()
     {
         var usedUpload = _rooms.Sum(r => r.TotalCommittedUploadMbps);
         var usedEncodeSlots = _rooms.Sum(r => r.UsedEncodeSlots);
+        var effectiveCeiling = EffectiveCeilingLocked();
         return new InstanceUsageSpec(
             ActiveRoomCount: _rooms.Count,
             MaxConcurrentRooms: _maxConcurrentRooms,
             UsedUploadMbps: usedUpload,
-            RemainingUploadMbps: Math.Max(0, _instanceCeiling.TotalUploadMbps - usedUpload),
+            RemainingUploadMbps: Math.Max(0, effectiveCeiling.TotalUploadMbps - usedUpload),
             UsedEncodeSlots: usedEncodeSlots,
-            RemainingEncodeSlots: Math.Max(0, _instanceCeiling.MaxConcurrentEncodeSlots - usedEncodeSlots));
+            RemainingEncodeSlots: Math.Max(0, effectiveCeiling.MaxConcurrentEncodeSlots - usedEncodeSlots));
     }
 
     private static RoomInfo ToRoomInfo(MutableRoomState state) =>

@@ -7,6 +7,8 @@ export const api = {
   rooms: "/api/rooms",
   roomSkew: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/skew`,
   roomTelemetry: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/telemetry`,
+  instanceUpload: "/api/instance/upload",
+  instanceUploadMeasure: "/api/instance/upload/measure",
   libraryAnalysis: "/api/library/analysis",
   libraryAnalysisOf: (path: string) => `/api/library/analysis?path=${encodeURIComponent(path)}`,
 } as const;
@@ -178,10 +180,31 @@ export type ActiveRoomSummary = {
   createdAtMs: number;
 };
 
+export type UploadBudgetSpec = {
+  effectiveMbps: number;
+  source: "declared" | "measured";
+  declaredMbps: number;
+  measuredMbps: number | null;
+  measuredAtMs: number | null;
+  overrideMbps: number | null;
+};
+
+export type SetUploadOverrideRequest = { mbps: number | null };
+export type RecordUploadMeasurementRequest = { mbps: number; measuredAtMs: number | null };
+
+export type BudgetDegradeSpec = {
+  degrade: boolean;
+  action: "degradeThenSkip" | "useLighterVariant" | "none";
+  reason: "serverLoad" | "";
+  message: string;
+};
+
 export type InstanceOverview = {
   adminPasswordConfigured: boolean;
   ceiling: QualityCeilingSpec;
   usage: InstanceUsageSpec;
+  uploadBudget: UploadBudgetSpec;
+  budgetDegrade: BudgetDegradeSpec;
   authPolicy: AdminAuthPolicySpec;
   rooms: ActiveRoomSummary[];
 };

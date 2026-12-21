@@ -16,6 +16,8 @@ import {
   type CreateRoomRequest,
   type CreateRoomResponse,
   type InstanceOverview,
+  type RecordUploadMeasurementRequest,
+  type SetUploadOverrideRequest,
 } from "~/lib/contracts";
 import type { CreateRoomFormInput, RoomLobbyState } from "~/modules/room/room.types";
 
@@ -27,6 +29,8 @@ export function useRoomLobby(now: () => number = Date.now): {
   refreshOverview: () => Promise<void>;
   submitCreateRoom: (input: CreateRoomFormInput) => Promise<void>;
   forgetAdminAccess: () => void;
+  setUploadOverrideMbps: (mbps: number | null) => Promise<boolean>;
+  recordUploadMeasurement: (mbps: number) => Promise<boolean>;
   downloadTimeline: (roomId: string) => Promise<void>;
 } {
   const { message } = App.useApp();
@@ -106,6 +110,47 @@ export function useRoomLobby(now: () => number = Date.now): {
     setState((prev) => ({ ...prev, rememberedAdmin: null }));
     message.info("Đã xoá quyền admin đã nhớ khỏi trình duyệt.");
   }, [message]);
+
+  // Upload on-demand: admin khai/ghi đè, hoặc nạp kết quả đo từ scripts/upload-probe.mjs. Không phát traffic nền.
+  const postUploadBudget = useCallback(
+    async (path: string, body: SetUploadOverrideRequest | RecordUploadMeasurementRequest) => {
+      const session = loadRememberedAdminSession(now());
+      if (!session) {
+        message.warning("Cần quyền admin đã nhớ để đổi ngân sách upload.");
+        return false;
+      }
+      try {
+        const response = await fetch(path, {
+          method: path === api.instanceUpload ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json", [ADMIN_TOKEN_HEADER]: session.token },
+          body: JSON.stringify(body),
+        });
+        if (!response.ok) {
+          const error = (await response.json().catch(() => null)) as ApiErrorResponse | null;
+          message.error(error?.message ?? `Không lưu được upload (HTTP ${response.status}).`);
+          return false;
+        }
+        const overview = (await response.json()) as InstanceOverview;
+        setState((prev) => ({ ...prev, overview }));
+        message.success("Đã cập nhật ngân sách upload của instance.");
+        return true;
+      } catch (error) {
+        message.error(error instanceof Error ? error.message : String(error));
+        return false;
+      }
+    },
+    [message, now],
+  );
+
+  const setUploadOverrideMbps = useCallback(
+    (mbps: number | null) => postUploadBudget(api.instanceUpload, { mbps }),
+    [postUploadBudget],
+  );
+
+  const recordUploadMeasurement = useCallback(
+    (mbps: number) => postUploadBudget(api.instanceUploadMeasure, { mbps, measuredAtMs: null }),
+    [postUploadBudget],
+  );
 
   // Timeline Skew và sự kiện của Room (NDJSON, #20) cho scripts/skew-report.mjs; chỉ admin.
   const downloadTimeline = useCallback(
@@ -224,6 +269,8 @@ export function useRoomLobby(now: () => number = Date.now): {
     refreshOverview,
     submitCreateRoom,
     forgetAdminAccess,
+    setUploadOverrideMbps,
+    recordUploadMeasurement,
     downloadTimeline,
   };
 }

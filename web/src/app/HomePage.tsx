@@ -11,8 +11,17 @@ import { ServiceStatusCard } from "~/modules/status/components/ServiceStatusCard
 import { syncColors } from "~/shared/theme/tokens";
 
 export function HomePage() {
-  const { state, modalOpen, openCreateModal, closeCreateModal, submitCreateRoom, forgetAdminAccess, downloadTimeline } =
-    useRoomLobby();
+  const {
+    state,
+    modalOpen,
+    openCreateModal,
+    closeCreateModal,
+    submitCreateRoom,
+    forgetAdminAccess,
+    downloadTimeline,
+    setUploadOverrideMbps,
+    recordUploadMeasurement,
+  } = useRoomLobby();
   const [audioContext] = useState<AudioContext | null>(() =>
     typeof AudioContext === "undefined" ? null : new AudioContext(),
   );
@@ -53,6 +62,8 @@ export function HomePage() {
             onOpenCreate={openCreateModal}
             onForgetAdmin={forgetAdminAccess}
             onDownloadTimeline={(roomId) => void downloadTimeline(roomId)}
+            onSetUploadOverride={setUploadOverrideMbps}
+            onRecordUploadMeasurement={recordUploadMeasurement}
           />
           <Space wrap>
             <Button type="primary" size="large" onClick={openCreateModal}>
