@@ -217,7 +217,7 @@ public sealed class LibraryControllerTests(BekoAppFactory factory) : IClassFixtu
         using var response = await http.SendAsync(request, ct);
 
         response.EnsureSuccessStatusCode();
-        var listed = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)).RootElement;
+        var listed = JsonElement.Parse(await response.Content.ReadAsStringAsync(ct));
         Assert.Equal(1, listed.GetArrayLength());
         Assert.Equal("telecine", listed[0].GetProperty("fps").GetProperty("kind").GetString());
     }
