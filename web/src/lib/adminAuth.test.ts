@@ -4,9 +4,14 @@ import {
   ADMIN_SESSION_STORAGE_KEY,
   buildCeilingFpsOptions,
   buildCeilingHeightOptions,
+  buildInviteUrl,
   clearRememberedAdminSession,
+  extractInviteCodeFromInput,
   loadRememberedAdminSession,
+  loadSavedViewerIdentity,
+  loadViewerIdentity,
   saveRememberedAdminSession,
+  saveViewerIdentity,
   type StorageLike,
 } from "~/lib/adminAuth";
 import type { QualityCeilingSpec } from "~/lib/contracts";
@@ -64,5 +69,21 @@ describe("admin session storage & Quality Ceiling options", () => {
     const opt120 = fpsList.find((o) => o.value === 120);
     expect(opt120?.enabled).toBe(false);
     expect(opt120?.lockedReason).toContain("60 fps");
+  });
+
+  it("remembers viewer name and token across visits and parses invite links", () => {
+    const storage = createMemoryStorage();
+    expect(loadSavedViewerIdentity(storage)).toEqual({ viewerToken: null, displayName: null });
+    expect(loadViewerIdentity(storage)).toEqual({ viewerToken: null, displayName: "Host" });
+
+    saveViewerIdentity("token-viewer-1234567890", "  Lan  ", storage);
+    expect(loadSavedViewerIdentity(storage)).toEqual({
+      viewerToken: "token-viewer-1234567890",
+      displayName: "Lan",
+    });
+
+    expect(buildInviteUrl("abcXYZ_123", "http://localhost:5173/")).toBe("http://localhost:5173/rooms/abcXYZ_123");
+    expect(extractInviteCodeFromInput("http://localhost:5173/rooms/abcXYZ_123")).toBe("abcXYZ_123");
+    expect(extractInviteCodeFromInput("  abcXYZ_123  ")).toBe("abcXYZ_123");
   });
 });

@@ -1,6 +1,7 @@
-import { Alert, Button, Card, Descriptions, Flex, Space, Tag, Typography } from "antd";
+import { Alert, App, Button, Card, Descriptions, Flex, Space, Tag, Typography } from "antd";
 import { Link } from "react-router";
 
+import { buildInviteUrl } from "~/lib/adminAuth";
 import type { RoomLobbyState } from "~/modules/room/room.types";
 import { syncColors, tabularNums } from "~/shared/theme/tokens";
 
@@ -12,6 +13,8 @@ type InstanceRoomsCardProps = {
 };
 
 export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin, onDownloadTimeline }: InstanceRoomsCardProps) {
+  const { message } = App.useApp();
+
   if (state.loadingOverview) {
     return <Card size="small" loading title="Instance & Room" />;
   }
@@ -30,6 +33,15 @@ export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin, onDownlo
 
   const { overview, rememberedAdmin, lastCreatedRoom } = state;
 
+  const handleCopyInviteUrl = async (inviteCode: string) => {
+    try {
+      await navigator.clipboard.writeText(buildInviteUrl(inviteCode));
+      void message.success("Đã copy link mời Room.");
+    } catch {
+      void message.error("Không copy được link mời.");
+    }
+  };
+
   return (
     <Flex vertical gap="small">
       {lastCreatedRoom && (
@@ -39,14 +51,21 @@ export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin, onDownlo
           data-testid="created-room-banner"
           title={`Đã tạo ${lastCreatedRoom.room.name} · Host: ${lastCreatedRoom.room.hostDisplayName}`}
           description={
-            <Space vertical size={2}>
-              <Typography.Text>
-                Mã mời Room:{" "}
-                <Typography.Text code copyable data-testid="created-invite-code">
-                  {lastCreatedRoom.room.inviteCode}
-                </Typography.Text>{" "}
-                · <Link to={`/rooms/${lastCreatedRoom.room.inviteCode}`}>Vào Room</Link>
-              </Typography.Text>
+            <Space vertical size={4}>
+              <Space wrap size="small">
+                <Typography.Text>Link mời:</Typography.Text>
+                <Typography.Text code data-testid="created-invite-code">
+                  {buildInviteUrl(lastCreatedRoom.room.inviteCode)}
+                </Typography.Text>
+                <Button
+                  size="small"
+                  onClick={() => void handleCopyInviteUrl(lastCreatedRoom.room.inviteCode)}
+                  data-testid="home-copy-invite-btn"
+                >
+                  Copy link
+                </Button>
+                <Link to={`/rooms/${lastCreatedRoom.room.inviteCode}`}>Vào Room</Link>
+              </Space>
               <Typography.Text type="secondary" style={tabularNums}>
                 Trần Room: {lastCreatedRoom.room.ceiling.maxHeight}p · {lastCreatedRoom.room.ceiling.maxFps} fps · giữ
                 chỗ {lastCreatedRoom.room.ceiling.reservedUploadMbps} Mbit/s

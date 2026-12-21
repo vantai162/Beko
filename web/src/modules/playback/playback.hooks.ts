@@ -2,14 +2,17 @@ import { HubConnectionBuilder, type HubConnection } from "@microsoft/signalr";
 import { App } from "antd";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
-import { loadViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
+import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
 import { startDriftTicker } from "~/lib/away/driftTicker";
 import { clockReport, clockSample, nextPingDelayMs, type ClockSample } from "~/lib/clock";
 import {
+  api,
   roomHub,
   type Anchor,
   type ClockPong,
+  type InviteChange,
   type PlaybackCommand,
+  type RoomInfo,
   type RoomSnapshot,
   type RoomViewer,
   type PlaybackControl,
@@ -20,6 +23,7 @@ import {
   WAIT_FOR_ALL_ISSUER,
   type ViewerState,
 } from "~/lib/contracts";
+import { probeViewerCapabilities } from "~/lib/playback/capability";
 import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/skew/frameSampler";
 import { createFrameTimingBatcher, FRAME_TIMING_BATCH_MS, viewerStateEvent } from "~/lib/skew/telemetry";
 import { positionAtMs } from "~/lib/sync/anchor";
@@ -30,10 +34,12 @@ import { DEFAULT_WAIT_TIMEOUT_MS, IDLE_WAIT, waitSecondsLeft } from "~/lib/sync/
 import { CLIENT_PLAYBACK_ZONES, ZONE_TICK_MS, type SyncZone } from "~/lib/sync/zones";
 import type {
   ClockStatus,
+  InviteLookupState,
   JoiningStatus,
   LastCommand,
   PlaybackConnection,
   PlaybackSync,
+  ViewerCapabilitiesState,
 } from "~/modules/playback/playback.types";
 
 // Đơn điệu, không nhảy khi hệ điều hành chỉnh giờ (W3C High Resolution Time).
@@ -61,12 +67,74 @@ const JOIN_POLL_MS = 50;
 // Tới khi vào Room và biết policy thật: mặc định của Media File (sync-policy.md mục 5).
 const DEFAULT_SYNC_POLICY: SyncPolicy = "waitForAll";
 
+export function useRoomInviteLookup(inviteCode: string): InviteLookupState {
+  const [lookup, setLookup] = useState<InviteLookupState>({ kind: "checking" });
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      if (!inviteCode.trim()) {
+        if (!cancelled) {
+          setLookup({ kind: "notFound" });
+        }
+        return;
+      }
+      try {
+        const res = await fetch(api.roomByInvite(inviteCode));
+        if (res.status === 404) {
+          if (!cancelled) {
+            setLookup({ kind: "notFound" });
+          }
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(`Coordinator trả HTTP ${res.status}`);
+        }
+        const room = (await res.json()) as RoomInfo;
+        if (!cancelled) {
+          setLookup({ kind: "valid", room });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setLookup({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [inviteCode]);
+
+  return lookup;
+}
+
+// Dò khả năng phát của thiết bị Viewer trước khi phát (#61, user-journey.md mục 10).
+export function useViewerCapabilities(): ViewerCapabilitiesState {
+  const [capabilities, setCapabilities] = useState<ViewerCapabilitiesState>({ kind: "probing" });
+
+  useEffect(() => {
+    let cancelled = false;
+    void probeViewerCapabilities().then((report) => {
+      if (!cancelled) {
+        setCapabilities({ kind: "ready", report });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return capabilities;
+}
+
 // Lệnh play/pause/seek hẹn giờ theo đồng hồ server (#8), Skew telemetry (#20), Joining (#13) và Drift Correction với ba
 // vùng In sync / Correcting / Lagging (#9): mỗi frame đo lệch so với Room rồi nhích rate hoặc seek; vùng tính trên ticker
 // của Worker (tab ẩn vẫn chạy), báo lên coordinator khi đổi, cả phòng thấy qua RoomViewers.
 export function usePlaybackSync(
   inviteCode: string,
-  displayName: string,
+  displayName: string | null,
+  enabled: boolean,
   videoRef: RefObject<HTMLVideoElement | null>,
 ): PlaybackSync {
   const [connection, setConnection] = useState<PlaybackConnection>({ kind: "connecting" });
@@ -77,6 +145,7 @@ export function usePlaybackSync(
   const [viewers, setViewers] = useState<RoomViewer[]>([]);
   const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>(DEFAULT_SYNC_POLICY);
   const [syncPolicyChange, setSyncPolicyChange] = useState<SyncPolicyChange | null>(null);
+  const [inviteChange, setInviteChange] = useState<InviteChange | null>(null);
   const [wait, setWait] = useState<RoomWait>(IDLE_WAIT);
   const [waitTimeoutMs, setWaitTimeoutMs] = useState(DEFAULT_WAIT_TIMEOUT_MS);
   const [waitTimeoutChange, setWaitTimeoutChange] = useState<WaitTimeoutChange | null>(null);
@@ -92,12 +161,16 @@ export function usePlaybackSync(
   const onFrameRef = useRef<((frame: RawFrame) => void) | null>(null);
 
   useEffect(() => {
+    if (!enabled || !displayName) {
+      return undefined;
+    }
+
     let stopped = false;
     const hub = new HubConnectionBuilder().withUrl(roomHub.path).withAutomaticReconnect().build();
     hubRef.current = hub;
     const samples: ClockSample[] = [];
     const commandClock: CommandClock = { serverNowMs: () => localNowMs() + offsetRef.current, sleep };
-    let viewerToken = loadViewerIdentity().viewerToken;
+    let viewerToken = loadSavedViewerIdentity().viewerToken;
     let joined = false;
     const drift = createDriftController(
       driftCorrectionFor(DEFAULT_SYNC_POLICY),
@@ -245,7 +318,7 @@ export function usePlaybackSync(
     // Token trình duyệt giữ tên và vai trò khi vào lại (sync-policy.md mục 16).
     const join = async () => {
       const room = await hub.invoke<RoomSnapshot>(roomHub.joinRoom, inviteCode, displayName, viewerToken);
-      if (room.viewerToken !== viewerToken) {
+      if (room.viewerToken !== viewerToken || !viewerToken) {
         viewerToken = room.viewerToken;
         saveViewerIdentity(room.viewerToken, displayName);
       }
@@ -356,6 +429,11 @@ export function usePlaybackSync(
         setViewers(list);
       }
     });
+    hub.on(roomHub.inviteChanged, (change: InviteChange) => {
+      if (!stopped) {
+        setInviteChange(change);
+      }
+    });
     // Mất mạng: video trên máy vẫn chạy theo mốc cũ nên không che; vào lại đi qua Joining.
     hub.onreconnecting(() => {
       joined = false;
@@ -398,7 +476,7 @@ export function usePlaybackSync(
       document.removeEventListener("visibilitychange", reportVisibility);
       void hub.stop();
     };
-  }, [inviteCode, displayName, videoRef]);
+  }, [inviteCode, displayName, enabled, videoRef]);
 
   useEffect(() => () => stopSamplerRef.current?.(), []);
 
@@ -415,6 +493,12 @@ export function usePlaybackSync(
     (timeoutMs: number) => hubRef.current?.invoke(roomHub.setWaitTimeout, timeoutMs) ?? Promise.resolve(),
     [],
   );
+  const rotateInviteLink = useCallback(async () => {
+    if (!hubRef.current) {
+      throw new Error("Chưa kết nối tới Room.");
+    }
+    return hubRef.current.invoke<string>(roomHub.rotateInvite);
+  }, []);
   const serverNowMs = useCallback(() => localNowMs() + offsetRef.current, []);
 
   // Video có frame đầu: lấy mẫu cho Skew telemetry. Đổi sang file khác sau khi đã vào thì đi lại Joining.
@@ -437,15 +521,17 @@ export function usePlaybackSync(
     }
   }, [videoRef]);
 
+  const ready = enabled && displayName !== null;
   return {
-    connection,
-    joining,
+    connection: ready ? connection : { kind: "idle" },
+    joining: ready ? joining : null,
     clock,
     lastCommand,
     zone,
     viewers,
     syncPolicy,
     syncPolicyChange,
+    inviteChange,
     wait,
     waitTimeoutMs,
     waitTimeoutChange,
@@ -457,6 +543,7 @@ export function usePlaybackSync(
     forceRun,
     withdrawFromWait,
     changeWaitTimeout,
+    rotateInviteLink,
     serverNowMs,
     onVideoLoaded,
   };
@@ -530,6 +617,16 @@ export function useSyncPolicyNotice(change: SyncPolicyChange | null) {
   useEffect(() => {
     if (change) {
       void message.info(`${change.changedBy} đổi Sync Policy sang ${syncPolicyName(change.policy)}`);
+    }
+  }, [change, message]);
+}
+
+// Toast cho cả phòng khi Host đổi link mời mới (không ai bị bất ngờ, user-journey.md mục 2).
+export function useInviteNotice(change: InviteChange | null) {
+  const { message } = App.useApp();
+  useEffect(() => {
+    if (change) {
+      void message.info(`${change.changedBy} đã đổi link mời mới. Link cũ không còn hiệu lực.`);
     }
   }, [change, message]);
 }

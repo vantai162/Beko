@@ -38,6 +38,19 @@ public enum SyncPolicyResult
 
 public sealed record SyncPolicyOutcome(SyncPolicyResult Result, string? RoomId, SyncPolicyChange? Change, RoomUpdate? Update = null);
 
+public enum RotateInviteResult
+{
+    Changed,
+    NotHost,
+    NotFound,
+}
+
+public sealed record RotateInviteOutcome(
+    RotateInviteResult Result,
+    string? RoomId = null,
+    string? InviteCode = null,
+    InviteChange? Change = null);
+
 // Playhead và Viewer đang kết nối của mỗi Room, trong RAM (ADR 0001, 0002). Lưu xuống SQLite thuộc story persistence.
 public sealed partial class RoomPlaybackService(
     InstanceCoordinatorService rooms,
@@ -98,7 +111,7 @@ public sealed partial class RoomPlaybackService(
 
         var token = viewerToken?.Trim() is { Length: >= MinViewerTokenLength and <= MaxViewerTokenLength } given
             ? given
-            : Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+            : Convert.ToHexString(RandomNumberGenerator.GetBytes(RoomIdentity.ViewerTokenRandomBytes)).ToLowerInvariant();
         var isHost = rooms.IsHostToken(room.RoomId, token);
 
         lock (_gate)
@@ -114,12 +127,22 @@ public sealed partial class RoomPlaybackService(
             var rejoined = state.Members.TryGetValue(token, out var member);
             if (member is null)
             {
-                member = isHost
-                    ? new RoomMember(room.HostViewerId, room.HostDisplayName, IsHost: true)
-                    : new RoomMember(
+                if (isHost)
+                {
+                    member = new RoomMember(room.HostViewerId, room.HostDisplayName, IsHost: true);
+                }
+                else
+                {
+                    var existingNames = state.Members.Values
+                        .Select(m => m.DisplayName)
+                        .Append(room.HostDisplayName);
+                    var uniqueName = RoomIdentity.ResolveUniqueDisplayName(displayName, existingNames);
+                    member = new RoomMember(
                         $"v-{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}",
-                        string.IsNullOrWhiteSpace(displayName) ? "Viewer" : displayName.Trim(),
+                        uniqueName,
                         IsHost: false);
+                }
+
                 state.Members[token] = member;
             }
 
@@ -183,6 +206,31 @@ public sealed partial class RoomPlaybackService(
             var update = ApplyWaitLocked(
                 viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, NowMs()), resume: true, PlaybackIssuers.WaitForAll, null);
             return new SyncPolicyOutcome(SyncPolicyResult.Changed, viewer.RoomId, change, update);
+        }
+    }
+
+    // Chỉ Host đổi link mời: link cũ hết hiệu lực, mọi Viewer đang ở trong Room không bị ngắt kết nối (user-journey.md mục 9).
+    public RotateInviteOutcome RotateInvite(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out _) || !viewer.Member.IsHost)
+            {
+                return new RotateInviteOutcome(RotateInviteResult.NotHost);
+            }
+
+            var nextCode = rooms.RotateInviteCode(viewer.RoomId);
+            if (nextCode is null)
+            {
+                return new RotateInviteOutcome(RotateInviteResult.NotFound);
+            }
+
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, NowMs(), TelemetryKinds.InviteRotated, new { changedBy = viewer.ViewerId });
+            return new RotateInviteOutcome(
+                RotateInviteResult.Changed,
+                viewer.RoomId,
+                nextCode,
+                new InviteChange(viewer.Member.DisplayName));
         }
     }
 
