@@ -1,4 +1,5 @@
 import { Alert, Button, Card, Descriptions, Flex, Space, Tag, Typography } from "antd";
+import { Link } from "react-router";
 
 import type { RoomLobbyState } from "~/modules/room/room.types";
 import { syncColors, tabularNums } from "~/shared/theme/tokens";
@@ -7,9 +8,10 @@ type InstanceRoomsCardProps = {
   state: RoomLobbyState;
   onOpenCreate: () => void;
   onForgetAdmin: () => void;
+  onDownloadTimeline: (roomId: string) => void;
 };
 
-export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin }: InstanceRoomsCardProps) {
+export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin, onDownloadTimeline }: InstanceRoomsCardProps) {
   if (state.loadingOverview) {
     return <Card size="small" loading title="Instance & Room" />;
   }
@@ -42,7 +44,8 @@ export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin }: Instan
                 Mã mời Room:{" "}
                 <Typography.Text code copyable data-testid="created-invite-code">
                   {lastCreatedRoom.room.inviteCode}
-                </Typography.Text>
+                </Typography.Text>{" "}
+                · <Link to={`/rooms/${lastCreatedRoom.room.inviteCode}`}>Vào Room</Link>
               </Typography.Text>
               <Typography.Text type="secondary" style={tabularNums}>
                 Trần Room: {lastCreatedRoom.room.ceiling.maxHeight}p · {lastCreatedRoom.room.ceiling.maxFps} fps · giữ
@@ -118,6 +121,14 @@ export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin }: Instan
                     <Typography.Text type="secondary" style={tabularNums}>
                       {room.ceiling.maxHeight}p · {room.ceiling.maxFps} fps · {room.usedUploadMbps.toFixed(1)} Mbit/s
                     </Typography.Text>
+                    <Button
+                      size="small"
+                      disabled={!rememberedAdmin}
+                      title={rememberedAdmin ? undefined : "Cần quyền admin đã nhớ"}
+                      onClick={() => onDownloadTimeline(room.roomId)}
+                    >
+                      Tải timeline
+                    </Button>
                   </Flex>
                 </Card>
               ))}

@@ -14,6 +14,8 @@ appsettings.*.local.json
 appsettings.Development.json
 
 # .NET
+*.db
+*.db-journal
 bin/
 obj/
 *.user

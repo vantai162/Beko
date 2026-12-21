@@ -27,6 +27,7 @@ export function useRoomLobby(now: () => number = Date.now): {
   refreshOverview: () => Promise<void>;
   submitCreateRoom: (input: CreateRoomFormInput) => Promise<void>;
   forgetAdminAccess: () => void;
+  downloadTimeline: (roomId: string) => Promise<void>;
 } {
   const { message } = App.useApp();
   const [modalOpen, setModalOpen] = useState(false);
@@ -106,6 +107,29 @@ export function useRoomLobby(now: () => number = Date.now): {
     message.info("Đã xoá quyền admin đã nhớ khỏi trình duyệt.");
   }, [message]);
 
+  // Timeline Skew và sự kiện của Room (NDJSON, #20) cho scripts/skew-report.mjs; chỉ admin.
+  const downloadTimeline = useCallback(
+    async (roomId: string) => {
+      const session = loadRememberedAdminSession(now());
+      if (!session) {
+        message.warning("Cần quyền admin đã nhớ để tải timeline.");
+        return;
+      }
+      const response = await fetch(api.roomTelemetry(roomId), { headers: { [ADMIN_TOKEN_HEADER]: session.token } });
+      if (!response.ok) {
+        message.error(`Không tải được timeline: HTTP ${response.status}`);
+        return;
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `beko-telemetry-${roomId}.ndjson`;
+      link.click();
+      URL.revokeObjectURL(url);
+    },
+    [message, now],
+  );
+
   const submitCreateRoom = useCallback(
     async (input: CreateRoomFormInput) => {
       setState((prev) => ({ ...prev, creating: true, createError: null }));
@@ -122,6 +146,7 @@ export function useRoomLobby(now: () => number = Date.now): {
         maxHeight: input.maxHeight,
         maxFps: input.maxFps,
         reservedUploadMbps: input.reservedUploadMbps,
+        waitTimeoutMs: input.waitTimeoutMs,
       };
 
       try {
@@ -199,5 +224,6 @@ export function useRoomLobby(now: () => number = Date.now): {
     refreshOverview,
     submitCreateRoom,
     forgetAdminAccess,
+    downloadTimeline,
   };
 }

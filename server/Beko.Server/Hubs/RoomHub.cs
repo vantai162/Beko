@@ -1,13 +1,134 @@
 using Beko.Server.Contracts;
+using Beko.Server.Domain;
+using Beko.Server.Services;
 using Microsoft.AspNetCore.SignalR;
 
 namespace Beko.Server.Hubs;
 
-public sealed class RoomHub(TimeProvider clock) : Hub
+public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : Hub
 {
-    public ClockPong ClockPing(long clientSendMs)
+    public ClockPong ClockPing(double clientSendMs)
     {
-        var receivedMs = clock.GetUtcNow().ToUnixTimeMilliseconds();
-        return new ClockPong(clientSendMs, receivedMs, clock.GetUtcNow().ToUnixTimeMilliseconds());
+        var receivedMs = EpochMs.Precise(clock.GetUtcNow());
+        return new ClockPong(clientSendMs, receivedMs, EpochMs.Precise(clock.GetUtcNow()));
+    }
+
+    public async Task<RoomSnapshot> JoinRoom(string inviteCode, string? displayName, string? viewerToken)
+    {
+        var snapshot = playback.Join(Context.ConnectionId, inviteCode, displayName, viewerToken)
+                       ?? throw new HubException("room_not_found");
+        await Groups.AddToGroupAsync(Context.ConnectionId, snapshot.RoomId);
+        await BroadcastViewers(snapshot.RoomId);
+        return snapshot;
+    }
+
+    public void ReportClock(ClockReport report) => playback.ReportClock(Context.ConnectionId, report);
+
+    public void ReportFrameTimings(FrameTiming[] batch) => playback.ReportFrameTimings(Context.ConnectionId, batch);
+
+    public async Task ReportViewerEvent(ViewerEventReport report)
+    {
+        var outcome = playback.ReportViewerEvent(Context.ConnectionId, report);
+        if (!outcome.Valid)
+        {
+            throw new HubException("invalid_viewer_event");
+        }
+
+        if (outcome.ChangedRoomId is { } roomId)
+        {
+            await BroadcastViewers(roomId);
+        }
+
+        await Broadcast(outcome.Update);
+    }
+
+    public async Task ForceRun()
+    {
+        var outcome = playback.ForceRun(Context.ConnectionId);
+        if (outcome.Result == WaitActionResult.NotAllowed)
+        {
+            throw new HubException("not_allowed");
+        }
+
+        await Broadcast(outcome.Update);
+    }
+
+    public Task WithdrawFromWait() => Broadcast(playback.WithdrawFromWait(Context.ConnectionId).Update);
+
+    public async Task SetWaitTimeout(long timeoutMs)
+    {
+        var outcome = playback.SetWaitTimeout(Context.ConnectionId, timeoutMs);
+        switch (outcome.Result)
+        {
+            case WaitTimeoutResult.Invalid:
+                throw new HubException("invalid_wait_timeout");
+            case WaitTimeoutResult.NotHost:
+                throw new HubException("not_host");
+            default:
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.WaitTimeoutChanged, outcome.Change);
+                break;
+        }
+    }
+
+    public async Task SetSyncPolicy(string policy)
+    {
+        var outcome = playback.SetSyncPolicy(Context.ConnectionId, policy);
+        switch (outcome.Result)
+        {
+            case SyncPolicyResult.Invalid:
+                throw new HubException("invalid_sync_policy");
+            case SyncPolicyResult.NotHost:
+                throw new HubException("not_host");
+            case SyncPolicyResult.Changed:
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.SyncPolicyChanged, outcome.Change);
+                await Broadcast(outcome.Update);
+                break;
+        }
+    }
+
+    public Task Play() => Broadcast(playback.Play(Context.ConnectionId));
+
+    public Task Pause() => Broadcast(playback.Pause(Context.ConnectionId));
+
+    public Task Seek(long positionMs) => Broadcast(playback.Seek(Context.ConnectionId, positionMs));
+
+    public override async Task OnDisconnectedAsync(Exception? exception)
+    {
+        if (playback.Leave(Context.ConnectionId) is { } roomId)
+        {
+            await BroadcastViewers(roomId);
+        }
+
+        await base.OnDisconnectedAsync(exception);
+    }
+
+    private Task BroadcastViewers(string roomId) =>
+        Clients.Group(roomId).SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(roomId));
+
+    // Người bấm cũng nhận lệnh qua cùng đường hẹn giờ với mọi người: Host không đi trước.
+    private Task Broadcast(RoomUpdate? update) => RoomBroadcast.SendAsync(Clients, update);
+}
+
+public static class RoomBroadcast
+{
+    // Lệnh trước, trạng thái đợt chờ sau: client thấy "đã hết chờ" khi lệnh chạy lại đã tới.
+    public static async Task SendAsync(IHubClients<IClientProxy> clients, RoomUpdate? update)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        if (update is null)
+        {
+            return;
+        }
+
+        var group = clients.Group(update.RoomId);
+        if (update.Command is { } command)
+        {
+            await group.SendAsync(RoomHubEvents.PlaybackCommand, command);
+        }
+
+        if (update.Wait is { } wait)
+        {
+            await group.SendAsync(RoomHubEvents.RoomWaitChanged, wait);
+        }
     }
 }

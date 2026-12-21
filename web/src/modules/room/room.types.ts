@@ -8,6 +8,7 @@ export type CreateRoomFormInput = {
   maxHeight: number;
   maxFps: number;
   reservedUploadMbps: number;
+  waitTimeoutMs: number;
 };
 
 export type RoomLobbyState = {

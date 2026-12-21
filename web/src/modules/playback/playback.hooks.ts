@@ -1,0 +1,535 @@
+import { HubConnectionBuilder, type HubConnection } from "@microsoft/signalr";
+import { App } from "antd";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+
+import { loadViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
+import { startDriftTicker } from "~/lib/away/driftTicker";
+import { clockReport, clockSample, nextPingDelayMs, type ClockSample } from "~/lib/clock";
+import {
+  roomHub,
+  type Anchor,
+  type ClockPong,
+  type PlaybackCommand,
+  type RoomSnapshot,
+  type RoomViewer,
+  type PlaybackControl,
+  type RoomWait,
+  type SyncPolicy,
+  type SyncPolicyChange,
+  type WaitTimeoutChange,
+  WAIT_FOR_ALL_ISSUER,
+  type ViewerState,
+} from "~/lib/contracts";
+import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/skew/frameSampler";
+import { createFrameTimingBatcher, FRAME_TIMING_BATCH_MS, viewerStateEvent } from "~/lib/skew/telemetry";
+import { positionAtMs } from "~/lib/sync/anchor";
+import { planCommand, runCommand, type CommandClock, type PlayoutTarget } from "~/lib/sync/commands";
+import { createDriftController, driftCorrectionFor } from "~/lib/sync/driftController";
+import { isClockReadyToJoin, JOIN_SEEK_LEAD_MS, runJoin, type JoinPhase } from "~/lib/sync/joining";
+import { DEFAULT_WAIT_TIMEOUT_MS, IDLE_WAIT, waitSecondsLeft } from "~/lib/sync/waitForAll";
+import { CLIENT_PLAYBACK_ZONES, ZONE_TICK_MS, type SyncZone } from "~/lib/sync/zones";
+import type {
+  ClockStatus,
+  JoiningStatus,
+  LastCommand,
+  PlaybackConnection,
+  PlaybackSync,
+} from "~/modules/playback/playback.types";
+
+// Đơn điệu, không nhảy khi hệ điều hành chỉnh giờ (W3C High Resolution Time).
+const localNowMs = () => performance.timeOrigin + performance.now();
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function videoTarget(video: HTMLVideoElement): PlayoutTarget {
+  return {
+    play: () => video.play(),
+    pause: () => video.pause(),
+    seekTo: (positionMs) =>
+      new Promise<void>((resolve) => {
+        video.addEventListener("seeked", () => resolve(), { once: true });
+        video.currentTime = positionMs / 1000;
+      }),
+    positionMs: () => video.currentTime * 1000,
+    advancing: () => !video.paused,
+  };
+}
+
+const isHidden = () => document.visibilityState === "hidden";
+const VIDEO_HAS_FRAME = 2; // HTMLMediaElement.HAVE_CURRENT_DATA
+const VIDEO_HAS_FUTURE_DATA = 3; // HTMLMediaElement.HAVE_FUTURE_DATA
+const JOIN_POLL_MS = 50;
+// Tới khi vào Room và biết policy thật: mặc định của Media File (sync-policy.md mục 5).
+const DEFAULT_SYNC_POLICY: SyncPolicy = "waitForAll";
+
+// Lệnh play/pause/seek hẹn giờ theo đồng hồ server (#8), Skew telemetry (#20), Joining (#13) và Drift Correction với ba
+// vùng In sync / Correcting / Lagging (#9): mỗi frame đo lệch so với Room rồi nhích rate hoặc seek; vùng tính trên ticker
+// của Worker (tab ẩn vẫn chạy), báo lên coordinator khi đổi, cả phòng thấy qua RoomViewers.
+export function usePlaybackSync(
+  inviteCode: string,
+  displayName: string,
+  videoRef: RefObject<HTMLVideoElement | null>,
+): PlaybackSync {
+  const [connection, setConnection] = useState<PlaybackConnection>({ kind: "connecting" });
+  const [joining, setJoining] = useState<JoiningStatus | null>({ phase: "connecting", hidden: true });
+  const [clock, setClock] = useState<ClockStatus | null>(null);
+  const [lastCommand, setLastCommand] = useState<LastCommand | null>(null);
+  const [zone, setZone] = useState<SyncZone>("inSync");
+  const [viewers, setViewers] = useState<RoomViewer[]>([]);
+  const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>(DEFAULT_SYNC_POLICY);
+  const [syncPolicyChange, setSyncPolicyChange] = useState<SyncPolicyChange | null>(null);
+  const [wait, setWait] = useState<RoomWait>(IDLE_WAIT);
+  const [waitTimeoutMs, setWaitTimeoutMs] = useState(DEFAULT_WAIT_TIMEOUT_MS);
+  const [waitTimeoutChange, setWaitTimeoutChange] = useState<WaitTimeoutChange | null>(null);
+  const [playbackControl, setPlaybackControl] = useState<PlaybackControl>("everyone");
+  const hubRef = useRef<HubConnection | null>(null);
+  const offsetRef = useRef(0);
+  const anchorRef = useRef<Anchor | null>(null);
+  const seqRef = useRef(0);
+  const batcherRef = useRef(createFrameTimingBatcher());
+  const stopSamplerRef = useRef<(() => void) | null>(null);
+  const requestMergeRef = useRef<((hidden: boolean) => void) | null>(null);
+  const mergingRef = useRef(false);
+  const onFrameRef = useRef<((frame: RawFrame) => void) | null>(null);
+
+  useEffect(() => {
+    let stopped = false;
+    const hub = new HubConnectionBuilder().withUrl(roomHub.path).withAutomaticReconnect().build();
+    hubRef.current = hub;
+    const samples: ClockSample[] = [];
+    const commandClock: CommandClock = { serverNowMs: () => localNowMs() + offsetRef.current, sleep };
+    let viewerToken = loadViewerIdentity().viewerToken;
+    let joined = false;
+    const drift = createDriftController(
+      driftCorrectionFor(DEFAULT_SYNC_POLICY),
+      CLIENT_PLAYBACK_ZONES,
+      commandClock.serverNowMs(),
+    );
+    // Đang seek hay chạy lệnh: frame không phản ánh vị trí Viewer giữ, không đo.
+    let busy = false;
+    let currentZone: SyncZone = "inSync";
+    let reportedState: ViewerState | null = null;
+    const settledState = (): ViewerState => (isHidden() ? "away" : currentZone);
+
+    const showPhase = (phase: JoinPhase | null, hidden: boolean) => {
+      if (!stopped) {
+        setJoining(phase ? { phase, hidden } : null);
+      }
+    };
+    const reportState = (state: ViewerState) => {
+      if (joined && state !== reportedState) {
+        reportedState = state;
+        hub
+          .invoke(roomHub.reportViewerEvent, viewerStateEvent(commandClock.serverNowMs(), state))
+          .catch(() => undefined);
+      }
+    };
+    const waitFor = async (ready: () => boolean) => {
+      while (!stopped && !ready()) {
+        await sleep(JOIN_POLL_MS);
+      }
+    };
+
+    const ping = async () => {
+      const sentMs = localNowMs();
+      const pong = await hub.invoke<ClockPong>(roomHub.clockPing, sentMs);
+      samples.push(clockSample({ ...pong, clientSendMs: sentMs }, localNowMs()));
+      const report = clockReport(samples)!;
+      offsetRef.current = report.offsetMs;
+      setClock({
+        offsetMs: report.offsetMs,
+        rttMs: report.rttMs,
+        errorBoundMs: report.rttMs / 2,
+        sampleCount: samples.length,
+      });
+      await hub.invoke(roomHub.reportClock, report);
+    };
+
+    const pingLoop = async () => {
+      while (!stopped) {
+        try {
+          await ping();
+        } catch {
+          // Mất kết nối: withAutomaticReconnect lo kết nối lại, vòng ping thử lại ở nhịp sau.
+        }
+        await sleep(nextPingDelayMs(samples.length));
+      }
+    };
+
+    // Joining: chờ clock đủ mẫu và video có frame, rồi nhập vào. seqBefore: vào lại mà Room không có lệnh mới thì video
+    // trên máy vẫn đang theo đúng mốc, không cần seek (tránh một cú nhảy hình).
+    const merge = async (hidden: boolean, seqBefore: number | null) => {
+      reportState("joining");
+      showPhase("clock", hidden);
+      await waitFor(() => isClockReadyToJoin(samples.length));
+      showPhase("waitingForFile", hidden);
+      await waitFor(() => (videoRef.current?.readyState ?? 0) >= VIDEO_HAS_FRAME);
+      const video = videoRef.current;
+      if (stopped || !video) {
+        return;
+      }
+      if (seqBefore !== seqRef.current) {
+        // play() bị trình duyệt từ chối (autoplay) thì vẫn hiện video; Drift Correction đưa về khi họ bấm vào trang.
+        await runJoin(videoTarget(video), commandClock, {
+          room: () => ({ anchor: anchorRef.current!, seq: seqRef.current }),
+          videoPlaying: () => !video.paused,
+          seekLeadMs: JOIN_SEEK_LEAD_MS,
+          onPhase: (phase) => showPhase(phase, hidden),
+        }).catch(() => undefined);
+      }
+      drift.restart(true);
+      showPhase(null, false);
+      reportState(settledState());
+    };
+
+    // Một lượt Joining mỗi lúc; yêu cầu tới giữa chừng (đổi file, vào lại) chạy thêm một lượt sau lượt đang chạy.
+    let mergeAgain: { hidden: boolean } | null = null;
+    const requestMerge = async (hidden: boolean, seqBefore: number | null = null) => {
+      if (mergingRef.current) {
+        mergeAgain = { hidden };
+        return;
+      }
+      mergingRef.current = true;
+      await merge(hidden, seqBefore);
+      while (mergeAgain && !stopped) {
+        const next: { hidden: boolean } = mergeAgain;
+        mergeAgain = null;
+        await merge(next.hidden, null);
+      }
+      mergingRef.current = false;
+    };
+    requestMergeRef.current = (hidden) => void requestMerge(hidden);
+
+    // Lệnh tới lúc đang Joining chỉ cập nhật mốc; runJoin tự lên kế hoạch lại theo mốc mới.
+    const onCommand = async (command: PlaybackCommand) => {
+      const previous = anchorRef.current;
+      if (command.seq <= seqRef.current || !previous) {
+        return;
+      }
+      seqRef.current = command.seq;
+      anchorRef.current = command.anchor;
+      const video = videoRef.current;
+      if (mergingRef.current || !video?.currentSrc) {
+        return;
+      }
+      // Lead của preroll học từ các lần seek trước (client-playback-sync.md câu hỏi mở 7).
+      const leadMs = drift.seekLeadMs();
+      const plan = planCommand(previous, command, leadMs);
+      if (command.kind === "seek") {
+        drift.recoverFromSeek(command.anchor.atServerMs);
+      }
+      busy = true;
+      video.playbackRate = 1;
+      const outcome = await runCommand(
+        plan,
+        videoTarget(video),
+        commandClock,
+        leadMs,
+        () => seqRef.current === command.seq,
+      )
+        .catch(() => null)
+        .finally(() => {
+          busy = false;
+        });
+      drift.restart(command.anchor.playing);
+      // null: play() bị trình duyệt từ chối (autoplay); Drift Correction đưa Viewer về khi họ bấm vào trang.
+      if (outcome && !("superseded" in outcome)) {
+        setLastCommand({
+          kind: command.kind,
+          issuedBy: command.issuedBy === WAIT_FOR_ALL_ISSUER ? "Wait for All (tự động)" : command.issuedBy,
+          leadMs: command.leadMs,
+          ...outcome,
+        });
+      }
+    };
+
+    // Token trình duyệt giữ tên và vai trò khi vào lại (sync-policy.md mục 16).
+    const join = async () => {
+      const room = await hub.invoke<RoomSnapshot>(roomHub.joinRoom, inviteCode, displayName, viewerToken);
+      if (room.viewerToken !== viewerToken) {
+        viewerToken = room.viewerToken;
+        saveViewerIdentity(room.viewerToken, displayName);
+      }
+      anchorRef.current = room.anchor;
+      seqRef.current = room.seq;
+      drift.setConfig(driftCorrectionFor(room.syncPolicy));
+      joined = true;
+      if (!stopped) {
+        setConnection({ kind: "joined", room });
+        setSyncPolicy(room.syncPolicy);
+        setWait(room.wait);
+        setWaitTimeoutMs(room.waitTimeoutMs);
+        setPlaybackControl(room.playbackControl);
+      }
+    };
+
+    const reportVisibility = () => {
+      if (!mergingRef.current) {
+        reportState(settledState());
+      }
+    };
+
+    // Sửa lệch lớn: seek tới vị trí Room tại lúc seek dự kiến xong (lead học dần, client-playback-sync.md).
+    const correctionSeek = async (video: HTMLVideoElement) => {
+      busy = true;
+      video.playbackRate = 1;
+      const anchor = anchorRef.current!;
+      await videoTarget(video)
+        .seekTo(positionAtMs(anchor, commandClock.serverNowMs() + drift.seekLeadMs()))
+        .finally(() => {
+          busy = false;
+        });
+      drift.restart(true);
+    };
+    onFrameRef.current = (frame) => {
+      const video = videoRef.current;
+      const anchor = anchorRef.current;
+      if (!video || !anchor || busy) {
+        return;
+      }
+      const correction = drift.frame({
+        mediaTimeMs: frame.mediaTimeMs,
+        shownAtMs: frame.presentedAtMs,
+        anchor,
+        measuring: joined && !mergingRef.current && !isHidden(),
+      });
+      if (correction?.kind === "seek") {
+        void correctionSeek(video);
+      } else if (correction && video.playbackRate !== correction.rate) {
+        video.playbackRate = correction.rate;
+      }
+    };
+    const ticker = startDriftTicker(
+      () => {
+        const video = videoRef.current;
+        const anchor = anchorRef.current;
+        if (!video || !anchor || stopped) {
+          return;
+        }
+        currentZone = drift.tick({
+          atMs: commandClock.serverNowMs(),
+          anchor,
+          measuring: joined && !mergingRef.current && !busy && !isHidden() && Boolean(video.currentSrc),
+          videoStopped: video.paused || video.readyState < VIDEO_HAS_FUTURE_DATA,
+          positionMs: video.currentTime * 1000,
+          buffered: video.readyState >= VIDEO_HAS_FUTURE_DATA && !video.seeking,
+        });
+        setZone(currentZone);
+        if (!mergingRef.current) {
+          reportState(settledState());
+        }
+      },
+      { intervalMs: ZONE_TICK_MS },
+    );
+
+    // Mẫu chỉ có nghĩa khi đã vào Room; mất kết nối thì bỏ lô đó (Skew cửa sổ đó thiếu một Viewer).
+    const flushFrameTimings = () => {
+      const batch = batcherRef.current.take();
+      if (joined && batch.length > 0) {
+        hub.invoke(roomHub.reportFrameTimings, batch).catch(() => undefined);
+      }
+    };
+    const flushTimer = setInterval(flushFrameTimings, FRAME_TIMING_BATCH_MS);
+    document.addEventListener("visibilitychange", reportVisibility);
+
+    hub.on(roomHub.playbackCommand, (command: PlaybackCommand) => void onCommand(command));
+    // Đổi giữa chừng áp dụng ngay và cả phòng được báo (sync-policy.md mục 5). Free: Drift Correction tắt, Skew vẫn đo.
+    hub.on(roomHub.syncPolicyChanged, (change: SyncPolicyChange) => {
+      drift.setConfig(driftCorrectionFor(change.policy));
+      if (!stopped) {
+        setSyncPolicy(change.policy);
+        setSyncPolicyChange(change);
+      }
+    });
+    hub.on(roomHub.roomWaitChanged, (next: RoomWait) => {
+      if (!stopped) {
+        setWait(next);
+      }
+    });
+    hub.on(roomHub.waitTimeoutChanged, (change: WaitTimeoutChange) => {
+      if (!stopped) {
+        setWaitTimeoutMs(change.timeoutMs);
+        setWaitTimeoutChange(change);
+      }
+    });
+    hub.on(roomHub.roomViewers, (list: RoomViewer[]) => {
+      if (!stopped) {
+        setViewers(list);
+      }
+    });
+    // Mất mạng: video trên máy vẫn chạy theo mốc cũ nên không che; vào lại đi qua Joining.
+    hub.onreconnecting(() => {
+      joined = false;
+      reportedState = null;
+      showPhase("reconnecting", false);
+    });
+    hub.onreconnected(async () => {
+      const seqBefore = seqRef.current;
+      try {
+        await join();
+        await requestMerge(false, seqBefore);
+      } catch (error) {
+        if (!stopped) {
+          setJoining(null);
+          setConnection({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    });
+    void (async () => {
+      try {
+        await hub.start();
+        await join();
+        void requestMerge(true);
+        await pingLoop();
+      } catch (error) {
+        if (!stopped) {
+          setJoining(null);
+          setConnection({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+        }
+      }
+    })();
+
+    return () => {
+      stopped = true;
+      hubRef.current = null;
+      requestMergeRef.current = null;
+      onFrameRef.current = null;
+      ticker.stop();
+      clearInterval(flushTimer);
+      document.removeEventListener("visibilitychange", reportVisibility);
+      void hub.stop();
+    };
+  }, [inviteCode, displayName, videoRef]);
+
+  useEffect(() => () => stopSamplerRef.current?.(), []);
+
+  const play = useCallback(() => void hubRef.current?.invoke(roomHub.play), []);
+  const pause = useCallback(() => void hubRef.current?.invoke(roomHub.pause), []);
+  const seek = useCallback((positionMs: number) => void hubRef.current?.invoke(roomHub.seek, positionMs), []);
+  const changeSyncPolicy = useCallback(
+    (policy: SyncPolicy) => hubRef.current?.invoke(roomHub.setSyncPolicy, policy) ?? Promise.resolve(),
+    [],
+  );
+  const forceRun = useCallback(() => hubRef.current?.invoke(roomHub.forceRun) ?? Promise.resolve(), []);
+  const withdrawFromWait = useCallback(() => hubRef.current?.invoke(roomHub.withdrawFromWait) ?? Promise.resolve(), []);
+  const changeWaitTimeout = useCallback(
+    (timeoutMs: number) => hubRef.current?.invoke(roomHub.setWaitTimeout, timeoutMs) ?? Promise.resolve(),
+    [],
+  );
+  const serverNowMs = useCallback(() => localNowMs() + offsetRef.current, []);
+
+  // Video có frame đầu: lấy mẫu cho Skew telemetry. Đổi sang file khác sau khi đã vào thì đi lại Joining.
+  const onVideoLoaded = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) {
+      return;
+    }
+    stopSamplerRef.current?.();
+    stopSamplerRef.current = startFrameSampler(
+      video,
+      (performanceMs) => performanceToEpochMs(performanceMs, offsetRef.current),
+      (frame) => {
+        batcherRef.current.offer({ mediaTimeMs: frame.mediaTimeMs, presentedAtMs: frame.presentedAtMs });
+        onFrameRef.current?.(frame);
+      },
+    );
+    if (!mergingRef.current) {
+      requestMergeRef.current?.(true);
+    }
+  }, [videoRef]);
+
+  return {
+    connection,
+    joining,
+    clock,
+    lastCommand,
+    zone,
+    viewers,
+    syncPolicy,
+    syncPolicyChange,
+    wait,
+    waitTimeoutMs,
+    waitTimeoutChange,
+    playbackControl,
+    play,
+    pause,
+    seek,
+    changeSyncPolicy,
+    forceRun,
+    withdrawFromWait,
+    changeWaitTimeout,
+    serverNowMs,
+    onVideoLoaded,
+  };
+}
+
+// Đếm ngược của màn chờ: vài lần mỗi giây là đủ cho số giây (AGENTS.md, State và hiệu năng).
+const WAIT_COUNTDOWN_REFRESH_MS = 250;
+
+export function useWaitCountdown(wait: RoomWait, serverNowMs: () => number): number {
+  const [secondsLeft, setSecondsLeft] = useState(() => waitSecondsLeft(wait, serverNowMs()));
+  useEffect(() => {
+    const refresh = () => setSecondsLeft(waitSecondsLeft(wait, serverNowMs()));
+    refresh();
+    if (!wait.active) {
+      return undefined;
+    }
+    const timer = setInterval(refresh, WAIT_COUNTDOWN_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [wait, serverNowMs]);
+  return secondsLeft;
+}
+
+const names = (ids: string[], viewers: RoomViewer[]) =>
+  ids.map((id) => viewers.find((v) => v.viewerId === id)?.displayName ?? "một người").join(", ");
+
+// Không ai bị bất ngờ: hết đợt chờ, có người rơi về Degrade then Skip, hay Host đổi thời gian chờ thì cả phòng được báo.
+export function useWaitNotices(
+  wait: RoomWait,
+  timeoutChange: WaitTimeoutChange | null,
+  selfViewerId: string | null,
+  viewers: RoomViewer[],
+) {
+  const { message } = App.useApp();
+  // Tên chỉ để hiện trong thông báo: đổi danh sách không được làm thông báo cũ hiện lại.
+  const viewersRef = useRef(viewers);
+  useEffect(() => {
+    viewersRef.current = viewers;
+  }, [viewers]);
+  useEffect(() => {
+    const fallen = wait.fallenBack.filter((id) => id !== selfViewerId);
+    if (selfViewerId !== null && wait.fallenBack.includes(selfViewerId)) {
+      void message.warning("Phòng không chờ bạn nữa: máy bạn sẽ tự nhảy tới vị trí của phòng để không bị spoil.", 8);
+    } else if (fallen.length > 0) {
+      void message.info(`Phòng chạy tiếp, không chờ ${names(fallen, viewersRef.current)} nữa.`);
+    }
+    if (wait.endReason === "forced" || wait.endReason === "withdrawn") {
+      const what = wait.endReason === "forced" ? "cho phòng chạy luôn" : "bảo phòng đừng chờ mình";
+      void message.info(`${wait.endedBy ?? "Ai đó"} ${what}.`);
+    }
+  }, [wait, selfViewerId, message]);
+  useEffect(() => {
+    if (timeoutChange) {
+      void message.info(
+        `${timeoutChange.changedBy} đặt thời gian chờ tối đa là ${timeoutChange.timeoutMs / 1000} giây.`,
+      );
+    }
+  }, [timeoutChange, message]);
+}
+
+const syncPolicyNames: Record<SyncPolicy, string> = {
+  waitForAll: "Wait for All",
+  degradeThenSkip: "Degrade then Skip",
+  free: "Free (không chống spoil)",
+};
+
+export const syncPolicyName = (policy: SyncPolicy) => syncPolicyNames[policy];
+
+// Toast cho cả phòng khi Host đổi Sync Policy (sync-policy.md, Gợi ý cho team).
+export function useSyncPolicyNotice(change: SyncPolicyChange | null) {
+  const { message } = App.useApp();
+  useEffect(() => {
+    if (change) {
+      void message.info(`${change.changedBy} đổi Sync Policy sang ${syncPolicyName(change.policy)}`);
+    }
+  }, [change, message]);
+}

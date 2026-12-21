@@ -10,6 +10,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /out .
 ENV ASPNETCORE_HTTP_PORTS=5080
+ENV BEKO_DB_PATH=/data/beko.db
 # Volume chứa beko.db (docs/adr/0002-sqlite-for-coordinator-state.md); volume mới nhận quyền của thư mục này.
 RUN mkdir /data && chown $APP_UID /data
 EXPOSE 5080

@@ -2,6 +2,7 @@ import { BrowserRouter, Route, Routes } from "react-router";
 
 import { AppProviders } from "~/app/AppProviders";
 import { HomePage } from "~/app/HomePage";
+import { RoomPlaybackPage } from "~/modules/playback/components/RoomPlaybackPage";
 import { AwayPlayerWorkspace } from "~/modules/player/components/AwayPlayerWorkspace";
 
 export function App() {
@@ -11,6 +12,7 @@ export function App() {
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/away" element={<AwayPlayerWorkspace />} />
+          <Route path="/rooms/:inviteCode" element={<RoomPlaybackPage />} />
         </Routes>
       </BrowserRouter>
     </AppProviders>

@@ -126,6 +126,11 @@ _Avoid_: Sync mode, catch-up mode
 Sync Policy where the whole Room slows or pauses until a Lagging Viewer catches up, for at most a set time; after that
 the Room moves on and that Viewer alone falls back to Degrade then Skip.
 
+**Wait**:
+One episode of Wait for All: the Room is paused for one or more Lagging Viewers until they are In sync again, they
+withdraw themselves, someone allowed by Playback Control forces the Room on, or the deadline set when it began passes.
+_Avoid_: Buffering pause, hold
+
 **Degrade then Skip**:
 Sync Policy where a Lagging Viewer first drops to lower quality, then jumps forward; the Room never waits for them.
 
@@ -143,6 +148,15 @@ _Avoid_: Resync, catch-up
 
 **Playback Control**:
 Room setting for who may play, pause, seek and change the Source: Host Only or Everyone.
+
+**In sync**:
+The state of a Viewer whose own playhead is close enough to the Room's that no correction they could notice is needed.
+_Avoid_: Synced, aligned
+
+**Correcting**:
+The state of a Viewer whose playhead has drifted out of In sync and whom Drift Correction is pulling back. Becomes Lagging
+if it takes too long.
+_Avoid_: Resyncing, catching up
 
 **Lagging Viewer**:
 A Viewer who has stalled, or whose Skew stays beyond tolerance even after Drift Correction. The Room's Sync Policy

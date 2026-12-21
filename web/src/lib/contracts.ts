@@ -5,6 +5,8 @@ export const api = {
   instance: "/api/instance",
   adminSession: "/api/admin/session",
   rooms: "/api/rooms",
+  roomSkew: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/skew`,
+  roomTelemetry: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/telemetry`,
 } as const;
 
 export const ADMIN_TOKEN_HEADER = "X-Beko-Admin-Token";
@@ -12,6 +14,22 @@ export const ADMIN_TOKEN_HEADER = "X-Beko-Admin-Token";
 export const roomHub = {
   path: "/hubs/room",
   clockPing: "ClockPing",
+  joinRoom: "JoinRoom",
+  reportClock: "ReportClock",
+  play: "Play",
+  pause: "Pause",
+  seek: "Seek",
+  reportFrameTimings: "ReportFrameTimings",
+  reportViewerEvent: "ReportViewerEvent",
+  playbackCommand: "PlaybackCommand",
+  roomViewers: "RoomViewers",
+  setSyncPolicy: "SetSyncPolicy",
+  syncPolicyChanged: "SyncPolicyChanged",
+  forceRun: "ForceRun",
+  withdrawFromWait: "WithdrawFromWait",
+  setWaitTimeout: "SetWaitTimeout",
+  roomWaitChanged: "RoomWaitChanged",
+  waitTimeoutChanged: "WaitTimeoutChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -22,7 +40,102 @@ export type CoordinatorHealth = {
   mediaError: string | null;
 };
 
+// Số thực ms (giữ phần lẻ ms của server).
 export type ClockPong = { clientSendMs: number; serverReceiveMs: number; serverSendMs: number };
+
+// Mốc playhead (ADR 0001): vị trí lúc t = positionMs + (t − atServerMs) khi playing.
+export type Anchor = { positionMs: number; atServerMs: number; playing: boolean };
+
+export type PlaybackCommandKind = "play" | "pause" | "seek";
+
+// issuedBy của lệnh coordinator tự phát khi dừng/chạy vì đợt chờ của Wait for All (#10).
+export const WAIT_FOR_ALL_ISSUER = "waitForAll";
+
+// seq tăng dần trong một Room: bỏ lệnh cũ tới sau lệnh mới. issuedBy: ViewerId người bấm, hoặc WAIT_FOR_ALL_ISSUER.
+export type PlaybackCommand = {
+  kind: PlaybackCommandKind;
+  anchor: Anchor;
+  issuedBy: string;
+  seq: number;
+  leadMs: number;
+};
+
+// JoinRoom(inviteCode, displayName, viewerToken). viewerToken: danh tính của trình duyệt, gửi lại khi vào lại để giữ tên và
+// vai trò (sync-policy.md mục 16); rejoined: Viewer này đã ở trong Room trước đó, không phải người mới.
+export type RoomSnapshot = {
+  roomId: string;
+  name: string;
+  anchor: Anchor;
+  seq: number;
+  viewerId: string;
+  displayName: string;
+  isHost: boolean;
+  rejoined: boolean;
+  viewerToken: string;
+  syncPolicy: SyncPolicy;
+  waitTimeoutMs: number;
+  playbackControl: PlaybackControl;
+  wait: RoomWait;
+};
+
+// Playback Control (CONTEXT.md); chọn được ở #37, tới lúc đó luôn everyone.
+export type PlaybackControl = "everyone" | "hostOnly";
+
+export type WaitedViewer = { viewerId: string; displayName: string; online: boolean };
+
+export type WaitEndReason = "ready" | "timeout" | "forced" | "withdrawn" | "cancelled";
+
+// RoomWaitChanged: đợt chờ của Wait for All (#10, sync-policy.md mục 19). Hết đợt thì active = false kèm endReason;
+// fallenBack: Viewer vừa rơi về Degrade then Skip, phòng thôi chờ họ.
+export type RoomWait = {
+  active: boolean;
+  deadlineAtServerMs: number | null;
+  waiting: WaitedViewer[];
+  endReason: WaitEndReason | null;
+  endedBy: string | null;
+  fallenBack: string[];
+};
+
+export type WaitTimeoutChange = { timeoutMs: number; changedBy: string };
+
+// Sync Policy của Room (CONTEXT.md). Free không chống spoil: chỉ để đo đối chứng (sync-policy.md mục 3).
+export type SyncPolicy = "waitForAll" | "degradeThenSkip" | "free";
+
+// SyncPolicyChanged: gửi cho cả Room khi Host đổi Sync Policy; changedBy là tên hiển thị.
+export type SyncPolicyChange = { policy: SyncPolicy; changedBy: string };
+
+// Một mẫu thời điểm frame lên màn hình (rVFC), giờ server; gửi theo lô (docs/research/skew-measurement.md, phương án B).
+export type FrameTiming = { mediaTimeMs: number; presentedAtMs: number };
+
+export type ViewerState = "inSync" | "correcting" | "lagging" | "joining" | "away";
+
+// RoomViewers: danh sách Viewer cho cả phòng thấy (sync-policy.md mục 18); online = false khi mất kết nối.
+export type RoomViewer = {
+  viewerId: string;
+  displayName: string;
+  isHost: boolean;
+  state: ViewerState;
+  online: boolean;
+};
+export type VariantChangeReason = "viewer" | "auto" | "degrade";
+
+export type ViewerEventReport =
+  | { kind: "stateChanged"; atServerMs: number; state: ViewerState; variantId: null; reason: null }
+  | { kind: "variantChanged"; atServerMs: number; state: null; variantId: string; reason: VariantChangeReason };
+
+// Phân bố |trung bình cửa sổ| của cặp Viewer xấu nhất.
+export type RoomSkewSummary = {
+  roomId: string;
+  windowMs: number;
+  windows: number;
+  worstPairP50Ms: number | null;
+  worstPairP99Ms: number | null;
+  worstPairMaxMs: number | null;
+  lastWorstPair: string | null;
+  lastWorstPairMs: number | null;
+};
+
+export type ClockReport = { offsetMs: number; rttMs: number; maxRttMs: number; sampleCount: number };
 
 export type QualityCeilingSpec = {
   maxHeight: number;
@@ -86,6 +199,7 @@ export type CreateRoomRequest = {
   maxHeight: number | null;
   maxFps: number | null;
   reservedUploadMbps: number | null;
+  waitTimeoutMs: number | null;
 };
 
 export type RoomInfo = {
@@ -98,6 +212,7 @@ export type RoomInfo = {
   usedUploadMbps: number;
   usedEncodeSlots: number;
   createdAtMs: number;
+  waitTimeoutMs: number;
 };
 
 export type AdminSessionTicket = {

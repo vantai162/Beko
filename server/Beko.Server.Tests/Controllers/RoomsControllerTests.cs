@@ -13,7 +13,7 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Beko.Server.Tests.Controllers;
 
-public sealed class RoomsControllerTests(WebApplicationFactory<Program> factory) : IClassFixture<WebApplicationFactory<Program>>
+public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture<BekoAppFactory>
 {
     private WebApplicationFactory<Program> CreateConfiguredFactory(
         FakeTimeProvider? clock = null,
@@ -48,6 +48,34 @@ public sealed class RoomsControllerTests(WebApplicationFactory<Program> factory)
                 });
             }
         });
+    }
+
+    [Fact]
+    public async Task HostSetsTheWaitTimeoutWhenCreatingTheRoomWithinBounds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var configuredFactory = CreateConfiguredFactory();
+        using var client = configuredFactory.CreateClient();
+
+        var tooShort = await client.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null, WaitForAllRules.MinTimeoutMs - 1),
+            ct);
+        var ok = await client.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null, 30_000),
+            ct);
+        var standard = await client.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null),
+            ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, tooShort.StatusCode);
+        Assert.Equal("invalid_wait_timeout", (await tooShort.Content.ReadFromJsonAsync<ApiErrorResponse>(ct))!.Code);
+        Assert.Equal(30_000, (await ok.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!.Room.WaitTimeoutMs);
+        Assert.Equal(
+            WaitForAllRules.DefaultTimeoutMs,
+            (await standard.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!.Room.WaitTimeoutMs);
     }
 
     [Fact]
