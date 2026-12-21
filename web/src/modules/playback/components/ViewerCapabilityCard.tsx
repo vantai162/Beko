@@ -22,11 +22,22 @@ export function ViewerCapabilityCard({ model }: ViewerCapabilityCardProps) {
             <Space size="small" wrap>
               <Typography.Text strong>{track.label}</Typography.Text>
               <Tag color={track.degraded ? "warning" : "success"}>{track.methodLabel}</Tag>
+              {track.hdr.sourceHdr !== "sdr" && (
+                <Tag color={track.hdr.mode === "server" ? "warning" : "processing"}>{track.hdr.label}</Tag>
+              )}
               <Typography.Text type="secondary" code>
                 {track.mime}
               </Typography.Text>
             </Space>
             <Typography.Text type="secondary">{track.reason}</Typography.Text>
+            {track.hdr.sourceHdr !== "sdr" && (
+              <Typography.Text type="secondary">
+                {track.hdr.reason}
+                {track.hdr.serverOption?.lockedReason
+                  ? ` (Tuỳ chọn Server tone-mapping đang khoá: ${track.hdr.serverOption.lockedReason})`
+                  : ""}
+              </Typography.Text>
+            )}
           </Flex>
         ))}
       </Flex>

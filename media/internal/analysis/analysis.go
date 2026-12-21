@@ -15,14 +15,22 @@ const (
 	FpsVfrOutlierTolerance = 0.10
 	// FpsVfrMinFraction: tỉ lệ khoảng PTS lệch quá tolerance để coi là VFR thật (đo được 50% ở file VFR, 0% ở CFR).
 	FpsVfrMinFraction = 0.05
-	// FpsTelecineFieldRatio: tỉ lệ frame có field lặp để coi là telecine (đo 79% ở file telecine, 0% ở progressive).
+	// FpsTelecineFieldRatio: tỉ lệ frame có field lặp từ idet để nghi ngờ telecine hoặc interlaced thật (đo 79% ở telecine, 100% ở 29.97i/25i, 0% ở progressive).
 	FpsTelecineFieldRatio = 0.50
+	// FpsPullupMinRemovedRatio: tỉ lệ frame bị pullup bỏ để xác nhận 2:3 pulldown (telecine bỏ ~20%+, interlaced thật chỉ bỏ ~1–2% ở biên lookahead).
+	FpsPullupMinRemovedRatio = 0.12
 	// FpsClaimMismatchRatio: lệch giữa fps file khai và fps đo được để cảnh báo "container khai sai".
 	FpsClaimMismatchRatio = 0.01
 	// FpsHighThreshold: mốc cảnh báo chi phí giải mã (lựa chọn UX).
 	FpsHighThreshold = 50.0
-	// FpsMatchTolerance: dung sai khi so với danh sách fps chuẩn (23.976 với 24 phải tách được).
+	// FpsMatchTolerance: dung sai khi so và làm tròn về danh sách fps chuẩn (23.976 với 24 cách nhau 0.024 nên tách rạch ròi).
 	FpsMatchTolerance = 0.01
+	// PtsLongFileThresholdMs: file dài hơn 2 phút sẽ lấy mẫu PTS theo cửa sổ thay vì quét toàn bộ packet (lựa chọn UX).
+	PtsLongFileThresholdMs int64 = 120_000
+	// PtsSampleWindowS: độ dài mỗi cửa sổ lấy mẫu PTS cho file dài (giây; lựa chọn UX).
+	PtsSampleWindowS = 20
+	// IdetMaxFrames: giới hạn số frame giải mã cho tầng C (idet + pullup; ~10 s ở 29.97 fps, đủ 60 chu kỳ 2:3).
+	IdetMaxFrames = 300
 )
 
 // FpsStandardList là các fps phổ biến của phim/truyền hình.
@@ -32,9 +40,10 @@ var FpsStandardList = []float64{23.976, 24, 25, 29.97, 30, 50, 59.94, 60}
 type FpsKind string
 
 const (
-	FpsCFR      FpsKind = "cfr"
-	FpsVFR      FpsKind = "vfr"
-	FpsTelecine FpsKind = "telecine"
+	FpsCFR        FpsKind = "cfr"
+	FpsVFR        FpsKind = "vfr"
+	FpsTelecine   FpsKind = "telecine"
+	FpsInterlaced FpsKind = "interlaced"
 )
 
 // Tier cho biết đã phải chạy tới bước nào (A rẻ nhất, C đắt nhất).
@@ -138,10 +147,12 @@ type PtsSample struct {
 	IntervalsS []float64
 }
 
-// IdetSample là tầng C: kết quả của filter idet (chỉ cần khi nghi telecine/interlace).
+// IdetSample là tầng C: kết quả của filter idet kết hợp pullup để phân biệt 2:3 telecine với video interlaced thật.
 type IdetSample struct {
-	Frames         int
-	RepeatedFields int
+	Frames             int
+	RepeatedFields     int
+	PullupInputFrames  int
+	PullupOutputFrames int
 }
 
 // Input gom ba tầng; nil nghĩa là tầng đó chưa chạy.
@@ -205,6 +216,20 @@ func isVfr(pts PtsSample) bool {
 	return float64(outliers)/float64(len(pts.IntervalsS)) > FpsVfrMinFraction
 }
 
+// snapToStandardFps làm tròn fps về chuẩn danh định gần nhất nếu nằm trong FpsMatchTolerance.
+func snapToStandardFps(fps float64) float64 {
+	best := fps
+	bestDiff := FpsMatchTolerance + 1
+	for _, standard := range FpsStandardList {
+		diff := math.Abs(fps - standard)
+		if diff <= FpsMatchTolerance && diff < bestDiff {
+			best = standard
+			bestDiff = diff
+		}
+	}
+	return best
+}
+
 // nearStandardFps cho biết fps có khớp một giá trị chuẩn trong FpsMatchTolerance không.
 func nearStandardFps(fps float64) bool {
 	for _, standard := range FpsStandardList {
@@ -263,12 +288,25 @@ func Decide(in Input) Result {
 		framesAnalyzed = in.Idet.Frames
 		telecineFrames = in.Idet.RepeatedFields
 		if in.Idet.Frames > 0 && float64(in.Idet.RepeatedFields)/float64(in.Idet.Frames) > FpsTelecineFieldRatio {
-			kind = FpsTelecine
-			// 2:3 pulldown từ 23.976 cho ra 29.97: bỏ các field lặp thì còn 4/5 số frame.
-			if measured > 0 {
-				trueFps = measured * 4 / 5
+			pullupRemoved := 0.0
+			if in.Idet.PullupInputFrames > 0 && in.Idet.PullupInputFrames >= in.Idet.PullupOutputFrames {
+				pullupRemoved = float64(in.Idet.PullupInputFrames-in.Idet.PullupOutputFrames) / float64(in.Idet.PullupInputFrames)
+			}
+			if in.Idet.PullupInputFrames > 0 && pullupRemoved >= FpsPullupMinRemovedRatio {
+				kind = FpsTelecine
+				// 2:3 pulldown từ 23.976 cho ra 29.97: chỉ nhân 4/5 khi pullup xác nhận có bỏ frame lặp.
+				if measured > 0 {
+					trueFps = measured * 4 / 5
+				}
+			} else {
+				// Video interlaced thật (29.97i/25i): giữ nguyên fps đo được, không nhân 4/5.
+				kind = FpsInterlaced
 			}
 		}
+	}
+
+	if kind != FpsVFR && trueFps > 0 {
+		trueFps = snapToStandardFps(trueFps)
 	}
 
 	warnings := buildWarnings(meta, in, claimed, measured, trueFps, kind)
@@ -313,8 +351,8 @@ func buildWarnings(meta Metadata, in Input, claimed, measured, trueFps float64, 
 		case "dolbyVision":
 			add(WarnDolbyVision, "Dolby Vision: không trình duyệt nào phát được, luôn phải mã hoá lại.")
 		}
-		if meta.Video.Interlaced {
-			add(WarnInterlaced, "File là interlace (%s): phải khử interlace trước khi phát.", nonEmpty(meta.FieldOrder, "field_order lạ"))
+		if meta.Video.Interlaced && kind != FpsTelecine && kind != FpsInterlaced {
+			add(WarnInterlaced, "Video interlaced (%s): mặc định Beko chỉ cảnh báo, không tự động khử interlace khi phát.", nonEmpty(meta.FieldOrder, "field_order lạ"))
 		}
 		if in.BitrateHeavyBps > 0 && meta.Video.BitrateBps > in.BitrateHeavyBps {
 			add(WarnHeavyBitrate, "Bitrate hình %.1f Mbit/s, vượt ngưỡng %d Mbit/s: nặng cho mạng Viewer.",
@@ -324,8 +362,11 @@ func buildWarnings(meta Metadata, in Input, claimed, measured, trueFps float64, 
 
 	switch kind {
 	case FpsTelecine:
-		add(WarnTelecine, "Telecine (2:3 pulldown): nội dung thật là %.3f fps nhưng file khai %.3f fps; không khử pulldown thì playhead phải chạy theo %.3f fps.",
-			trueFps, claimed, claimed)
+		add(WarnTelecine, "Telecine (2:3 pulldown): nội dung thật là %.3f fps nhưng file khai %.3f fps; mặc định Beko chỉ cảnh báo, không tự động khử pulldown khi phát.",
+			trueFps, claimed)
+	case FpsInterlaced:
+		add(WarnInterlaced, "Video interlaced thật (%.3f fps, %s): mặc định Beko chỉ cảnh báo, không tự động khử interlace khi phát.",
+			trueFps, nonEmpty(meta.FieldOrder, "field_order lạ"))
 	case FpsVFR:
 		add(WarnVFR, "VFR: các frame không cách đều nhau, playhead và đồng bộ frame không dựa được vào một fps cố định.")
 	}

@@ -25,7 +25,22 @@ elapsed_ms() {
 }
 
 has_encoder() {
-  "$ffmpeg" -hide_banner -encoders 2>/dev/null | grep -q " $1 "
+  local list
+  list=$("$ffmpeg" -hide_banner -encoders 2>/dev/null || true)
+  grep -Fq " $1 " <<<"$list"
+}
+
+has_filter() {
+  local list
+  list=$("$ffmpeg" -hide_banner -filters 2>/dev/null || true)
+  grep -Fq " $1 " <<<"$list"
+}
+
+encoder_works() {
+  local encoder=$1
+  has_encoder "$encoder" || return 1
+  "$ffmpeg" -hide_banner -loglevel error -f lavfi -i "color=c=black:s=256x256:d=0.2" \
+    -vf "format=yuv420p" -c:v "$encoder" -frames:v 2 -f null - >/dev/null 2>&1
 }
 
 # OpenCL trên Windows cần khai báo thiết bị; trả về khác 0 khi không mở được.
@@ -71,13 +86,13 @@ encode_one() {
   # shellcheck disable=SC2086
   if ! "$ffmpeg" -y -hide_banner -loglevel error -i "$src" \
     -vf "scale=-2:720:flags=lanczos,format=yuv420p" -c:v "$encoder" $extra -an -movflags +faststart "$out"; then
-    printf '%-28s %-14s %10s %11s %s\n' "$(basename "$src")" "$label" "LỖI" "-" "-"
+    printf '%-28s %-18s %10s %11s %s\n' "$(basename "$src")" "$label" "LỖI" "-" "-"
     return
   fi
   end=$(now_us)
   ms=$(elapsed_ms "$start" "$end")
   size=$(wc -c <"$out")
-  printf '%-28s %-14s %8d ms %10d B %6.1f x realtime\n' \
+  printf '%-28s %-18s %8d ms %10d B %6.1f x realtime\n' \
     "$(basename "$src")" "$label" "$ms" "$size" \
     "$("$ffprobe" -v error -show_entries format=duration -of csv=p=0 "$src" | tr -d '\r' | awk -v ms="$ms" '{d=$1*1000; if (ms>0) printf "%.1f", d/ms; else print "-"}')"
 }
@@ -85,16 +100,18 @@ encode_one() {
 mode_encode() {
   echo
   echo "== encode 720p, mỗi file một lần (thời gian tường, dung lượng, tốc độ so với realtime)"
-  printf '%-28s %-14s %10s %11s %s\n' "file" "encoder" "thời gian" "dung lượng" "tốc độ"
+  echo "   đồng nhất tiêu chí chất lượng không đổi: libx264 -crf 23 vs h264_nvenc -rc vbr -cq 23 -b:v 0 (kèm bản đối chứng -b:v 4M)"
+  printf '%-28s %-18s %10s %11s %s\n' "file" "encoder" "thời gian" "dung lượng" "tốc độ"
   local encoders=(libx264)
-  has_encoder h264_nvenc && encoders+=(h264_nvenc)
-  has_encoder h264_qsv && encoders+=(h264_qsv)
+  encoder_works h264_nvenc && encoders+=(h264_nvenc_cq h264_nvenc_4m)
+  encoder_works h264_qsv && encoders+=(h264_qsv)
   for f in "${files[@]}"; do
     for enc in "${encoders[@]}"; do
       case $enc in
-        libx264) encode_one "$f" "$enc" "$enc" "-preset veryfast -crf 23" ;;
-        h264_nvenc) encode_one "$f" "$enc" "$enc" "-preset p5 -b:v 4M" ;;
-        h264_qsv) encode_one "$f" "$enc" "$enc" "-preset veryfast -b:v 4M" ;;
+        libx264) encode_one "$f" "libx264" "libx264-crf23" "-preset veryfast -crf 23" ;;
+        h264_nvenc_cq) encode_one "$f" "h264_nvenc" "nvenc-cq23" "-preset p5 -rc vbr -cq 23 -b:v 0" ;;
+        h264_nvenc_4m) encode_one "$f" "h264_nvenc" "nvenc-4M" "-preset p5 -b:v 4M" ;;
+        h264_qsv) encode_one "$f" "h264_qsv" "qsv-cq23" "-preset veryfast -global_quality 23" ;;
       esac
     done
   done
@@ -103,31 +120,39 @@ mode_encode() {
 # --- latency: độ trễ tới byte đầu tiên khi tạo khi cần --------------------
 
 latency_one() {
-  local src=$1 encoder=$2 extra=$3
-  local start end ms
+  local src=$1 encoder=$2 label=$3 extra=$4
+  local start end ms errlog
+  errlog="$outdir/.latency-err.log"
   start=$(now_us)
-  # Đọc một byte đầu ra: byte đó có sau khi encoder đã khởi động và xuất frame đầu.
-  IFS= read -r -n 1 -d '' _ < <("$ffmpeg" -hide_banner -loglevel error -i "$src" -t 3 \
-    -vf "scale=-2:720" -c:v "$encoder" $extra -an -f mpegts pipe:1 2>/dev/null) || true
-  end=$(now_us)
-  ms=$(elapsed_ms "$start" "$end")
-  printf '%-28s %-14s %8d ms\n' "$(basename "$src")" "$encoder" "$ms"
+  # format=yuv420p: bắt buộc cho nguồn HDR 10-bit với h264_nvenc; KHÔNG nuốt lỗi bằng || true.
+  # shellcheck disable=SC2086
+  if IFS= read -r -n 1 -d '' _ < <("$ffmpeg" -hide_banner -loglevel error -i "$src" -t 3 \
+    -vf "scale=-2:720:flags=lanczos,format=yuv420p" -c:v "$encoder" $extra -an -f mpegts pipe:1 2>"$errlog"); then
+    end=$(now_us)
+    ms=$(elapsed_ms "$start" "$end")
+    printf '%-28s %-18s %8d ms\n' "$(basename "$src")" "$label" "$ms"
+  else
+    printf '%-28s %-18s %10s (%s)\n' "$(basename "$src")" "$label" "LỖI" "$(head -1 "$errlog" | tr -d '\r')"
+  fi
+  rm -f "$errlog"
 }
 
 mode_latency() {
   echo
   echo "== độ trễ tới byte đầu tiên (tạo khi cần, 720p)"
-  printf '%-28s %-14s %10s\n' "file" "encoder" "độ trễ"
+  printf '%-28s %-18s %10s\n' "file" "encoder" "độ trễ"
   local encoders=(libx264)
-  has_encoder h264_nvenc && encoders+=(h264_nvenc)
+  encoder_works h264_nvenc && encoders+=(h264_nvenc)
+  encoder_works h264_qsv && encoders+=(h264_qsv)
   local f
   # Một file đại diện đủ nặng cho việc khởi động encoder.
   for f in "${files[@]}"; do
     [[ $(basename "$f") == 2160p-hevc-hdr10.mkv || $(basename "$f") == 1080p-h264-sdr.mp4 ]] || continue
     for enc in "${encoders[@]}"; do
       case $enc in
-        libx264) latency_one "$f" "$enc" "-preset veryfast -crf 23" ;;
-        h264_nvenc) latency_one "$f" "$enc" "-preset p5 -b:v 4M" ;;
+        libx264) latency_one "$f" "libx264" "libx264-crf23" "-preset veryfast -crf 23" ;;
+        h264_nvenc) latency_one "$f" "h264_nvenc" "nvenc-cq23" "-preset p5 -rc vbr -cq 23 -b:v 0" ;;
+        h264_qsv) latency_one "$f" "h264_qsv" "qsv-cq23" "-preset veryfast -global_quality 23" ;;
       esac
     done
   done
@@ -136,13 +161,13 @@ mode_latency() {
 # --- concurrency: số luồng mã hoá cùng lúc --------------------------------
 
 concurrency_for() {
-  local encoder=$1 extra=$2 src=$3 n=$4
+  local encoder=$1 label=$2 extra=$3 src=$4 clip_s=$5 n=$6
   local start end ms pids=()
   start=$(now_us)
   for ((i = 0; i < n; i++)); do
     # shellcheck disable=SC2086
     "$ffmpeg" -y -hide_banner -loglevel error -i "$src" -t 10 \
-      -vf "scale=-2:720" -c:v "$encoder" $extra -an -f null - &
+      -vf "scale=-2:720:flags=lanczos,format=yuv420p" -c:v "$encoder" $extra -an -f null - &
     pids+=($!)
   done
   local failed=0
@@ -151,23 +176,34 @@ concurrency_for() {
   done
   end=$(now_us)
   ms=$(elapsed_ms "$start" "$end")
-  printf '%-14s %2d luồng %8d ms %6.2f luồng/s%s\n' \
-    "$encoder" "$n" "$ms" \
-    "$(awk -v n="$n" -v ms="$ms" 'BEGIN { if (ms > 0) printf "%.2f", n * 1000 / ms; else print "0" }')" \
+  printf '%-18s %2d luồng %8d ms (%4.1f s/luồng, %5.1fx realtime tổng)%s\n' \
+    "$label" "$n" "$ms" "$clip_s" \
+    "$(awk -v n="$n" -v d="$clip_s" -v ms="$ms" 'BEGIN { if (ms > 0) printf "%.1f", (n * d * 1000) / ms; else print "0" }')" \
     "$([[ $failed -gt 0 ]] && echo " ($failed luồng lỗi)")"
 }
 
 mode_concurrency() {
-  echo
-  echo "== số luồng mã hoá cùng lúc (10 s nguồn 1080p, 720p ra, ghi ra null)"
   local src="$testdir/1080p-h264-sdr.mp4"
   [[ -f $src ]] || src=${files[0]}
+  local actual_dur clip_s
+  actual_dur=$("$ffprobe" -v error -show_entries format=duration -of csv=p=0 "$src" | tr -d '\r')
+  clip_s=$(awk -v d="${actual_dur:-0}" 'BEGIN { if (d > 10) d = 10; printf "%.2f", d }')
+  echo
+  echo "== số luồng mã hoá cùng lúc (nguồn $(basename "$src"), thực tế ${clip_s} s/luồng, ra 720p null)"
+  if awk -v d="${actual_dur:-0}" 'BEGIN { exit !(d < 9.5) }'; then
+    echo "   CẢNH BÁO: clip nguồn chỉ dài ${actual_dur} s (< 10 s); chạy scripts/test-media.sh --duration 10 để khớp chuẩn M4."
+  fi
   for n in 1 2 4; do
-    concurrency_for libx264 "-preset veryfast -crf 23" "$src" "$n"
+    concurrency_for libx264 "libx264-crf23" "-preset veryfast -crf 23" "$src" "$clip_s" "$n"
   done
-  if has_encoder h264_nvenc; then
+  if encoder_works h264_nvenc; then
     for n in 1 2 4; do
-      concurrency_for h264_nvenc "-preset p5 -b:v 4M" "$src" "$n"
+      concurrency_for h264_nvenc "nvenc-cq23" "-preset p5 -rc vbr -cq 23 -b:v 0" "$src" "$clip_s" "$n"
+    done
+  fi
+  if encoder_works h264_qsv; then
+    for n in 1 2 4; do
+      concurrency_for h264_qsv "qsv-cq23" "-preset veryfast -global_quality 23" "$src" "$clip_s" "$n"
     done
   fi
 }
@@ -208,19 +244,19 @@ frame_png() {
 }
 
 luma_avg() {
-  local src=$1 filter=$2 label=$3 seek value
+  local src=$1 filter=$2 label=$3 seek out value
   seek=$(tonemap_seek "$src")
   # shellcheck disable=SC2086
-  value=$("$ffmpeg" -hide_banner -loglevel info -ss "$seek" -i "$src" -t 1 -vf "$filter,signalstats,metadata=print:key=lavfi.signalstats.YAVG" \
-    -an -f null - 2>&1 | grep -o 'YAVG=[0-9.]*' | head -1)
+  out=$("$ffmpeg" -hide_banner -loglevel info -ss "$seek" -i "$src" -t 1 -vf "$filter,signalstats,metadata=print:key=lavfi.signalstats.YAVG" \
+    -an -f null - 2>&1 || true)
+  value=$(grep -o 'YAVG=[0-9.]*' <<<"$out" | head -1 || true)
   printf '%-26s %s\n' "$label" "${value:-?}"
 }
 
 ssim_between() {
-  local a=$1 b=$2 label=$3
-  local result
-  result=$("$ffmpeg" -hide_banner -i "$a" -i "$b" -lavfi ssim -f null - 2>&1 |
-    grep -o 'All:[0-9.]*' | head -1)
+  local a=$1 b=$2 label=$3 out result
+  out=$("$ffmpeg" -hide_banner -i "$a" -i "$b" -lavfi ssim -f null - 2>&1 || true)
+  result=$(grep -o 'All:[0-9.]*' <<<"$out" | head -1 || true)
   printf '%-26s SSIM %s\n' "$label" "${result:-?}"
 }
 
@@ -236,7 +272,7 @@ mode_tonemap() {
   echo "-- độ sáng trung bình (YAVG) của nguồn và từng cách:"
   luma_avg "$src" "format=yuv420p" "nguồn (không tone-map)"
   tonemap_one "$src" "cpu-zscale-hable" "$cpu"
-  if "$ffmpeg" -hide_banner -filters 2>/dev/null | grep -q ' tonemap_opencl '; then
+  if has_filter tonemap_opencl; then
     # tonemap_opencl cần thiết bị OpenCL thật: thêm -init_hw_device opencl (xem opencl_device dưới).
     if opencl_device; then
       tonemap_one "$src" "opencl-hable" "hwupload,tonemap_opencl=tonemap=hable:format=nv12,hwdownload,format=nv12"
@@ -244,7 +280,7 @@ mode_tonemap() {
       echo "-- opencl-hable: không mở được thiết bị OpenCL, bỏ qua"
     fi
   fi
-  if "$ffmpeg" -hide_banner -filters 2>/dev/null | grep -q ' libplacebo '; then
+  if has_filter libplacebo; then
     tonemap_one "$src" "libplacebo-bt2446a" "libplacebo=tonemapping=bt.2446a:colorspace=bt709:color_primaries=bt709:color_trc=bt709:format=yuv420p"
   fi
   if [[ -f "$outdir/tonemap-cpu-zscale-hable.png" ]]; then

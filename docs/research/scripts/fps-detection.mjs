@@ -23,8 +23,10 @@ const FFMPEG = process.env.FFMPEG || "ffmpeg";
 const VFR_TOLERANCE = 0.1;
 // Tỉ lệ frame lệch tối thiểu để coi là VFR; dưới nữa là nhiễu một hai frame.
 const VFR_MIN_FRACTION = 0.05;
-// idet: coi là telecine khi tỉ lệ frame có field lặp (TFF+BFF) vượt ngưỡng này.
+// idet: nghi telecine hoặc interlaced thật khi tỉ lệ (TFF+BFF) vượt ngưỡng này.
 const TELECINE_FIELD_RATIO = 0.5;
+// pullup: chỉ xác nhận 2:3 pulldown khi tỉ lệ frame bị bỏ >= 12% (interlaced thật chỉ bỏ ~1–2% ở biên lookahead).
+const PULLUP_MIN_REMOVED_RATIO = 0.12;
 
 // ffmpeg ghi log ra stderr, nên phải gộp cả hai luồng; execFileSync chỉ trả stdout.
 function run(cmd, argv) {
@@ -55,20 +57,19 @@ function methodMetadata(file) {
   return { fps: r, kind, fieldOrder: get("field_order"), note: "tin container khai" };
 }
 
-// --- Cách B: khoảng cách PTS thật của từng frame --------------------------
+// --- Cách B: khoảng cách PTS của từng gói (packet=pts_time, không giải mã frame bằng CPU) ---
 function methodPtsDeltas(file) {
-  // Không cắt bớt frame: fps chính xác cần toàn bộ khoảng PTS. Với phim dài, đây là chi phí thật của cách này,
-  // ghi ở cột ms chứ không giấu đi bằng cách lấy mẫu.
   const out = run(FFPROBE, [
     "-v", "error", "-select_streams", "v:0",
-    "-show_entries", "frame=pts_time", "-of", "csv=p=0", file,
+    "-show_entries", "packet=pts_time", "-of", "csv=p=0", file,
   ]);
   const pts = out
     .split(/\r?\n/)
     .map((s) => s.trim())
     .filter((s) => s !== "")
     .map(Number)
-    .filter((n) => Number.isFinite(n));
+    .filter((n) => Number.isFinite(n))
+    .sort((a, b) => a - b);
   if (pts.length < 3) return { fps: 0, kind: "unknown", note: "không đọc được PTS" };
   const deltas = [];
   for (let i = 1; i < pts.length; i++) deltas.push(pts[i] - pts[i - 1]);
@@ -88,11 +89,11 @@ function methodPtsDeltas(file) {
   };
 }
 
-// --- Cách C: idet + pullup (dò telecine) ----------------------------------
-function methodFieldAnalysis(file, maxFrames = 600) {
+// --- Cách C: idet + pullup (tách 2:3 telecine khỏi interlaced thật) --------
+function methodFieldAnalysis(file, maxFrames = 300) {
   const idet = run(FFMPEG, [
-    "-hide_banner", "-loglevel", "info", "-i", file, "-frames:v", String(maxFrames),
-    "-vf", "idet", "-an", "-f", "null", "-",
+    "-hide_banner", "-loglevel", "info", "-i", file,
+    "-vf", `trim=end_frame=${maxFrames},idet`, "-an", "-f", "null", "-",
   ]);
   // idet in một dòng mỗi vài chục frame; lấy dòng CUỐI là tổng cộng dồn.
   const multi = idet
@@ -108,15 +109,23 @@ function methodFieldAnalysis(file, maxFrames = 600) {
   }
   const total = counts.tff + counts.bff + counts.progressive + counts.undetermined;
   const fieldRatio = total ? (counts.tff + counts.bff) / total : 0;
-  // pullup bỏ các frame lặp; chênh lệch lớn nghĩa là có pulldown.
-  const pulled = run(FFMPEG, ["-hide_banner", "-loglevel", "info", "-i", file, "-vf", "pullup", "-an", "-f", "null", "-"]);
-  const raw = run(FFMPEG, ["-hide_banner", "-loglevel", "info", "-i", file, "-an", "-f", "null", "-"]);
-  const count = (text) => Number(text.match(/^frame=\s*(\d+)/m)?.[1] ?? 0);
-  const pulledFrames = count(pulled);
-  const rawFrames = count(raw);
-  const removed = rawFrames > 0 ? (rawFrames - pulledFrames) / rawFrames : 0;
+  // pullup (-fps_mode passthrough, cùng giới hạn frame) bỏ ~20% frame ở telecine và ~1–2% ở interlaced thật.
+  const pulled = run(FFMPEG, [
+    "-hide_banner", "-stats", "-loglevel", "info", "-i", file,
+    "-vf", `trim=end_frame=${maxFrames},pullup`, "-fps_mode", "passthrough", "-an", "-f", "null", "-",
+  ]);
+  const lastFrameCount = (text) => {
+    const matches = [...text.matchAll(/frame=\s*(\d+)/g)];
+    return matches.length > 0 ? Number(matches[matches.length - 1][1]) : 0;
+  };
+  const pulledFrames = lastFrameCount(pulled);
+  const removed = total > 0 && pulledFrames > 0 ? (total - pulledFrames) / total : 0;
+  let kind = "progressive";
+  if (fieldRatio > TELECINE_FIELD_RATIO) {
+    kind = removed >= PULLUP_MIN_REMOVED_RATIO ? "telecine" : "interlaced";
+  }
   return {
-    kind: fieldRatio > TELECINE_FIELD_RATIO ? "telecine" : "progressive",
+    kind,
     fieldRatio: Number(fieldRatio.toFixed(3)),
     removedRatio: Number(removed.toFixed(3)),
     counts,
