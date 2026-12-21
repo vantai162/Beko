@@ -7,6 +7,8 @@ export const api = {
   rooms: "/api/rooms",
   roomSkew: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/skew`,
   roomTelemetry: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/telemetry`,
+  libraryAnalysis: "/api/library/analysis",
+  libraryAnalysisOf: (path: string) => `/api/library/analysis?path=${encodeURIComponent(path)}`,
 } as const;
 
 export const ADMIN_TOKEN_HEADER = "X-Beko-Admin-Token";

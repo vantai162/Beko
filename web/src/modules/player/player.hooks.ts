@@ -16,6 +16,17 @@ import {
 } from "~/lib/away/away";
 import { loadAwayPreferences, saveAwayPreferences } from "~/lib/away/awaySettings";
 import { startDriftTicker, type DriftTickerMode } from "~/lib/away/driftTicker";
+import {
+  decidePlaybackMethod,
+  isDirectPlay,
+  playbackMethodLabel,
+  type FileCapability,
+  type PlaybackMethod,
+  type TrackCapability,
+  type TrackProbe,
+} from "~/lib/playback/capability";
+import { createSessionCache, trackKey } from "~/lib/playback/capabilityCache";
+import { browserCapabilitySource, probeTrack, trackMime, type CapabilitySource } from "~/lib/playback/probe";
 import type {
   AwaySessionViewModel,
   AwayTelemetrySnapshot,
@@ -561,3 +572,111 @@ export function useAwayViewerSession(now: () => number = defaultPerfNow): {
     togglePictureInPicture,
   };
 }
+
+// Một track của Source đang mở, đủ dữ liệu để dò (Media Analysis lấy từ file, xem #55).
+export type ViewerTrack = {
+  id: string;
+  label: string;
+  probe: TrackProbe;
+};
+
+export type ViewerTrackDecision = {
+  id: string;
+  label: string;
+  mime: string;
+  method: PlaybackMethod;
+  methodLabel: string;
+  reason: string;
+  // true khi không Direct Play: UI phải hiện lý do (khoá kèm lý do, không ẩn).
+  degraded: boolean;
+};
+
+export type ViewerCapabilitiesViewModel = {
+  tracks: readonly ViewerTrackDecision[];
+  // Track đang bị khoá kèm lý do, để UI hiện chứ không ẩn.
+  pending: boolean;
+  error: string | null;
+};
+
+// Dò khả năng phát cho các track của Source đang mở, cache theo phiên (#105, quality.md mục 10: từng Viewer, từng
+// track, không theo tên trình duyệt). Mọi track được dò song song; kết quả đã dò trong phiên không dò lại.
+export function useViewerCapabilities(
+  tracks: readonly ViewerTrack[],
+  options: { needsMse?: boolean; allowLosslessAudio?: boolean; source?: CapabilitySource } = {},
+): ViewerCapabilitiesViewModel {
+  const source = useMemo(() => options.source ?? browserCapabilitySource(), [options.source]);
+  const cacheRef = useRef(createSessionCache<TrackDecisionCacheValue>());
+  const [decisions, setDecisions] = useState<ViewerTrackDecision[]>([]);
+  const [pending, setPending] = useState(tracks.length > 0);
+  const [error, setError] = useState<string | null>(null);
+  const needsMse = options.needsMse ?? false;
+  const allowLosslessAudio = options.allowLosslessAudio ?? true;
+
+  // Khoá theo nội dung chứ không theo mảng: mảng track dựng lại mỗi render vẫn không dò lại.
+  const tracksKey = tracks.map((t) => `${t.id}:${trackKey(t.probe)}`).join(",");
+  const tracksRef = useRef(tracks);
+  useEffect(() => {
+    tracksRef.current = tracks;
+  }, [tracks]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const current = tracksRef.current;
+    if (current.length === 0) {
+      setDecisions([]);
+      setPending(false);
+      return;
+    }
+    setPending(true);
+    setError(null);
+    void Promise.all(
+      current.map(async (track) => {
+        const key = trackKey(track.probe);
+        const cached = cacheRef.current.get(key);
+        const capability = cached ?? (await probeTrack(track.probe, source));
+        if (!cached) {
+          cacheRef.current.put(key, capability);
+        }
+        const file: FileCapability = {
+          container: track.probe.container,
+          video: track.probe.kind === "video" ? capability : { probe: track.probe, verdict: { kind: "unavailable" } },
+          audio: track.probe.kind === "audio" ? capability : null,
+          mseSupported: source.isTypeSupported
+            ? source.isTypeSupported(trackMime({ ...track.probe, container: "mp4" }))
+            : null,
+          canPlayStatic: source.canPlayType ? source.canPlayType(trackMime(track.probe)) !== "" : false,
+          needsMse,
+        };
+        const decision = decidePlaybackMethod(file, { allowLosslessAudio });
+        return {
+          id: track.id,
+          label: track.label,
+          mime: trackMime(track.probe),
+          method: decision.method,
+          methodLabel: playbackMethodLabel(decision.method),
+          reason: decision.reason,
+          degraded: !isDirectPlay(decision.method),
+        };
+      }),
+    )
+      .then((result) => {
+        if (!cancelled) {
+          setDecisions(result);
+          setPending(false);
+        }
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : String(err));
+          setPending(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tracksKey, source, needsMse, allowLosslessAudio]);
+
+  return { tracks: decisions, pending, error };
+}
+
+type TrackDecisionCacheValue = TrackCapability;
