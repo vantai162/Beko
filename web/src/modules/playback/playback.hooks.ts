@@ -23,7 +23,8 @@ import {
   WAIT_FOR_ALL_ISSUER,
   type ViewerState,
 } from "~/lib/contracts";
-import { probeViewerCapabilities } from "~/lib/playback/capability";
+import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
+import { browserCapabilitySource, detectDisplayHdr, probeTrack, trackMime } from "~/lib/playback/probe";
 import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/skew/frameSampler";
 import { createFrameTimingBatcher, FRAME_TIMING_BATCH_MS, viewerStateEvent } from "~/lib/skew/telemetry";
 import { positionAtMs } from "~/lib/sync/anchor";
@@ -41,7 +42,7 @@ import type {
   LastCommand,
   PlaybackConnection,
   PlaybackSync,
-  ViewerCapabilitiesState,
+  DeviceBaselineProbeState,
 } from "~/modules/playback/playback.types";
 
 // Đơn điệu, không nhảy khi hệ điều hành chỉnh giờ (W3C High Resolution Time).
@@ -111,15 +112,49 @@ export function useRoomInviteLookup(inviteCode: string): InviteLookupState {
   return lookup;
 }
 
-// Dò khả năng phát của thiết bị Viewer trước khi phát (#61, user-journey.md mục 10).
-export function useViewerCapabilities(): ViewerCapabilitiesState {
-  const [capabilities, setCapabilities] = useState<ViewerCapabilitiesState>({ kind: "probing" });
+const H264_BASELINE_PROBE = trackProbe({ kind: "video", codec: "avc1.640028", container: "mp4" });
+
+const BASELINE_PROBES: ReadonlyArray<{ label: string; probe: TrackProbe }> = [
+  { label: "H.264", probe: H264_BASELINE_PROBE },
+  {
+    label: "HEVC HDR",
+    probe: trackProbe({ kind: "video", codec: "hvc1.2.4.L150.B0", container: "mp4", hdr: "hdr10" }),
+  },
+  { label: "AV1", probe: trackProbe({ kind: "video", codec: "av01.0.08M.08", container: "mp4" }) },
+  { label: "AAC 5.1", probe: trackProbe({ kind: "audio", codec: "mp4a.40.2", container: "mp4", channels: 6 }) },
+  { label: "FLAC 7.1", probe: trackProbe({ kind: "audio", codec: "flac", container: "mp4", channels: 8 }) },
+  { label: "AC-3", probe: trackProbe({ kind: "audio", codec: "ac-3", container: "mp4", channels: 6 }) },
+];
+
+async function probeDeviceBaseline(): Promise<{ summary: string; displayHdr: boolean | null }> {
+  const source = browserCapabilitySource();
+  const results = await Promise.all(
+    BASELINE_PROBES.map(async ({ label, probe }) => ({
+      label,
+      result: await probeTrack(probe, source, { decodingType: "media-source" }),
+    })),
+  );
+  const supported = results.filter(({ result }) => result.verdict.kind === "supported").map(({ label }) => label);
+  const mseSupported = source.isTypeSupported ? source.isTypeSupported(trackMime(H264_BASELINE_PROBE)) : null;
+  const displayHdr = detectDisplayHdr(source);
+  const mseLabel = mseSupported === true ? "có" : mseSupported === false ? "không" : "không rõ";
+  const hdrLabel = displayHdr === true ? "HDR" : displayHdr === false ? "SDR" : "không rõ";
+  const codecsLabel = supported.length > 0 ? supported.join(", ") : "chưa xác nhận codec (fallback cơ bản)";
+  return {
+    summary: `Giải mã MSE: ${codecsLabel} · MSE: ${mseLabel} · Màn hình: ${hdrLabel}`,
+    displayHdr,
+  };
+}
+
+// Dò khả năng phát cơ bản của thiết bị Viewer trước khi phát (#61, user-journey.md mục 10).
+export function useDeviceBaselineProbe(): DeviceBaselineProbeState {
+  const [baseline, setBaseline] = useState<DeviceBaselineProbeState>({ kind: "probing" });
 
   useEffect(() => {
     let cancelled = false;
-    void probeViewerCapabilities().then((report) => {
+    void probeDeviceBaseline().then(({ summary, displayHdr }) => {
       if (!cancelled) {
-        setCapabilities({ kind: "ready", report });
+        setBaseline({ kind: "ready", summary, displayHdr });
       }
     });
     return () => {
@@ -127,7 +162,7 @@ export function useViewerCapabilities(): ViewerCapabilitiesState {
     };
   }, []);
 
-  return capabilities;
+  return baseline;
 }
 
 // Lệnh play/pause/seek hẹn giờ theo đồng hồ server (#8), Skew telemetry (#20), Joining (#13) và Drift Correction với ba

@@ -10,7 +10,6 @@ import type {
   SyncPolicyChange,
   WaitTimeoutChange,
 } from "~/lib/contracts";
-import type { ViewerCapabilityReport } from "~/lib/playback/capability";
 import type { JoinPhase } from "~/lib/sync/joining";
 import type { SyncZone } from "~/lib/sync/zones";
 
@@ -33,7 +32,8 @@ export type PlaybackConnection =
 export type InviteLookupState =
   { kind: "checking" } | { kind: "valid"; room: RoomInfo } | { kind: "notFound" } | { kind: "error"; message: string };
 
-export type ViewerCapabilitiesState = { kind: "probing" } | { kind: "ready"; report: ViewerCapabilityReport };
+export type DeviceBaselineProbeState =
+  { kind: "probing" } | { kind: "ready"; summary: string; displayHdr: boolean | null };
 
 // hidden: video chưa được hiện (vào lần đầu); vào lại thì video vẫn hiện vì đang chạy theo mốc cũ trên máy.
 export type JoiningStatus = { phase: JoinPhase; hidden: boolean };

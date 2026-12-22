@@ -269,8 +269,6 @@ public sealed partial class RoomPlaybackService(
         }
     }
 
-    // Trả Room có danh sách Viewer vừa đổi (Viewer đó thành mất kết nối), hoặc null.
-    public string? Leave(string connectionId)
     private WaitStep WaitForLaggingViewersLocked(string roomId, RoomState room, long nowMs)
     {
         var started = false;

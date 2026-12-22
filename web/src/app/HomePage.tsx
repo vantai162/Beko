@@ -1,6 +1,6 @@
-import { Badge, Button, Card, Flex, Input, Layout, Space, Typography } from "antd";
+import { Badge, Button, Card, Flex, Input, Layout, Typography } from "antd";
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { useNavigate } from "react-router";
 
 import { extractInviteCodeFromInput } from "~/lib/adminAuth";
 import { CreateRoomModal } from "~/modules/room/components/CreateRoomModal";
@@ -31,7 +31,7 @@ export function HomePage() {
   useEffect(() => {
     return () => {
       if (audioContext) {
-        void audioContext.close().catch(() => { });
+        void audioContext.close().catch(() => {});
       }
     };
   }, [audioContext]);

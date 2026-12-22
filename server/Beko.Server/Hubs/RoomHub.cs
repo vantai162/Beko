@@ -107,7 +107,7 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
         }
     }
 
-    public Task Play() => Broadcast(playback.Play(Context.ConnectionId));
+    public Task Play() => BroadcastPlayback(playback.Play(Context.ConnectionId));
 
     public Task Pause() => BroadcastPlayback(playback.Pause(Context.ConnectionId));
 
