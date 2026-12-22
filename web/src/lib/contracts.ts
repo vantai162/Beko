@@ -12,6 +12,7 @@ export const api = {
   instanceUploadMeasure: "/api/instance/upload/measure",
   libraryAnalysis: "/api/library/analysis",
   libraryAnalysisOf: (path: string) => `/api/library/analysis?path=${encodeURIComponent(path)}`,
+  libraryPreEncode: "/api/library/pre-encode",
 } as const;
 
 export const ADMIN_TOKEN_HEADER = "X-Beko-Admin-Token";

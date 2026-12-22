@@ -46,4 +46,13 @@ public sealed class MediaAnalysisRepository(IDbContextFactory<BekoDbContext> con
         await using var db = await contexts.CreateDbContextAsync(ct);
         await db.MediaAnalyses.Where(a => a.Path == path && a.FileKey != keepFileKey).ExecuteDeleteAsync(ct);
     }
+
+    // Mọi đường dẫn đã có kết quả phân tích, cho tạo trước theo library (#57).
+    public async Task<IReadOnlyList<MediaAnalysisRow>> ListAllPathsAsync(CancellationToken ct)
+    {
+        await using var db = await contexts.CreateDbContextAsync(ct);
+        return await db.MediaAnalyses.AsNoTracking()
+            .OrderBy(a => a.Path)
+            .ToListAsync(ct);
+    }
 }

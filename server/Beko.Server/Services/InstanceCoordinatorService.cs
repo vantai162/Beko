@@ -27,6 +27,7 @@ public sealed class InstanceCoordinatorService
     private readonly int _maxConcurrentRooms;
     private readonly AdminAttemptTracker _attemptTracker;
     private readonly List<MutableRoomState> _rooms = [];
+    private readonly string _encodeBackend;
 
     // Đo on-demand / override của admin sống trong RAM; restart về env (ADR 0002: instance config không vào SQLite).
     private double? _measuredUploadMbps;
@@ -73,6 +74,7 @@ public sealed class InstanceCoordinatorService
             AllowPreEncode: ReadBool(configuration, "BEKO_ALLOW_PRE_ENCODE", defaultValue: true));
 
         _maxConcurrentRooms = ReadPositiveInt(configuration, "BEKO_MAX_ROOMS", InstanceDefaults.DefaultMaxConcurrentRooms);
+        _encodeBackend = configuration["BEKO_ENCODE_BACKEND"] is { Length: > 0 } backend ? backend : "libx264";
         var maxFailed = ReadPositiveInt(configuration, "BEKO_ADMIN_MAX_ATTEMPTS", InstanceDefaults.AdminMaxFailedAttempts);
         var windowMs = ReadPositiveLong(configuration, "BEKO_ADMIN_WINDOW_MS", InstanceDefaults.AdminFailureWindowMs);
         var lockoutMs = ReadPositiveLong(configuration, "BEKO_ADMIN_LOCKOUT_MS", InstanceDefaults.AdminLockoutDurationMs);
@@ -487,6 +489,9 @@ public sealed class InstanceCoordinatorService
             _instanceCeiling.TotalUploadMbps,
             _overrideUploadMbps,
             _measuredUploadMbps);
+
+    // Backend mã hoá của instance (transcode-variants.md §5.3): GPU là tuỳ chọn, mặc định CPU.
+    public string EncodeBackend => _encodeBackend;
 
     private QualityCeilingSpec EffectiveCeilingLocked() =>
         _instanceCeiling with { TotalUploadMbps = EffectiveUploadMbpsLocked() };
