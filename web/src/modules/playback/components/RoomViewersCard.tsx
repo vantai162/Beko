@@ -23,7 +23,7 @@ export function RoomViewersCard({ viewers, selfViewerId }: RoomViewersCardProps)
         renderItem={(viewer) => {
           const tag = stateTags[viewer.state];
           return (
-            <List.Item>
+            <List.Item data-testid="room-viewer" data-viewer-state={viewer.online ? viewer.state : "offline"}>
               <Flex justify="space-between" align="center" style={{ width: "100%" }}>
                 <Typography.Text type={viewer.online ? undefined : "secondary"}>
                   {viewer.displayName}

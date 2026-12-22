@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { recoveryAfterCommands, type TimelineState } from "~/lib/skew/recovery";
+import { recoveryAfterCommands, recoveryAfterJoins, type TimelineState } from "~/lib/skew/recovery";
 
 const state = (viewerId: string, atServerMs: number, s: TimelineState["state"]): TimelineState => ({
   viewerId,
@@ -44,7 +44,46 @@ describe("recoveryAfterCommands", () => {
     expect(first).toMatchObject({ recoveredMs: null, slowestViewerId: "an" });
   });
 
+  it("counts a Viewer who stays In sync through a resume as already recovered", () => {
+    const states = [state("an", 0, "inSync"), state("binh", 0, "inSync"), state("binh", 10_400, "correcting")];
+    states.push(state("binh", 11_500, "inSync"));
+
+    expect(recoveryAfterCommands([{ atServerMs: 10_000, kind: "play" }], states, ["play"])[0]).toMatchObject({
+      recoveredMs: 1_500,
+      slowestViewerId: "binh",
+    });
+  });
+
   it("only looks at the command kinds asked for", () => {
     expect(recoveryAfterCommands([{ atServerMs: 10_000, kind: "pause" }], [state("an", 0, "inSync")])).toEqual([]);
+  });
+});
+
+describe("recoveryAfterJoins", () => {
+  const joins = [
+    { viewerId: "an", atServerMs: 0, rejoined: false },
+    { viewerId: "chi", atServerMs: 20_000, rejoined: false },
+    { viewerId: "chi", atServerMs: 40_000, rejoined: true },
+  ];
+  const states = [
+    state("chi", 20_000, "joining"),
+    state("chi", 23_700, "inSync"),
+    state("chi", 40_000, "joining"),
+    state("chi", 40_900, "inSync"),
+  ];
+
+  it("measures each late join and reconnect from entering the Room to that Viewer's first In sync", () => {
+    const leaves = [{ viewerId: "chi", atServerMs: 35_000 }];
+
+    expect(recoveryAfterJoins(joins, states, leaves, 10_000)).toEqual([
+      { viewerId: "chi", atServerMs: 20_000, rejoined: false, recoveredMs: 3_700 },
+      { viewerId: "chi", atServerMs: 40_000, rejoined: true, recoveredMs: 900 },
+    ]);
+  });
+
+  it("reports no recovery when the Viewer leaves before getting In sync", () => {
+    const leaves = [{ viewerId: "chi", atServerMs: 22_000 }];
+
+    expect(recoveryAfterJoins(joins, states, leaves, 10_000)[0].recoveredMs).toBeNull();
   });
 });

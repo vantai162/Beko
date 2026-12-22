@@ -41,3 +41,5 @@
   [0001](adr/0001-coordinator-owns-room-state.md) (ranh giới service),
   [0002](adr/0002-sqlite-for-coordinator-state.md) (lưu state bằng SQLite).
 - Ma trận kịch bản [`docs/scenarios.md`](scenarios.md) thuộc epic "Ma trận kịch bản, tài liệu và báo cáo" ([#24](https://github.com/vantai162/Beko/issues/24)).
+- Lab tự động nhiều Viewer [`docs/lab.md`](lab.md) ([#21](https://github.com/vantai162/Beko/issues/21)): cách chạy, kịch bản,
+  số đo và giới hạn; số Skew và thời gian hồi phục trong `scenarios.md` lấy từ đây.

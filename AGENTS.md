@@ -46,8 +46,8 @@ Tự quyết trước, chỉ hỏi domain expert khi thật cần. Quy tắc đ�
 server/   Coordinator ASP.NET Core (.NET 10): Beko.Server/, Beko.Server.Tests/ (xem "Coordinator")
 media/    Media server Go (xem "Media server"; Pion thêm khi làm WebRTC)
 web/      React + Vite + TS
-scripts/  script dev (dev-smoke.sh, test-media.sh)
-docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/; scenarios.md
+scripts/  script dev (dev-smoke.sh, test-media.sh, lab.sh: lab nhiều Viewer)
+docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/; scenarios.md, lab.md
 .github/  CI (web-ci, server-ci, media-ci), template issue (epic, user story, issue nghiên cứu)
 compose.yaml  docker compose cho dev
 Makefile  lệnh dev chạy thẳng trên máy (make help)
@@ -271,11 +271,14 @@ docker compose up --build -d     # cả ba service; mở http://localhost:5173
 scripts/dev-smoke.sh             # kiểm web → coordinator → media server, SignalR qua proxy; đo độ trễ C# → Go
 scripts/skew-report.sh <timeline.ndjson> [500,1000]   # phân tích timeline Skew tải ở trang chủ (admin)
 scripts/test-media.sh            # bộ file test dùng chung (cần ffmpeg); --verify kiểm đáp án; xem testdata/media/README.md
+scripts/lab.sh run               # lab 5 Viewer Chrome headless × kịch bản × Sync Policy, tự dựng service; xem docs/lab.md
+scripts/lab.sh compare <cũ/summary.json> <mới/summary.json>   # so hai lần chạy lab
 docker compose down              # thêm -v để xoá volume (mất beko.db)
 ```
 
 CI: `web-ci.yml` chạy cùng các bước như `npm run ci`, rồi `npm run build`; `server-ci.yml` chạy restore, format, build,
-test; `media-ci.yml` chạy gofmt, vet, test, build. `scripts/dev-smoke.sh` chạy tay sau `docker compose up`. Thêm bước vào
+test; `media-ci.yml` chạy gofmt, vet, test, build. `scripts/dev-smoke.sh` chạy tay sau `docker compose up`;
+`scripts/lab.sh` chạy tay (cần Chrome, khoảng 30 phút cho đủ tổ hợp), không chạy trong CI. Thêm bước vào
 một bên thì thêm vào bên kia trong cùng thay đổi.
 
 ## Giữ quy tắc sống
