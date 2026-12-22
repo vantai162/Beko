@@ -17,6 +17,7 @@ public static class TelemetryKinds
     public const string VariantChanged = ViewerEventKinds.VariantChanged;
     public const string SyncPolicy = "syncPolicy";
     public const string Wait = "wait";
+    public const string InviteRotated = "inviteRotated";
 }
 
 // Timeline Skew và sự kiện của mỗi Room (#20). Giữ trong RAM rồi TelemetryWriter ghi xuống bảng telemetry theo lô, để

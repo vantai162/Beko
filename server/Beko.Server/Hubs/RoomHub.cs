@@ -92,6 +92,21 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
         }
     }
 
+    public async Task<string> RotateInvite()
+    {
+        var outcome = playback.RotateInvite(Context.ConnectionId);
+        switch (outcome.Result)
+        {
+            case RotateInviteResult.NotHost:
+                throw new HubException("not_host");
+            case RotateInviteResult.NotFound:
+                throw new HubException("room_not_found");
+            default:
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.InviteChanged, outcome.Change);
+                return outcome.InviteCode!;
+        }
+    }
+
     public Task Play() => BroadcastPlayback(playback.Play(Context.ConnectionId));
 
     public Task Pause() => BroadcastPlayback(playback.Pause(Context.ConnectionId));

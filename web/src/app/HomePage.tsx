@@ -1,7 +1,8 @@
-import { Badge, Card, Flex, Layout, Typography } from "antd";
-
+import { Badge, Button, Card, Flex, Input, Layout, Typography } from "antd";
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router";
 
+import { extractInviteCodeFromInput } from "~/lib/adminAuth";
 import { CreateRoomModal } from "~/modules/room/components/CreateRoomModal";
 import { InstanceRoomsCard } from "~/modules/room/components/InstanceRoomsCard";
 import { PerceivedSkewSettingsCard } from "~/modules/player/components/PerceivedSkewSettingsCard";
@@ -10,6 +11,8 @@ import { ServiceStatusCard } from "~/modules/status/components/ServiceStatusCard
 import { syncColors } from "~/shared/theme/tokens";
 
 export function HomePage() {
+  const navigate = useNavigate();
+  const [inviteInput, setInviteInput] = useState("");
   const {
     state,
     modalOpen,
@@ -33,6 +36,13 @@ export function HomePage() {
     };
   }, [audioContext]);
 
+  const handleJoinByInvite = () => {
+    const code = extractInviteCodeFromInput(inviteInput);
+    if (code) {
+      void navigate(`/rooms/${encodeURIComponent(code)}`);
+    }
+  };
+
   return (
     <Layout style={{ minHeight: "100vh" }}>
       <Layout.Content>
@@ -55,6 +65,24 @@ export function HomePage() {
             </Flex>
           </Card>
           <ServiceStatusCard />
+          <Card size="small" title="Vào Room bằng link mời">
+            <Flex gap="small">
+              <Input
+                value={inviteInput}
+                onChange={(e) => setInviteInput(e.target.value)}
+                onPressEnter={handleJoinByInvite}
+                placeholder="Dán link mời hoặc mã Room (không cần tài khoản)"
+                data-testid="home-join-invite-input"
+              />
+              <Button
+                onClick={handleJoinByInvite}
+                disabled={extractInviteCodeFromInput(inviteInput).length === 0}
+                data-testid="home-join-invite-btn"
+              >
+                Vào Room
+              </Button>
+            </Flex>
+          </Card>
           <PerceivedSkewSettingsCard audioContext={audioContext} device={null} />
           <InstanceRoomsCard
             state={state}

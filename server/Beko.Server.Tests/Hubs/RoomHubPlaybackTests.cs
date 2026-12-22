@@ -315,6 +315,71 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         Assert.Contains("room_not_found", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task HostRotatingInviteInvalidatesOldLinkWithoutDisconnectingCurrentViewers()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim tối", "Minh", null, false, null, null, null),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+        var oldInviteCode = room.Room.InviteCode;
+
+        await using var host = Connect(app);
+        await using var guest1 = Connect(app);
+        await using var guest2 = Connect(app);
+        var inviteChangedTcs = new TaskCompletionSource<InviteChange>();
+        var commandTcs = new TaskCompletionSource<PlaybackCommand>();
+        guest1.On<InviteChange>(RoomHubEvents.InviteChanged, change => inviteChangedTcs.TrySetResult(change));
+        guest1.On<PlaybackCommand>(RoomHubEvents.PlaybackCommand, cmd => commandTcs.TrySetResult(cmd));
+
+        await host.StartAsync(ct);
+        await guest1.StartAsync(ct);
+        await guest2.StartAsync(ct);
+
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", oldInviteCode, "Minh", room.HostToken, ct);
+        var snap1 = await guest1.InvokeAsync<RoomSnapshot>("JoinRoom", oldInviteCode, "Lan", null, ct);
+        var snap2 = await guest2.InvokeAsync<RoomSnapshot>("JoinRoom", oldInviteCode, "Lan", null, ct);
+        Assert.Equal("Lan", snap1.DisplayName);
+        Assert.Equal("Lan (2)", snap2.DisplayName);
+
+        // Khách không được đổi link mời.
+        var notHostErr = await Assert.ThrowsAsync<HubException>(() => guest1.InvokeAsync<string>("RotateInvite", ct));
+        Assert.Contains("not_host", notHostErr.Message, StringComparison.Ordinal);
+
+        // Host đổi link mời -> nhận link mới, cả phòng được báo.
+        var newInviteCode = await host.InvokeAsync<string>("RotateInvite", ct);
+        Assert.False(string.IsNullOrWhiteSpace(newInviteCode));
+        Assert.NotEqual(oldInviteCode, newInviteCode);
+        var notice = await inviteChangedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Minh", notice.ChangedBy);
+
+        // Link cũ hết hiệu lực trên HTTP lookup lẫn SignalR JoinRoom.
+        var oldLookup = await http.GetAsync(new Uri($"/api/rooms/{oldInviteCode}", UriKind.Relative), ct);
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, oldLookup.StatusCode);
+
+        await using var lateOld = Connect(app);
+        await lateOld.StartAsync(ct);
+        var joinOldErr = await Assert.ThrowsAsync<HubException>(() =>
+            lateOld.InvokeAsync<RoomSnapshot>("JoinRoom", oldInviteCode, "Chi", null, ct));
+        Assert.Contains("room_not_found", joinOldErr.Message, StringComparison.Ordinal);
+
+        // Người đang ở trong không bị đá và vẫn nhận lệnh phát từ Host.
+        await host.InvokeAsync("Play", ct);
+        var cmd = await commandTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.True(cmd.Anchor.Playing);
+
+        // Link mới vào bình thường.
+        await using var lateNew = Connect(app);
+        await lateNew.StartAsync(ct);
+        var joinedNew = await lateNew.InvokeAsync<RoomSnapshot>("JoinRoom", newInviteCode, "Chi", null, ct);
+        Assert.Equal(room.Room.RoomId, joinedNew.RoomId);
+    }
+
     private static HubConnection Connect(WebApplicationFactory<Program> app) =>
         new HubConnectionBuilder()
             .WithUrl(new Uri(app.Server.BaseAddress, "/hubs/room"), options =>

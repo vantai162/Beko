@@ -75,27 +75,38 @@ export function clearRememberedAdminSession(storage: StorageLike | null = safeLo
   }
 }
 
-export function loadViewerIdentity(storage: StorageLike | null = safeLocalStorage()): {
+export function loadSavedViewerIdentity(storage: StorageLike | null = safeLocalStorage()): {
   viewerToken: string | null;
-  displayName: string;
+  displayName: string | null;
 } {
   if (!storage) {
-    return { viewerToken: null, displayName: "Host" };
+    return { viewerToken: null, displayName: null };
   }
   try {
     const viewerToken = storage.getItem(VIEWER_TOKEN_STORAGE_KEY);
     const displayName = storage.getItem(VIEWER_DISPLAY_NAME_STORAGE_KEY);
     return {
       viewerToken: viewerToken && viewerToken.length > 0 ? viewerToken : null,
-      displayName: displayName && displayName.trim().length > 0 ? displayName.trim() : "Host",
+      displayName: displayName && displayName.trim().length > 0 ? displayName.trim() : null,
     };
   } catch {
-    return { viewerToken: null, displayName: "Host" };
+    return { viewerToken: null, displayName: null };
   }
 }
 
+export function loadViewerIdentity(storage: StorageLike | null = safeLocalStorage()): {
+  viewerToken: string | null;
+  displayName: string;
+} {
+  const saved = loadSavedViewerIdentity(storage);
+  return {
+    viewerToken: saved.viewerToken,
+    displayName: saved.displayName ?? "Host",
+  };
+}
+
 export function saveViewerIdentity(
-  viewerToken: string,
+  viewerToken: string | null,
   displayName: string,
   storage: StorageLike | null = safeLocalStorage(),
 ): void {
@@ -103,13 +114,39 @@ export function saveViewerIdentity(
     return;
   }
   try {
-    storage.setItem(VIEWER_TOKEN_STORAGE_KEY, viewerToken);
+    if (viewerToken && viewerToken.length > 0) {
+      storage.setItem(VIEWER_TOKEN_STORAGE_KEY, viewerToken);
+    }
     if (displayName.trim().length > 0) {
       storage.setItem(VIEWER_DISPLAY_NAME_STORAGE_KEY, displayName.trim());
     }
   } catch {
     // Ignore storage failures.
   }
+}
+
+export function buildInviteUrl(
+  inviteCode: string,
+  origin: string = typeof window !== "undefined" ? window.location.origin : "",
+): string {
+  const path = `/rooms/${encodeURIComponent(inviteCode)}`;
+  return origin ? `${origin.replace(/\/$/, "")}${path}` : path;
+}
+
+export function extractInviteCodeFromInput(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    return "";
+  }
+  const match = trimmed.match(/\/rooms\/([^/?#]+)/);
+  if (match && match[1]) {
+    try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      return match[1];
+    }
+  }
+  return trimmed.split(/[/?#]/)[0] ?? "";
 }
 
 export function buildCeilingHeightOptions(instanceCeiling: QualityCeilingSpec): LockedOption<number>[] {

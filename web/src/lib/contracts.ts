@@ -5,6 +5,7 @@ export const api = {
   instance: "/api/instance",
   adminSession: "/api/admin/session",
   rooms: "/api/rooms",
+  roomByInvite: (inviteCode: string) => `/api/rooms/${encodeURIComponent(inviteCode)}`,
   roomSkew: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/skew`,
   roomTelemetry: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/telemetry`,
   instanceUpload: "/api/instance/upload",
@@ -34,6 +35,8 @@ export const roomHub = {
   setWaitTimeout: "SetWaitTimeout",
   roomWaitChanged: "RoomWaitChanged",
   waitTimeoutChanged: "WaitTimeoutChanged",
+  rotateInvite: "RotateInvite",
+  inviteChanged: "InviteChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -107,6 +110,9 @@ export type SyncPolicy = "waitForAll" | "degradeThenSkip" | "free";
 
 // SyncPolicyChanged: gửi cho cả Room khi Host đổi Sync Policy; changedBy là tên hiển thị.
 export type SyncPolicyChange = { policy: SyncPolicy; changedBy: string };
+
+// InviteChanged: gửi cho cả Room khi Host đổi link mời (link cũ hết hiệu lực, người đang ở trong không bị đá).
+export type InviteChange = { changedBy: string };
 
 // Một mẫu thời điểm frame lên màn hình (rVFC), giờ server; gửi theo lô (docs/research/skew-measurement.md, phương án B).
 export type FrameTiming = { mediaTimeMs: number; presentedAtMs: number };

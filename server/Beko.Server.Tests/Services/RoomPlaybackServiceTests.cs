@@ -513,4 +513,44 @@ public sealed class RoomPlaybackServiceTests
         Assert.Equal(new WaitTimeoutChange(30_000, "Host"), _playback.SetWaitTimeout("c1", 30_000).Change);
         Assert.Equal(30_000, _playback.Join("c3", _inviteCode, "Chi", null)!.WaitTimeoutMs);
     }
+
+    [Fact]
+    public void DuplicateDisplayNamesGetIncrementingSuffixAndKeepItOnRejoin()
+    {
+        var lan1 = _playback.Join("c1", _inviteCode, "Lan", null)!;
+        var lan2 = _playback.Join("c2", _inviteCode, "lan", null)!;
+        var hostGuestName = _playback.Join("c3", _inviteCode, "Host", null)!;
+
+        Assert.Equal("Lan", lan1.DisplayName);
+        Assert.Equal("lan (2)", lan2.DisplayName);
+        Assert.Equal("Host (2)", hostGuestName.DisplayName);
+
+        _playback.Leave("c2");
+        var lan2Rejoined = _playback.Join("c4", _inviteCode, "Lan", lan2.ViewerToken)!;
+        Assert.True(lan2Rejoined.Rejoined);
+        Assert.Equal("lan (2)", lan2Rejoined.DisplayName);
+    }
+
+    [Fact]
+    public void HostCanRotateInviteAndOldCodeStopsWorkingWhileExistingMembersRemain()
+    {
+        _playback.Join("c1", _inviteCode, "Host", _hostToken);
+        var guest = _playback.Join("c2", _inviteCode, "Lan", null)!;
+
+        Assert.Equal(RotateInviteResult.NotHost, _playback.RotateInvite("c2").Result);
+
+        var rotated = _playback.RotateInvite("c1");
+        Assert.Equal(RotateInviteResult.Changed, rotated.Result);
+        Assert.NotNull(rotated.InviteCode);
+        Assert.NotEqual(_inviteCode, rotated.InviteCode);
+
+        // Link cũ hết hiệu lực với người vào sau, người đang ở trong vẫn còn trong danh sách Room và điều khiển được.
+        Assert.Null(_playback.Join("c3", _inviteCode, "Bình", null));
+        Assert.Contains(_playback.Viewers(guest.RoomId), v => v.ViewerId == guest.ViewerId && v.Online);
+        Assert.NotNull(_playback.Play("c1"));
+
+        var newGuest = _playback.Join("c4", rotated.InviteCode!, "Bình", null);
+        Assert.NotNull(newGuest);
+        Assert.Equal(guest.RoomId, newGuest.RoomId);
+    }
 }

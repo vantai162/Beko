@@ -89,6 +89,9 @@ public static class SyncPolicies
 // Gửi cho cả Room khi Host đổi Sync Policy (sync-policy.md mục 5: cả phòng được báo).
 public sealed record SyncPolicyChange(string Policy, string ChangedBy);
 
+// Gửi cho cả Room khi Host đổi link mời mới (link cũ hết hiệu lực, người đang ở trong không bị đá).
+public sealed record InviteChange(string ChangedBy);
+
 // Viewer báo mẫu clock đã lọc (RTT nhỏ nhất trong 16) và RTT lớn nhất gần đây (để chọn lead time của lệnh).
 public sealed record ClockReport(double OffsetMs, double RttMs, double MaxRttMs, int SampleCount);
 
@@ -104,6 +107,8 @@ public static class RoomHubEvents
     public const string RoomWaitChanged = "RoomWaitChanged";
 
     public const string WaitTimeoutChanged = "WaitTimeoutChanged";
+
+    public const string InviteChanged = "InviteChanged";
 }
 
 // Trạng thái của một Viewer cho cả phòng thấy (sync-policy.md mục 18). State: inSync, correcting, lagging, joining, away.

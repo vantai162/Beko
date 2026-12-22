@@ -1,6 +1,8 @@
 import type {
+  InviteChange,
   PlaybackCommandKind,
   PlaybackControl,
+  RoomInfo,
   RoomSnapshot,
   RoomViewer,
   RoomWait,
@@ -22,7 +24,16 @@ export type LastCommand = {
 };
 
 export type PlaybackConnection =
-  { kind: "connecting" } | { kind: "joined"; room: RoomSnapshot } | { kind: "error"; message: string };
+  | { kind: "idle" }
+  | { kind: "connecting" }
+  | { kind: "joined"; room: RoomSnapshot }
+  | { kind: "error"; message: string };
+
+export type InviteLookupState =
+  { kind: "checking" } | { kind: "valid"; room: RoomInfo } | { kind: "notFound" } | { kind: "error"; message: string };
+
+export type DeviceBaselineProbeState =
+  { kind: "probing" } | { kind: "ready"; summary: string; displayHdr: boolean | null };
 
 // hidden: video chưa được hiện (vào lần đầu); vào lại thì video vẫn hiện vì đang chạy theo mốc cũ trên máy.
 export type JoiningStatus = { phase: JoinPhase; hidden: boolean };
@@ -38,6 +49,8 @@ export type PlaybackSync = {
   syncPolicy: SyncPolicy;
   // Lần Host đổi Sync Policy gần nhất (để báo cả phòng); null khi chưa ai đổi từ lúc vào.
   syncPolicyChange: SyncPolicyChange | null;
+  // Lần Host đổi link mời gần nhất (để báo cả phòng); null khi chưa đổi.
+  inviteChange: InviteChange | null;
   // Đợt chờ của Wait for All (#10) và thời gian chờ tối đa Host đặt.
   wait: RoomWait;
   waitTimeoutMs: number;
@@ -50,6 +63,7 @@ export type PlaybackSync = {
   forceRun: () => Promise<void>;
   withdrawFromWait: () => Promise<void>;
   changeWaitTimeout: (timeoutMs: number) => Promise<void>;
+  rotateInviteLink: () => Promise<string>;
   serverNowMs: () => number;
   onVideoLoaded: () => void;
 };

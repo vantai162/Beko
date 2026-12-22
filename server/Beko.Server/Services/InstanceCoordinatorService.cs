@@ -35,7 +35,7 @@ public sealed class InstanceCoordinatorService
     private sealed class MutableRoomState
     {
         public required string RoomId { get; init; }
-        public required string InviteCode { get; init; }
+        public required string InviteCode { get; set; }
         public required string Name { get; set; }
         public required string HostViewerId { get; set; }
         public required string HostToken { get; init; }
@@ -278,7 +278,7 @@ public sealed class InstanceCoordinatorService
             }
 
             var roomId = CreateRandomToken(12);
-            var inviteCode = CreateRandomToken(16);
+            var inviteCode = CreateRandomToken(RoomIdentity.InviteCodeRandomBytes);
             var hostViewerId = $"v-{CreateRandomToken(8)}";
             var hostToken = string.IsNullOrWhiteSpace(request.HostToken)
                 ? CreateRandomToken(24)
@@ -430,6 +430,28 @@ public sealed class InstanceCoordinatorService
         }
     }
 
+    // Đổi bí mật trong link mời của Room: link cũ hết hiệu lực ngay, RoomId và Viewer đang ở trong không đổi.
+    public string? RotateInviteCode(string roomId)
+    {
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (room is null)
+            {
+                return null;
+            }
+
+            string nextCode;
+            do
+            {
+                nextCode = CreateRandomToken(RoomIdentity.InviteCodeRandomBytes);
+            }
+            while (_rooms.Any(r => string.Equals(r.InviteCode, nextCode, StringComparison.Ordinal)));
+
+            room.InviteCode = nextCode;
+            return nextCode;
+        }
+    }
     private double EffectiveUploadMbpsLocked() =>
         UploadBudgetPolicy.ResolveEffectiveUploadMbps(
             _instanceCeiling.TotalUploadMbps,
