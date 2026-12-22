@@ -142,6 +142,16 @@ export function InstanceRoomsCard({
             onRecordMeasurement={onRecordUploadMeasurement}
           />
 
+          {overview.usage.remainingEncodeSlots === 0 && (
+            <Alert
+              type="info"
+              showIcon
+              data-testid="encode-slots-exhausted"
+              title="Đã dùng hết luồng mã hoá lại"
+              description="Không ai phải chờ: Viewer đến sau dùng chung Variant đang chạy, không cao hơn mức máy họ xem được, kèm lý do; nếu không có mức phù hợp thì Degrade then Skip lo."
+            />
+          )}
+
           {overview.rooms.length === 0 ? (
             <Typography.Text type="secondary">Chưa có Room nào đang chạy trên instance này.</Typography.Text>
           ) : (

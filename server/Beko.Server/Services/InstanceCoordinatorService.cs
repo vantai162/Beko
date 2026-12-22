@@ -15,7 +15,8 @@ public sealed record StreamAllocationOperationResult(
     bool Succeeded,
     int HttpStatusCode,
     RoomInfo? Room,
-    ApiErrorResponse? Error);
+    ApiErrorResponse? Error,
+    EncodeSharingSpec? Sharing = null);
 
 public sealed class InstanceCoordinatorService
 {
@@ -358,6 +359,35 @@ public sealed class InstanceCoordinatorService
                 additionalEncodeSlots);
             if (!admission.Allowed)
             {
+                // Hết slot mã hoá: một Viewer không bao giờ bị chặn vì server bận, họ dùng chung Variant đang chạy
+                // (#56, quality.md mục 24). Xin nhiều slot một lúc thì vẫn là lỗi, nhưng kèm lý do và phương án.
+                if (string.Equals(admission.ErrorCode, "instance_encode_slots_exceeded", StringComparison.Ordinal))
+                {
+                    var sharing = EncodeSlotSharingPolicy.Resolve(
+                        usage.RemainingEncodeSlots,
+                        roomHasRunningVariant: room.UsedEncodeSlots > 0,
+                        viewerCanUseRunningVariant: null,
+                        degradeAllowed: true);
+                    if (additionalEncodeSlots == 1 && sharing.Action != EncodeSharingActions.None)
+                    {
+                        return new StreamAllocationOperationResult(
+                            true,
+                            StatusCodes.Status200OK,
+                            ToRoomInfo(room),
+                            null,
+                            new EncodeSharingSpec(sharing.Action, sharing.Reason, sharing.Message));
+                    }
+
+                    return new StreamAllocationOperationResult(
+                        false,
+                        StatusCodes.Status409Conflict,
+                        null,
+                        new ApiErrorResponse(
+                            admission.ErrorCode ?? "instance_capacity_exceeded",
+                            admission.ErrorMessage ?? "Tài nguyên instance không đủ."),
+                        new EncodeSharingSpec(sharing.Action, sharing.Reason, sharing.Message));
+                }
+
                 return new StreamAllocationOperationResult(
                     false,
                     StatusCodes.Status409Conflict,

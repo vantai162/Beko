@@ -198,6 +198,14 @@ export type UploadBudgetSpec = {
 export type SetUploadOverrideRequest = { mbps: number | null };
 export type RecordUploadMeasurementRequest = { mbps: number; measuredAtMs: number | null };
 
+// Viewer xin một luồng mã hoá nhưng server đã hết slot (#56): không chờ, dùng chung Variant đang chạy hoặc
+// Degrade then Skip, luôn kèm lý do.
+export type EncodeSharingSpec = {
+  action: "none" | "shareRunningVariant" | "degradeThenSkip" | "skip";
+  reason: "serverLoad" | "";
+  message: string;
+};
+
 export type BudgetDegradeSpec = {
   degrade: boolean;
   action: "degradeThenSkip" | "useLighterVariant" | "none";
