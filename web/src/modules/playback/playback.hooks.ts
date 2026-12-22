@@ -28,8 +28,10 @@ import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/sk
 import { createFrameTimingBatcher, FRAME_TIMING_BATCH_MS, viewerStateEvent } from "~/lib/skew/telemetry";
 import { positionAtMs } from "~/lib/sync/anchor";
 import { planCommand, runCommand, type CommandClock, type PlayoutTarget } from "~/lib/sync/commands";
-import { createDriftController, driftCorrectionFor } from "~/lib/sync/driftController";
+import { createDriftController, driftCorrectionFor, isViewerAway } from "~/lib/sync/driftController";
+import type { Correction } from "~/lib/sync/driftCorrection";
 import { isClockReadyToJoin, JOIN_SEEK_LEAD_MS, runJoin, type JoinPhase } from "~/lib/sync/joining";
+import { nextReconnectDelayMs } from "~/lib/sync/reconnect";
 import { DEFAULT_WAIT_TIMEOUT_MS, IDLE_WAIT, waitSecondsLeft } from "~/lib/sync/waitForAll";
 import { CLIENT_PLAYBACK_ZONES, ZONE_TICK_MS, type SyncZone } from "~/lib/sync/zones";
 import type {
@@ -60,7 +62,7 @@ function videoTarget(video: HTMLVideoElement): PlayoutTarget {
   };
 }
 
-const isHidden = () => document.visibilityState === "hidden";
+const isAway = () => isViewerAway(document.visibilityState, document.pictureInPictureElement !== null);
 const VIDEO_HAS_FRAME = 2; // HTMLMediaElement.HAVE_CURRENT_DATA
 const VIDEO_HAS_FUTURE_DATA = 3; // HTMLMediaElement.HAVE_FUTURE_DATA
 const JOIN_POLL_MS = 50;
@@ -159,6 +161,7 @@ export function usePlaybackSync(
   const requestMergeRef = useRef<((hidden: boolean) => void) | null>(null);
   const mergingRef = useRef(false);
   const onFrameRef = useRef<((frame: RawFrame) => void) | null>(null);
+  const onVisibilityChangeRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!enabled || !displayName) {
@@ -166,7 +169,12 @@ export function usePlaybackSync(
     }
 
     let stopped = false;
-    const hub = new HubConnectionBuilder().withUrl(roomHub.path).withAutomaticReconnect().build();
+    const hub = new HubConnectionBuilder()
+      .withUrl(roomHub.path)
+      .withAutomaticReconnect({
+        nextRetryDelayInMilliseconds: ({ previousRetryCount }) => nextReconnectDelayMs(previousRetryCount),
+      })
+      .build();
     hubRef.current = hub;
     const samples: ClockSample[] = [];
     const commandClock: CommandClock = { serverNowMs: () => localNowMs() + offsetRef.current, sleep };
@@ -181,7 +189,8 @@ export function usePlaybackSync(
     let busy = false;
     let currentZone: SyncZone = "inSync";
     let reportedState: ViewerState | null = null;
-    const settledState = (): ViewerState => (isHidden() ? "away" : currentZone);
+    let wasAway = isAway();
+    const settledState = (): ViewerState => (isAway() ? "away" : currentZone);
 
     const showPhase = (phase: JoinPhase | null, hidden: boolean) => {
       if (!stopped) {
@@ -336,10 +345,17 @@ export function usePlaybackSync(
     };
 
     const reportVisibility = () => {
+      const away = isAway();
+      if (away !== wasAway) {
+        wasAway = away;
+        // Xoá cửa sổ mẫu cũ để không trộn timestamp rVFC (tab hiện / PiP) với currentTime nền (Away).
+        drift.restart(false);
+      }
       if (!mergingRef.current) {
         reportState(settledState());
       }
     };
+    onVisibilityChangeRef.current = reportVisibility;
 
     // Sửa lệch lớn: seek tới vị trí Room tại lúc seek dự kiến xong (lead học dần, client-playback-sync.md).
     const correctionSeek = async (video: HTMLVideoElement) => {
@@ -353,6 +369,13 @@ export function usePlaybackSync(
         });
       drift.restart(true);
     };
+    const applyCorrection = (video: HTMLVideoElement, correction: Correction | null) => {
+      if (correction?.kind === "seek") {
+        void correctionSeek(video);
+      } else if (correction && video.playbackRate !== correction.rate) {
+        video.playbackRate = correction.rate;
+      }
+    };
     onFrameRef.current = (frame) => {
       const video = videoRef.current;
       const anchor = anchorRef.current;
@@ -363,13 +386,9 @@ export function usePlaybackSync(
         mediaTimeMs: frame.mediaTimeMs,
         shownAtMs: frame.presentedAtMs,
         anchor,
-        measuring: joined && !mergingRef.current && !isHidden(),
+        measuring: joined && !mergingRef.current && !isAway(),
       });
-      if (correction?.kind === "seek") {
-        void correctionSeek(video);
-      } else if (correction && video.playbackRate !== correction.rate) {
-        video.playbackRate = correction.rate;
-      }
+      applyCorrection(video, correction);
     };
     const ticker = startDriftTicker(
       () => {
@@ -378,10 +397,30 @@ export function usePlaybackSync(
         if (!video || !anchor || stopped) {
           return;
         }
+        const away = isAway();
+        if (away !== wasAway) {
+          wasAway = away;
+          drift.restart(false);
+        }
+        const nowMs = commandClock.serverNowMs();
+        const activePlayback = joined && !mergingRef.current && !busy && Boolean(video.currentSrc);
+        if (away && activePlayback && anchor.playing && !video.paused && video.readyState >= VIDEO_HAS_FUTURE_DATA) {
+          // Tab ẩn: trình duyệt ngừng rVFC nhưng âm thanh vẫn chạy; Worker giữ Drift Correction theo currentTime
+          // để khi quay lại âm thanh vẫn đúng vị trí (sync-policy.md mục 14).
+          applyCorrection(
+            video,
+            drift.audioSample({
+              positionMs: video.currentTime * 1000,
+              atMs: nowMs,
+              anchor,
+              measuring: true,
+            }),
+          );
+        }
         currentZone = drift.tick({
-          atMs: commandClock.serverNowMs(),
+          atMs: nowMs,
           anchor,
-          measuring: joined && !mergingRef.current && !busy && !isHidden() && Boolean(video.currentSrc),
+          measuring: activePlayback && !away,
           videoStopped: video.paused || video.readyState < VIDEO_HAS_FUTURE_DATA,
           positionMs: video.currentTime * 1000,
           buffered: video.readyState >= VIDEO_HAS_FUTURE_DATA && !video.seeking,
@@ -452,6 +491,19 @@ export function usePlaybackSync(
         }
       }
     });
+    hub.onclose((error) => {
+      joined = false;
+      reportedState = null;
+      if (!stopped) {
+        setJoining(null);
+        setConnection({
+          kind: "error",
+          message: error
+            ? `Mất kết nối tới Room (${error.message}). Hãy tải lại trang để vào lại.`
+            : "Kết nối tới Room đã đóng. Hãy tải lại trang để vào lại.",
+        });
+      }
+    });
     void (async () => {
       try {
         await hub.start();
@@ -471,6 +523,7 @@ export function usePlaybackSync(
       hubRef.current = null;
       requestMergeRef.current = null;
       onFrameRef.current = null;
+      onVisibilityChangeRef.current = null;
       ticker.stop();
       clearInterval(flushTimer);
       document.removeEventListener("visibilitychange", reportVisibility);
@@ -480,9 +533,15 @@ export function usePlaybackSync(
 
   useEffect(() => () => stopSamplerRef.current?.(), []);
 
-  const play = useCallback(() => void hubRef.current?.invoke(roomHub.play), []);
-  const pause = useCallback(() => void hubRef.current?.invoke(roomHub.pause), []);
-  const seek = useCallback((positionMs: number) => void hubRef.current?.invoke(roomHub.seek, positionMs), []);
+  const play = useCallback(() => {
+    void hubRef.current?.invoke(roomHub.play).catch(() => undefined);
+  }, []);
+  const pause = useCallback(() => {
+    void hubRef.current?.invoke(roomHub.pause).catch(() => undefined);
+  }, []);
+  const seek = useCallback((positionMs: number) => {
+    void hubRef.current?.invoke(roomHub.seek, positionMs).catch(() => undefined);
+  }, []);
   const changeSyncPolicy = useCallback(
     (policy: SyncPolicy) => hubRef.current?.invoke(roomHub.setSyncPolicy, policy) ?? Promise.resolve(),
     [],
@@ -508,7 +567,7 @@ export function usePlaybackSync(
       return;
     }
     stopSamplerRef.current?.();
-    stopSamplerRef.current = startFrameSampler(
+    const stopSampler = startFrameSampler(
       video,
       (performanceMs) => performanceToEpochMs(performanceMs, offsetRef.current),
       (frame) => {
@@ -516,6 +575,14 @@ export function usePlaybackSync(
         onFrameRef.current?.(frame);
       },
     );
+    const onPipChange = () => onVisibilityChangeRef.current?.();
+    video.addEventListener("enterpictureinpicture", onPipChange);
+    video.addEventListener("leavepictureinpicture", onPipChange);
+    stopSamplerRef.current = () => {
+      stopSampler();
+      video.removeEventListener("enterpictureinpicture", onPipChange);
+      video.removeEventListener("leavepictureinpicture", onPipChange);
+    };
     if (!mergingRef.current) {
       requestMergeRef.current?.(true);
     }

@@ -24,15 +24,27 @@ services:
       BEKO_MAX_FPS: ${BEKO_MAX_FPS:-60}
       BEKO_MAX_ENCODE_SLOTS: ${BEKO_MAX_ENCODE_SLOTS:-4}
       BEKO_SERVER_UPLOAD_MBPS: ${BEKO_SERVER_UPLOAD_MBPS:-100}
+      # Media Analysis (#55): cùng thư mục media với media server, để đường dẫn coordinator kiểm được là đường dẫn
+      # media server đọc được.
+      BEKO_MEDIA_ROOT: /media
+      BEKO_BITRATE_HEAVY_MBPS: ${BEKO_BITRATE_HEAVY_MBPS:-40}
+      BEKO_ANALYZE_FORCE_IDET: ${BEKO_ANALYZE_FORCE_IDET:-false}
     ports:
       - "5080:5080"
     volumes:
       - beko-data:/data
+      # Thư mục Media File của Host (chỉ đọc): ./media-files trên máy -> /media trong container.
+      - ${BEKO_MEDIA_DIR:-./media-files}:/media:ro
     depends_on:
       - media
 
   media:
     build: ./media
+    environment:
+      BEKO_FFPROBE: ffprobe
+      BEKO_FFMPEG: ffmpeg
+    volumes:
+      - ${BEKO_MEDIA_DIR:-./media-files}:/media:ro
 
 volumes:
   beko-data:

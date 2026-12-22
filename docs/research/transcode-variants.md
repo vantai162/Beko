@@ -1,7 +1,7 @@
 # Transcode và Variant: tạo trước hay khi cần, GPU trong Docker, HDR
 
-> Research cho [#52](https://github.com/vantai162/Beko/issues/52) (Epic [#49](https://github.com/vantai162/Beko/issues/49)). Mở khoá #56, #57, #72.
-> Số đo tái hiện bằng [`scripts/transcode-variants.sh`](scripts/transcode-variants.sh); ký hiệu `[Mn]` ở §4, nguồn ở §11.
+> Research cho [#52](https://github.com/vantai162/Beko/issues/52) (Epic [#49](https://github.com/vantai162/Beko/issues/49)), đính chính kỹ thuật và đo lại M1–M4, M6 ở [#128](https://github.com/vantai162/Beko/issues/128). Mở khoá #56, #57, #72.
+> Số đo tái hiện bằng [`scripts/transcode-variants.sh`](scripts/transcode-variants.sh); ký hiệu `[Mn]` ở §4, nguồn ở §13.
 
 ## 1. Câu hỏi
 
@@ -14,12 +14,12 @@ Ràng buộc nghiệp vụ đã chốt ([quality.md](../product/quality.md)): m�
 
 ## 2. Tóm tắt kết luận
 
-1. **Tạo khi cần là mặc định; tạo trước là tuỳ chọn của Host.** Độ trễ tới byte đầu tiên khi tạo khi cần đo được **277–631 ms** `[M3]` — đủ nhỏ để Viewer không phải chờ nếu Sync Policy giữ họ ở trạng thái Joining trong lúc đó. Tạo trước chỉ thắng ở chỗ triệt tiêu độ trễ đó và ổn định khi seek nhiều lần.
-2. **GPU nhanh hơn CPU khi có nhiều luồng cùng lúc, không hơn khi chỉ một luồng.** Một luồng 720p: libx264 nhanh hơn NVENC (434 ms so với 812 ms cho 10 s nội dung) `[M4]`. Bốn luồng cùng lúc: NVENC gần như tuyến tính (1 139 ms cho 4 luồng) còn libx264 bão hoà (1 325 ms cho 4 luồng, chỉ 1,31× thông lượng của một luồng) `[M4]`. Phòng 4–5 người xem cùng một file là trường hợp nhiều luồng → GPU là tài nguyên đúng để dành.
-3. **GPU trong Docker chỉ được NVENC trên Windows host** (NVIDIA Container Toolkit qua `/dev/dxg`) `[M5]`. QSV/VAAPI cần `/dev/dri` của Linux, không có trên Docker Desktop Windows `[M5][S3][S4]`; AMF là API của Windows host nên không dùng được trong container Linux `[S5]`. Trên Linux host thì VAAPI/QSV là đường chính `[S3]`.
-4. **Tone-map 4K HDR10 → SDR trên CPU chậm hơn realtime** (2 436 ms cho 2 s nội dung ở 4K) `[M6]` → không dùng được cho phát trực tiếp một luồng; chỉ dùng được khi tạo trước, hoặc khi có GPU. `tonemap_opencl` không mở được thiết bị OpenCL trên máy này `[M6]`.
-5. **Nên để trình duyệt tone-map trước, server tone-map sau**, và luôn ghi rõ đang dùng cách nào (đúng gợi ý trong [quality.md](../product/quality.md)). Lý do: trình duyệt tone-map được miễn phí trên GPU của Viewer và không tốn tài nguyên Host; server tone-map chỉ nên bật khi Host có GPU **và** Viewer không tự làm được.
-6. **Variant dùng chung = một encoder, nhiều Viewer**: khoá theo (Source, độ phân giải, codec hình, track âm thanh, chế độ HDR), đếm tham chiếu, chia sẻ qua segment ring buffer. Người đến sau nhận Variant đang chạy nếu nó không cao hơn mức máy họ xem được, kèm lý do (§8).
+1. **Tạo khi cần là mặc định; tạo trước là tuỳ chọn của Host.** Độ trễ tới byte đầu tiên khi tạo khi cần đo được **173–380 ms** (1080p SDR) và **482–747 ms** (4K HEVC HDR10) `[M3]` — đủ nhỏ để Viewer không phải chờ nếu Sync Policy giữ họ ở trạng thái Joining trong lúc đó. Tạo trước chỉ thắng ở chỗ triệt tiêu độ trễ đó và ổn định khi seek nhiều lần.
+2. **GPU giữ thông lượng tốt hơn CPU khi có nhiều luồng mã hoá đồng thời và không tốn gấp 4× dung lượng như đợt đo CBR cũ.** Ở cùng mức chất lượng không đổi (`-crf 23` / `-cq 23`), 4 luồng 720p trên `libx264` bão hoà (3 219 ms, chỉ đạt **1,17×** thông lượng 1 luồng) trong khi `h264_nvenc` (2 427 ms, **1,58×**) và `h264_qsv` (2 346 ms) nhanh hơn rõ rệt `[M4]`. Về dung lượng, `nvenc -rc vbr -cq 23 -b:v 0` chỉ lớn **~2,0–2,2×** `libx264` và `qsv -global_quality 23` chỉ **~1,0–1,35×** `[M1][M2]` (con số 4× ở đợt đo đầu là do so sánh khập khiễng giữa CRF 23 và CBR 4 Mbit/s cố định).
+3. **GPU trong Docker**: trên Windows host chỉ dùng được NVENC (NVIDIA Container Toolkit qua `/dev/dxg`) `[M5]`; QSV/VAAPI cần `/dev/dri` của Linux host `[M5][S3][S4]`; AMF không chạy trong container Linux `[S5]`. Trên Linux host, cả NVENC (khi có NVIDIA Container Toolkit) lẫn VAAPI/QSV (`/dev/dri/renderD*`) đều khả dụng.
+4. **Tone-map 4K HDR10 → SDR trên CPU chậm hơn realtime rất rõ** (**3 753 ms** cho 2 s = **0,53× realtime** với `zscale+hable`; **3 497 ms** = **0,57×** với `libplacebo`, SSIM = **0,974**) `[M6]` → không dùng được cho phát trực tiếp một luồng; chỉ dùng được khi tạo trước hoặc khi server có GPU.
+5. **Mặc định dùng Browser tone-mapping trên màn SDR nếu trình duyệt giải mã được 10-bit HDR; bày Server tone-mapping dạng tuỳ chọn tường minh** (khoá kèm lý do nếu server không có GPU và chưa tạo trước; tự rơi về Server tone-mapping nếu trình duyệt không giải mã được HDR/Dolby Vision), đồng nhất với [playback-method.md](playback-method.md) §4.3.
+6. **Variant dùng chung tách khoá hình và tiếng (`VideoVariantKey` có `fps` và `AudioVariantKey` riêng)**, chỉ Video Transcode chiếm Encode Slot; `media/` chỉ giữ `VariantRegistry` (ref-count, grace 15 s, báo slot), còn **Coordinator** (`ADR 0001`) nắm năng lực từng Viewer để khi hết slot trả Variant sẵn có **cao nhất ≤ năng lực Viewer** phát nền làm mờ kèm hộp thoại lựa chọn, không bao giờ bắt Viewer chờ (§6).
 
 ## 3. Phạm vi
 
@@ -29,74 +29,80 @@ Ràng buộc nghiệp vụ đã chốt ([quality.md](../product/quality.md)): m�
 
 ## 4. Số đo
 
-Môi trường `[M0]`: Windows 11 (win32 10.0.26300), Intel Core i9-12900H (20 luồng logic), NVIDIA GeForce RTX 3060 Laptop (6 144 MiB, driver 621.47), Intel Iris Xe (driver 31.0.101.4502), Docker 29.9.3 + Compose v5.7.1, FFmpeg 9.1 (build gyan.dev).
+Môi trường đo lại M1–M4, M6 `[M0-2026-12-21]` (đính chính sau khi vá `scripts/test-media.sh` và `scripts/transcode-variants.sh` ở [#128](https://github.com/vantai162/Beko/issues/128)): Linux 7.3.8 (Fedora 44), Intel Core i5-11400H (12 luồng logic, Intel Iris/UHD QSV `iHD`), NVIDIA GeForce RTX 3050 Laptop GPU (4 096 MiB, driver 620.85.02), FFmpeg 8.1.4. Riêng M5 (Docker GPU trên Windows host) giữ nguyên log đối chứng `[M0-win]` (Windows 11, RTX 3060 Laptop, Docker 29.9.3).
 
-Tái hiện: chạy `scripts/test-media.sh` để có bộ file #50, rồi `docs/research/scripts/transcode-variants.sh all`. Mỗi phép đo chạy **một lần**; sai số lớn nhất là thời gian khởi động tiến trình ffmpeg (~300 ms, thấy rõ ở các file ngắn: mọi file ~3 s đều ra 350–600 ms bất kể encoder). Các so sánh dưới đây đều giữa các phép đo có cùng sai số đó, nên chênh lệch nhiều lần là thật, chênh lệch vài chục ms thì không.
+> **Đính chính lỗi ở đợt đo cũ (2026-12-20)**:
+> 1. `M1–M2` cũ so sánh `libx264 -crf 23` (~0,8 Mbit/s) với `h264_nvenc -b:v 4M` cố định rồi kết luận GPU tốn dung lượng gấp 4 lần; bảng mới so đồng nhất chất lượng không đổi (`-crf 23` vs `-rc vbr -cq 23 -b:v 0` vs `-global_quality 23`) và giữ thêm cột `-b:v 4M` làm đối chứng.
+> 2. `M3` cũ thiếu `format=yuv420p` cho `h264_nvenc` trên nguồn 10-bit `2160p-hevc-hdr10.mkv` và nuốt lỗi bằng `|| true` → con số `382 ms` là thời gian FFmpeg crash. Đã thêm `format=yuv420p` và kiểm byte đọc thật.
+> 3. `M4` cũ báo cáo "10 s nguồn 1080p" nhưng bộ file sinh với `--duration 3` nên thực tế chỉ mã hoá 3 s/luồng; bảng mới đo trên clip đúng **10,00 s**.
+> 4. `M6` cũ chạy trên file `2160p-hevc-hdr10.mkv` chỉ gắn nhãn HDR10 lên pixel SDR (YAVG = 27,4); bảng mới chạy trên file đã chuyển không gian màu BT.709 → BT.2020 PQ bằng `zscale` (YAVG = 63,72).
 
-### M1–M2: tạo trước, 720p, một luồng
+Tái hiện: chạy `bash scripts/test-media.sh --duration 10 --force`, rồi `LIBVA_MESSAGING_LEVEL=0 bash docs/research/scripts/transcode-variants.sh all`. Mỗi phép đo chạy **một lần**; sai số chung là thời gian khởi động tiến trình ffmpeg (~150–300 ms).
 
-`[M1]` libx264 `-preset veryfast -crf 23`, `[M2]` h264_nvenc `-preset p5 -b:v 4M`.
+### M1–M2: tạo trước, 720p, một luồng (đồng nhất chất lượng không đổi)
 
-| File | Thời lượng | libx264 | h264_nvenc | h264_qsv |
-| --- | --- | --- | --- | --- |
-| source.mp4 (1080p) | 52,2 s | 5 227 ms · 5,3 MB | 2 686 ms · 21,5 MB | 3 743 ms · 20,3 MB |
-| anime-23.976-ass.mkv | 52,2 s | 5 758 ms · 5,2 MB | 3 145 ms · 21,5 MB | 5 189 ms · 20,3 MB |
-| multi-track.mkv | 52,2 s | 3 432 ms · 5,2 MB | 2 867 ms · 21,1 MB | 4 459 ms · 20,0 MB |
-| 2160p-hevc-hdr10.mkv | 3,0 s | 760 ms · 174 KB | 1 116 ms · 870 KB | 3 493 ms · 855 KB |
-| 1080p-h264-sdr.mp4 | 3,0 s | 498 ms · 179 KB | 581 ms · 769 KB | 2 221 ms · 732 KB |
+`[M1]` `libx264 -preset veryfast -crf 23`; `[M2]` `h264_nvenc -preset p5 -rc vbr -cq 23 -b:v 0` (kèm đối chứng `-b:v 4M`); `h264_qsv -preset veryfast -global_quality 23`.
+
+| File | Thời lượng | `libx264 -crf 23` | `nvenc -cq 23` | `nvenc -b:v 4M` (đối chứng cũ) | `qsv -global_quality 23` |
+| --- | --- | --- | --- | --- | --- |
+| source.mp4 (1080p) | 52,2 s | 3 909 ms · 5,31 MB (13,4×) | 2 776 ms · 11,73 MB (18,8×) | 2 529 ms · 21,51 MB (20,6×) | 2 592 ms · 7,19 MB (20,1×) |
+| 1080p-h264-sdr.mp4 | 10,0 s | 924 ms · 0,96 MB (10,8×) | 1 025 ms · 1,97 MB (9,8×) | 835 ms · 4,52 MB (12,0×) | 632 ms · 0,94 MB (15,8×) |
+| anime-23.976-ass.mkv | 10,0 s | 1 097 ms · 0,96 MB (9,1×) | 1 056 ms · 1,97 MB (9,5×) | 875 ms · 4,52 MB (11,5×) | 695 ms · 0,94 MB (14,4×) |
+| multi-track.mkv | 10,0 s | 762 ms · 0,97 MB (13,2×) | 960 ms · 1,56 MB (10,4×) | 784 ms · 3,59 MB (12,8×) | 527 ms · 0,83 MB (19,0×) |
+| 2160p-hevc-hdr10.mkv | 10,0 s | 2 585 ms · 0,63 MB (3,9×) | 2 741 ms · 1,30 MB (3,7×) | 2 658 ms · 3,74 MB (3,8×) | 2 527 ms · 0,63 MB (4,0×) |
 
 Đọc bảng:
-- **NVENC nhanh hơn 1,5–2× trên nội dung 1080p dài**, nhưng chậm hơn libx264 trên file 4K HDR ngắn `[M1][M2]`.
-- **Dung lượng NVENC/QSV lớn 4× libx264** ở cùng 720p (CBR 4 Mbit/s so với CRF 23 ≈ 0,8 Mbit/s trên nội dung này). Đây là trade-off thật, không phải chi tiết: tạo trước bằng GPU tốn ổ đĩa gấp 4 lần.
-- **Suy ra** cho một phim 2 giờ: libx264 ≈ 0,73 GB, NVENC 4 Mbit/s ≈ 2,96 GB cho mỗi mức 720p; thời gian tạo trước ≈ 12 phút (libx264, 10× realtime) hoặc ≈ 6 phút (NVENC, 19× realtime).
-- QSV **chạy được trên host** nhưng chậm nhất (1–14× realtime, không ổn định giữa các file) `[M1]`.
+- **NVENC/QSV nhanh hơn 1,4–1,5× trên nội dung 1080p dài** (`source.mp4` 52,2 s: 2,59–2,78 s so với 3,91 s của `libx264`). Trên nguồn 4K HEVC 10-bit 10 s, thời gian bị chi phối bởi decode 4K + `scale` trên CPU nên cả ba backend đều ~2,5–2,7 s (~4× realtime).
+- **Chênh lệch dung lượng thật ở cùng chất lượng không đổi nhỏ hơn nhiều so với 4×**: `nvenc -cq 23` chỉ lớn ~**2,0–2,2×** `libx264 -crf 23` (11,7 MB vs 5,3 MB trên 52,2 s), còn `qsv -global_quality 23` chỉ ~**1,0–1,35×** (7,2 MB vs 5,3 MB; thậm chí nhỏ hơn trên một số clip 10 s). Cột `nvenc -b:v 4M` (21,5 MB = 4,0×) chứng minh con số 4× trước đây là hệ quả của CBR cố định.
+- **Suy ra** cho một phim 2 giờ (720p): `libx264 -crf 23` ≈ 0,73 GB (~9 phút ở 13,4×); `qsv -global_quality 23` ≈ 0,99 GB (~6 phút); `nvenc -cq 23` ≈ 1,62 GB (~6,4 phút).
 
 ### M3: tạo khi cần — độ trễ tới byte đầu tiên
 
-| File | libx264 | h264_nvenc |
-| --- | --- | --- |
-| 1080p-h264-sdr.mp4 | 277 ms | 397 ms |
-| 2160p-hevc-hdr10.mkv | 631 ms | 382 ms |
+| File | `libx264 -crf 23` | `h264_nvenc -cq 23` | `h264_qsv -global_quality 23` |
+| --- | --- | --- | --- |
+| 1080p-h264-sdr.mp4 | 218 ms | 380 ms | 173 ms |
+| 2160p-hevc-hdr10.mkv | 656 ms | 747 ms | 482 ms |
 
-`[M3]` Đo bằng cách đọc byte đầu tiên từ pipe của ffmpeg (đã khởi động tiến trình, mở file, khởi tạo encoder, xuất frame đầu). Đây là **cận dưới** của độ trễ tạo khi cần: chưa tính demux tới điểm seek, cấp segment đầu cho trình duyệt, và bắt tay WebRTC/MSE. Nhưng nó cho biết phần "khởi động encoder" không phải nút cổ chai lớn: dù 4K HDR hay 1080p, dưới 1 giây.
+`[M3]` Đo bằng cách đọc byte đầu tiên từ pipe của ffmpeg (có `format=yuv420p` cho nguồn 10-bit, kiểm lỗi chặt không nuốt lỗi). Đây là **cận dưới** của độ trễ tạo khi cần (chưa tính demux tới điểm seek, cấp segment đầu qua MSE). Với cả 1080p lẫn 4K HDR10, khởi động encoder đều dưới 1 giây (`173–747 ms`).
 
 ### M4: số luồng mã hoá cùng lúc
 
-10 s nguồn 1080p, ra 720p, ghi ra `null`, N luồng chạy đồng thời.
+Đúng **10,00 s** nguồn `1080p-h264-sdr.mp4` mỗi luồng, ra 720p, ghi ra `null`, N luồng chạy đồng thời.
 
 | Encoder | 1 luồng | 2 luồng | 4 luồng | Thông lượng 4 luồng / 1 luồng |
 | --- | --- | --- | --- | --- |
-| libx264 | 434 ms | 675 ms | 1 325 ms | **1,31×** |
-| h264_nvenc | 812 ms | 843 ms | 1 139 ms | **2,85×** |
+| `libx264 -crf 23` | 939 ms (10,6×) | 1 676 ms (11,9×) | 3 219 ms (12,4×) | **1,17×** |
+| `h264_nvenc -cq 23` | 958 ms (10,4×) | 1 342 ms (14,9×) | 2 427 ms (16,5×) | **1,58×** |
+| `h264_qsv -global_quality 23` | 620 ms (16,1×) | 1 068 ms (18,7×) | 2 346 ms (17,1×) | **1,06×** (đỉnh 18,7× ở 2 luồng) |
 
-`[M4]` Đọc: libx264 đã dùng hết 20 luồng CPU cho một luồng, nên chạy 4 cùng lúc chỉ nhanh hơn 1,31× tổng cộng. NVENC gần như không tăng thời gian khi thêm luồng — đúng bản chất ASIC chuyên dụng. **Với phòng 4–5 Viewer xem cùng lúc, GPU là tài nguyên quyết định; CPU chỉ kham được 1–2 luồng 720p.**
+`[M4]` Đọc: `libx264` bão hoà CPU ngay từ 1–2 luồng nên 4 luồng cùng lúc chỉ tăng thông lượng **1,17×** (tốn 3,22 s cho 10 s video). `h264_nvenc` và `h264_qsv` vẫn đạt tổng thông lượng **16,5–18,7× realtime** dù decode/scale vẫn chạy trên CPU. **Với phòng 4–5 Viewer cần nhiều mức khác nhau, GPU giúp tách tải encode khỏi CPU; CPU thuần nên giới hạn `MaxEncodeSlotsCpu = 2`.**
 
 ### M5: GPU trong Docker
 
-| Backend | Windows host | Ghi chú |
-| --- | --- | --- |
-| NVENC | **chạy** | `docker run --gpus all`; `nvidia-smi` trong container thấy RTX 3060 `[M5]` |
-| QSV | **không** | `h264_qsv: Error creating a MFX session: -9`; container không có `/dev/dri` `[M5]` |
-| VAAPI | **không** | Cần `/dev/dri/renderD*`, chỉ có trên Linux host `[S3][S4]` |
-| AMF | **không** | API của driver Windows host, không có trong container Linux `[S5]` |
+Giữ nguyên log đối chứng `[M0-win]` trên Windows 11 host (RTX 3060, Docker 29.9.3; máy đo Linux hiện không cài NVIDIA Container Toolkit, nhưng đã xác nhận có sẵn `/dev/dri/renderD128` cho VAAPI/QSV).
 
-`[M5]` Bằng chứng đối chứng cho NVENC: cùng image, cùng lệnh, **có** `--gpus all` thì `h264_nvenc` mã hoá được; **không** có thì `Cannot load libcuda.so.1` và encoder mở thất bại. Trong container có `--gpus all`: `/dev/dxg` xuất hiện và `libcuda.so.1`/`libnvidia-ml.so.1` được mount. Đây đúng là cơ chế NVIDIA Container Toolkit mô tả `[S1]`.
+| Backend | Windows host (Docker Desktop) | Linux host | Ghi chú |
+| --- | --- | --- | --- |
+| NVENC | **chạy** | **chạy** (khi có NVIDIA Container Toolkit) | `docker run --gpus all`; `nvidia-smi` trong container thấy GPU `[M5]` |
+| QSV | **không** | **chạy** (mount `/dev/dri`) | Windows: `MFX session -9` vì thiếu `/dev/dri` `[M5]`; Linux host có `/dev/dri/renderD128` |
+| VAAPI | **không** | **chạy** (mount `/dev/dri`) | Cần `/dev/dri/renderD*`, chỉ có trên Linux host `[S3][S4]` |
+| AMF | **không** | **không** | API của driver Windows host, không có trong container Linux `[S5]` |
 
-Trên host (không qua Docker), cả `h264_nvenc` và `h264_qsv` đều chạy được `[M1]`.
+`[M5]` Bằng chứng đối chứng cho NVENC trên Windows host: cùng image, cùng lệnh, **có** `--gpus all` thì `h264_nvenc` mã hoá được; **không** có thì `Cannot load libcuda.so.1` và encoder mở thất bại. Trong container có `--gpus all`: `/dev/dxg` xuất hiện và `libcuda.so.1`/`libnvidia-ml.so.1` được mount `[S1]`.
 
 ### M6: tone-map HDR10 → SDR (4K)
 
-Nguồn `2160p-hevc-hdr10.mkv` (3840×2160, HEVC 10-bit, PQ/BT.2020), lấy frame ở 40% độ dài (đầu file là khung đen do fade-in, nên đo ở đầu file sẽ ra ảnh đen và SSIM vô nghĩa — đã gặp và sửa khi làm).
+Nguồn `2160p-hevc-hdr10.mkv` (3840×2160, HEVC 10-bit, BT.2020/PQ chuyển đổi chuẩn bằng `zscale` từ nguồn SDR 100 nit), lấy đoạn 2 s ở 40% độ dài (tránh fade-in đen ở đầu clip).
 
 | Cách | Thời gian cho 2 s nội dung | So với realtime |
 | --- | --- | --- |
-| CPU: `zscale` + `tonemap=hable` | 2 436 ms | **0,82×** |
-| `libplacebo` (bt2446a) | 3 536 ms | 0,57× |
+| CPU: `zscale` + `tonemap=hable` | 3 753 ms | **0,53×** |
+| `libplacebo` (bt2446a) | 3 497 ms | **0,57×** |
 | `tonemap_opencl` | không mở được thiết bị OpenCL | — |
 
-`[M6]` Chất lượng: SSIM giữa frame của CPU `zscale`+`hable` và `libplacebo` = **0,979** — hai cách cho kết quả gần nhau, khác biệt chủ yếu ở cách nén dải sáng. Độ sáng trung bình của nguồn (không tone-map) là YAVG 27,4.
+`[M6]` Chất lượng: SSIM giữa frame của CPU `zscale+hable` và `libplacebo` = **0,974**. Độ sáng trung bình của nguồn PQ chuẩn (không tone-map) là `YAVG = 63,72` (tăng từ 27,4 khi file cũ gắn nhãn HDR10 giả lên pixel SDR).
 
-Kết luận: **tone-map 4K trên CPU chậm hơn realtime**, tức là không thể vừa decode 4K HEVC vừa tone-map 4K vừa encode trên CPU của máy này trong một luồng. Đây là con số quyết định cho mục 3.
+Kết luận: **tone-map 4K trên CPU (~0,53–0,57× realtime) chậm hơn realtime gần gấp đôi**, tức là tuyệt đối không thể phát trực tiếp một luồng 4K HDR → SDR bằng CPU. Đây là cơ sở định lượng bắt buộc cho chính sách mặc định **Browser tone-mapping** và khoá **Server tone-mapping** kèm lý do nếu server không có GPU và chưa tạo trước bản SDR (xem thêm phân tích trade-off chi tiết tại [playback-method.md](playback-method.md) §4.3).
 
 ## 5. Phương án
 
@@ -104,11 +110,11 @@ Kết luận: **tone-map 4K trên CPU chậm hơn realtime**, tức là không t
 
 **A. Chỉ tạo khi cần (mặc định).**
 - Pros: không tốn ổ đĩa, không tốn thời gian chờ; luôn khớp nhu cầu thật; máy không GPU vẫn dùng được (CPU chậm nhưng đúng).
-- Cons: độ trễ 277–631 ms cho mỗi lần bắt đầu hoặc seek `[M3]`; server yếu thì Viewer đến sau phải chờ hoặc bị Skip (đúng hệ quả mà [quality.md](../product/quality.md) mục 6 yêu cầu phải nói ra).
+- Cons: độ trễ 173–747 ms cho mỗi lần bắt đầu hoặc seek `[M3]`; khi server không có GPU và hết Encode Slot, Viewer đến sau phải dùng chung Variant sẵn có (hoặc bị Skip khi lag theo `quality.md` mục 6, 24 — **không bao giờ bắt Viewer chờ**).
 
 **B. Tạo trước toàn bộ ladder.**
 - Pros: độ trễ gần 0, seek rẻ, chất lượng ổn định, không phụ thuộc GPU lúc phát.
-- Cons: dung lượng × số mức (0,73 GB/phim/720p bằng libx264, ~3 GB bằng NVENC — *suy ra* từ `[M1][M2]`); phải chạy hàng đợi nền; mức thừa thì vô ích.
+- Cons: dung lượng × số mức (~0,73 GB/phim/720p bằng `libx264 -crf 23`, ~0,99 GB bằng `qsv`, ~1,62 GB bằng `nvenc -cq 23` — *suy ra* từ `[M1][M2]`); phải chạy hàng đợi nền; mức thừa thì vô ích.
 
 **C. Tạo trước các mức hay dùng + tạo khi cần phần còn lại (đề xuất).**
 - Pros: mức phổ biến có sẵn, mức hiếm vẫn phục vụ được; dung lượng chỉ trả cho cái thật sự dùng.
@@ -126,9 +132,9 @@ Kết luận: **tone-map 4K trên CPU chậm hơn realtime**, tức là không t
 - Pros: một kết quả duy nhất cho mọi Viewer, kiểm soát được chất lượng.
 - Cons: **4K trên CPU chậm hơn realtime** `[M6]` → không phát nổi; tốn GPU của Host cho việc Viewer làm được miễn phí; phá nguyên tắc "giữ bản gốc khi giữ được" (quality.md mục 11).
 
-**C. Trình duyệt trước, server khi Viewer không làm được và Host có GPU (đề xuất).**
-- Pros: đúng nguyên tắc giữ gốc; không tốn tài nguyên Host khi không cần; vẫn có đường lui cho máy yếu.
-- Cons: hai đường, phải ghi rõ đang dùng đường nào (quality.md yêu cầu).
+**C. Mặc định Browser tone-mapping trên màn SDR khi trình duyệt giải mã được 10-bit HDR; bày Server tone-mapping dạng tuỳ chọn tường minh (đề xuất, chốt 2026-12-20).**
+- Pros: giữ nguyên bitstream Original (`quality.md` mục 11), không tốn GPU server và không thêm độ trễ/drift; vẫn bày tuỳ chọn Server tone-mapping cho Viewer (khoá kèm lý do nếu server không có GPU và chưa tạo trước bản SDR) và tự rơi về Server tone-mapping khi trình duyệt không giải mã được HDR/Dolby Vision.
+- Cons: hai đường, phải ghi rõ trạng thái tone-mapping trong bảng "Nguồn và đang phát" (xem bảng so sánh trade-off chi tiết tại [playback-method.md](playback-method.md) §4.3).
 
 ### 5.3 GPU trong Docker
 
@@ -163,39 +169,45 @@ services:
 
 ## 6. Cơ chế dùng chung một Variant đang chạy
 
-Mục 24 của [quality.md](../product/quality.md): không bắt Viewer chờ vì server bận; hết sức mã hoá thì người đến sau dùng chung Variant đang chạy, không cao hơn mức máy họ xem được, kèm lý do.
+Mục 11, 14, 17, 24 của [quality.md](../product/quality.md) và [ADR 0001](../adr/0001-coordinator-owns-room-state.md): tách riêng hình và tiếng, bảo toàn `fps` gốc, không bắt Viewer chờ vì server bận; khi hết Encode Slot thì dùng chung Variant sẵn có tốt nhất mà máy họ phát được.
 
-**Khoá của một Variant** (`VariantKey`, đề xuất đưa vào contract):
+**Tách riêng khoá hình và khoá tiếng** (đính chính lỗi gộp chung âm thanh và thiếu `fps` ở bản cũ):
 
 ```
-VariantKey = (sourceId, videoHeight, videoCodec, audioTrackId, audioCodecChannels, hdrMode)
+VideoVariantKey = (sourceId, height, fps, videoCodec, hdrMode)
+  // fps chuẩn hoá ("24000/1001", "60", ...); hdrMode ∈ { passthrough, server-tonemap-sdr }
+  // videoCodec = "copy" khi Direct Play / Remux
+
+AudioVariantKey = (sourceId, trackIndex, audioCodec, channels, bitrateKbps)
+  // audioCodec ∈ { copy, flac, aac }
 ```
 
-Không đưa Viewer vào khoá: hai Viewer cùng máy xem cùng file phải dùng chung một encoder.
+- Không đưa `viewerId` vào khoá: hai Viewer cùng mức hình nhưng khác track/codec âm thanh vẫn **dùng chung đúng một video encoder** (nhờ MSE dùng `SourceBuffer` độc lập cho hình và tiếng).
+- **Quy tắc tính Encode Slot**: **chỉ Video Transcode** (mã hoá lại hình: hạ độ phân giải/fps, đổi codec hình, hoặc Server tone-mapping) mới chiếm 1 slot trong `MaxConcurrentEncodeSlots`. **Remux** và **Audio-only Transcode** vẫn ref-count để dùng chung nhưng **không chiếm Encode Slot** (chỉ tính vào ngân sách upload).
 
-**Vòng đời** (`VariantRegistry` trong `media/internal/stream/`):
+**Ranh giới service (`ADR 0001`) và vòng đời**:
 
-1. Viewer yêu cầu một `VariantKey`. Registry tra bảng.
-2. **Có** → tăng tham chiếu, gắn Viewer vào ring buffer ở segment mới nhất (không phải segment đã phát qua đầu họ).
-3. **Không có** → kiểm tra slot mã hoá còn trống. Còn → khởi động encoder, gán chủ sở hữu. Hết → chọn Variant đang chạy **thấp nhất mà không cao hơn** khả năng của Viewer, trả kèm lý do (`"server đang mã hoá tối đa; bạn đang xem 720p thay vì 1080p"`). Không có Variant nào phù hợp → Skip (quality.md mục 17).
-4. Người cuối rời đi → giữ encoder sống thêm **một grace period** (đề xuất 15 s, để chuyển Viewer hoặc seek không phải dựng lại), rồi dừng.
+1. **`media/` (`VariantRegistry`)**: chỉ làm việc kỹ thuật — ref-count theo `VideoVariantKey` và `AudioVariantKey`, chia sẻ segmented fMP4 qua ring buffer (GOP 1 s khi tạo khi cần), giữ grace period **15 s** khi người cuối rời đi, và trả trạng thái `{ usedEncodeSlots, maxConcurrentEncodeSlots, activeVideoVariants }`. `media/` không nắm năng lực Viewer và không tự chọn thay Viewer.
+2. **Coordinator (`server/`)**: nắm năng lực của từng Viewer và quyết định cấp phát Variant:
+   - Nếu `VideoVariantKey` đã chạy → gắn Viewer vào ngay (ref-count tăng).
+   - Nếu chưa chạy và còn Encode Slot → yêu cầu `media/` khởi chạy encoder mới.
+   - Nếu **hết Encode Slot** → không trả `409 Conflict` và không ép im lặng: Coordinator tìm `previewVariant` là **Variant đang chạy cao nhất ≤ năng lực Viewer** (đính chính bản cũ chọn "thấp nhất" trái `quality.md` mục 7, 24), trả `status: "slot_exhausted"` kèm danh sách Variant sẵn có + lý do khoá các mức khác, đồng thời báo Host (`server quá tải`, `quality.md` mục 21).
+   - **UX trên Web**: phát ngay `previewVariant` ở nền làm mờ kèm hộp thoại lựa chọn (chọn trong các Variant đang chạy hoặc `Chỉ âm thanh`). **Biên cạnh `previewVariant = null`** (không có Variant đang chạy nào ≤ năng lực Viewer): không tự tắt hình (`quality.md` mục 18) và không ép vào Variant quá sức máy (`quality.md` mục 24); giữ Viewer ở trạng thái chưa sẵn sàng phát hình (không kéo Room vào `Wait for All`), mở ngay hộp thoại để Viewer tự chọn `Chỉ âm thanh` hoặc chờ có slot trống.
 
 **Hai chi tiết quyết định chất lượng trải nghiệm:**
 
-- **Keyframe interval** quyết định độ trễ vào giữa chừng: người mới chỉ vào được từ keyframe kế tiếp. Đề xuất **GOP 1 s** khi tạo khi cần: đổi 100% bitrate lấy vào ngay, đúng ưu tiên "Skew thấp nhất" của dự án.
-- **Variant đang chạy không cao hơn mức Viewer xem được**: nếu Viewer chỉ giải mã được 720p mà Variant đang chạy là 1080p, **không** được gắn họ vào (sẽ rớt frame). Phải có Variant thấp hơn hoặc Skip.
-
-**Vì sao ring buffer chứ không phát lại từ đầu**: Viewer đến sau cần segment gần hiện tại để bám playhead của Room; phát lại từ đầu là việc của seek, không phải join.
+- **Keyframe interval (GOP 1 s)** khi tạo khi cần: người mới chỉ vào được từ keyframe kế tiếp, và seek trên file lớn 4K (> 50 GB) nhảy theo segment boundary (`-ss` trước `-i`) để không tải lại từ đầu và giữ ổn định `Skew`.
+- **Variant đang chạy không cao hơn mức Viewer xem được**: nếu Viewer chỉ giải mã được 720p mà Variant đang chạy là 1080p, không được gắn họ vào (sẽ rớt frame).
 
 ## 7. Tuỳ chọn đưa vào app
 
 | Tuỳ chọn | Mặc định | Trade-off | Mitigation |
 | --- | --- | --- | --- |
 | Tạo trước Variant | tắt (tạo khi cần) | tốn ổ đĩa, hàng đợi nền | bật theo file hoặc library; hiện ước tính dung lượng và thời gian trước khi bật |
-| Encoder khi có GPU | NVENC (NVIDIA) | dung lượng lớn hơn CRF 4× `[M1][M2]` | cho Host chọn CRF/bitrate; hiện bitrate thật trên nhãn |
+| Encoder khi có GPU | NVENC / QSV (VBR CQ) | dung lượng NVENC CQ 23 lớn hơn libx264 ~2,0–2,2×; QSV ~1,0–1,35× `[M1][M2]` | không dùng CBR cố định 4M; hiện bitrate thật trên nhãn |
 | GPU trong Docker | tắt (profile riêng) | cần cấu hình Host | compose mặc định chạy CPU; ghi rõ trong log khi không thấy GPU |
-| Tone-map HDR ở server | tắt | tốn GPU, 4K CPU không nổi `[M6]` | chỉ bật khi Viewer không tự tone-map được; nhãn ghi "đã tone-map ở server" |
-| Số luồng mã hoá tối đa | 2 trên CPU, 4 trên GPU | hết slot thì Viewer dùng chung Variant thấp hơn | báo Host (quality.md mục 21), nhãn kèm lý do |
+| Server tone-mapping cho HDR | tắt (mặc định Browser tone-mapping) | tốn GPU, 4K CPU chỉ đạt 0,53–0,57× realtime `[M6]` | bày tuỳ chọn tường minh (khoá kèm lý do nếu thiếu GPU và chưa tạo trước); tự bật nếu trình duyệt không giải mã được HDR/DV |
+| Số luồng mã hoá tối đa | 2 trên CPU, 4 trên GPU | hết slot thì Coordinator trả Variant sẵn có cao nhất ≤ năng lực Viewer kèm hộp thoại | báo Host (quality.md mục 21), nhãn kèm lý do |
 | GOP khi tạo khi cần | 1 s | bitrate cao hơn | đổi được ở cấu hình nâng cao |
 | Grace period giữ encoder | 15 s | tốn tài nguyên nếu phòng rỗng | dừng ngay khi phòng không còn ai |
 

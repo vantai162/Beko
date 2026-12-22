@@ -17,7 +17,7 @@ Tài liệu này chia hai phần như [quality](quality.md). **Quyết định n
 **Wait for All**
 
 6. Timeout tính cho cả đợt chờ; người stall liên tục không đẩy lùi được deadline (bê từ Jellyfin). Host chỉnh được timeout.
-7. Viewer đã bị timeout ở lại Degrade then Skip tới khi phát ổn định ở chất lượng đầy đủ; trong lúc đó phòng không chờ họ nữa (tránh phòng giật liên tục vì một máy yếu).
+7. Viewer đã bị timeout ở lại Degrade then Skip tới khi phát ổn định ở chất lượng đầy đủ; trong lúc đó phòng không chờ họ nữa (tránh phòng giật liên tục vì một máy yếu). Viewer lag lặp lại trong vòng 20 s kể từ khi đợt chờ trước của chính họ kết thúc cũng rơi thẳng về Degrade then Skip thay vì mở đợt chờ mới (bằng cửa sổ đếm đợt Lagging trong `sync-zones.md`).
 8. Bỏ chờ (ép chạy): Host Only → chỉ Host; Everyone → ai cũng được. Tự rút khỏi đợt chờ: mọi Viewer, cho chính mình, ở mọi chế độ Playback Control.
 
 **Degrade then Skip**

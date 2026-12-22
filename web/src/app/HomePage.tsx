@@ -1,10 +1,11 @@
 import { Badge, Button, Card, Flex, Input, Layout, Space, Typography } from "antd";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import { extractInviteCodeFromInput } from "~/lib/adminAuth";
 import { CreateRoomModal } from "~/modules/room/components/CreateRoomModal";
 import { InstanceRoomsCard } from "~/modules/room/components/InstanceRoomsCard";
+import { PerceivedSkewSettingsCard } from "~/modules/player/components/PerceivedSkewSettingsCard";
 import { useRoomLobby } from "~/modules/room/room.hooks";
 import { ServiceStatusCard } from "~/modules/status/components/ServiceStatusCard";
 import { syncColors } from "~/shared/theme/tokens";
@@ -12,8 +13,28 @@ import { syncColors } from "~/shared/theme/tokens";
 export function HomePage() {
   const navigate = useNavigate();
   const [inviteInput, setInviteInput] = useState("");
-  const { state, modalOpen, openCreateModal, closeCreateModal, submitCreateRoom, forgetAdminAccess, downloadTimeline } =
-    useRoomLobby();
+  const {
+    state,
+    modalOpen,
+    openCreateModal,
+    closeCreateModal,
+    submitCreateRoom,
+    forgetAdminAccess,
+    downloadTimeline,
+    setUploadOverrideMbps,
+    recordUploadMeasurement,
+  } = useRoomLobby();
+  const [audioContext] = useState<AudioContext | null>(() =>
+    typeof AudioContext === "undefined" ? null : new AudioContext(),
+  );
+
+  useEffect(() => {
+    return () => {
+      if (audioContext) {
+        void audioContext.close().catch(() => { });
+      }
+    };
+  }, [audioContext]);
 
   const handleJoinByInvite = () => {
     const code = extractInviteCodeFromInput(inviteInput);
@@ -34,13 +55,13 @@ export function HomePage() {
           <Typography.Text strong type="secondary">
             BEKO
           </Typography.Text>
-          <Typography.Title style={{ margin: 0 }}>Watch Party độ trễ thấp</Typography.Title>
+          <Typography.Title style={{ margin: 0 }}>Watch Party với Synchronized Playout</Typography.Title>
           <Typography.Text type="secondary">Mọi người thấy cùng một khung hình cùng lúc.</Typography.Text>
           <Card size="small">
             <Flex gap="middle">
-              <Badge color={syncColors.ok} text="đồng bộ" />
-              <Badge color={syncColors.adjusting} text="đang chỉnh" />
-              <Badge color={syncColors.off} text="lệch" />
+              <Badge color={syncColors.ok} text="In sync" />
+              <Badge color={syncColors.adjusting} text="Correcting" />
+              <Badge color={syncColors.off} text="Lagging" />
             </Flex>
           </Card>
           <ServiceStatusCard />
@@ -62,22 +83,15 @@ export function HomePage() {
               </Button>
             </Flex>
           </Card>
+          <PerceivedSkewSettingsCard audioContext={audioContext} device={null} />
           <InstanceRoomsCard
             state={state}
             onOpenCreate={openCreateModal}
             onForgetAdmin={forgetAdminAccess}
             onDownloadTimeline={(roomId) => void downloadTimeline(roomId)}
+            onSetUploadOverride={setUploadOverrideMbps}
+            onRecordUploadMeasurement={recordUploadMeasurement}
           />
-          <Space wrap>
-            <Button type="primary" size="large" onClick={openCreateModal}>
-              Tạo phòng
-            </Button>
-            <Link to="/away">
-              <Button size="large" data-testid="nav-away-link">
-                Chế độ ẩn tab (Away)
-              </Button>
-            </Link>
-          </Space>
           <CreateRoomModal
             open={modalOpen}
             state={state}

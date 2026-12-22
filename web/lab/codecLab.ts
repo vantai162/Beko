@@ -9,6 +9,7 @@ type Verdict = {
   canPlayType: string;
   mse: boolean | null;
   decodingInfo: DecodingVerdict | null;
+  decodingInfoMse: DecodingVerdict | null;
   error: string | null;
 };
 
@@ -68,17 +69,20 @@ async function probeVideo(
 ): Promise<Probe> {
   const mime = contentType.split(";")[0];
   const container = mime === "video/x-matroska" ? "mkv" : mime === "video/webm" ? "webm" : "mp4";
-  const info = await decodingInfo({
-    type: "file",
-    video: {
-      contentType,
-      width: size.width,
-      height: size.height,
-      framerate: options.framerate ?? 23.976,
-      bitrate: options.bitrate ?? 20_000_000,
-      ...(options.transferFunction ? { transferFunction: options.transferFunction } : {}),
-      ...(options.colorGamut ? { colorGamut: options.colorGamut } : {}),
-    },
+  const videoConfig: VideoConfiguration = {
+    contentType,
+    width: size.width,
+    height: size.height,
+    framerate: options.framerate ?? 23.976,
+    bitrate: options.bitrate ?? 20_000_000,
+    ...(options.transferFunction ? { transferFunction: options.transferFunction } : {}),
+    ...(options.colorGamut ? { colorGamut: options.colorGamut } : {}),
+  };
+  const info = await decodingInfo({ type: "file", video: videoConfig });
+  const mseContentType = container === "mkv" ? contentType.replace("video/x-matroska", "video/mp4") : contentType;
+  const infoMse = await decodingInfo({
+    type: "media-source",
+    video: { ...videoConfig, contentType: mseContentType },
   });
   return {
     id,
@@ -89,7 +93,12 @@ async function probeVideo(
       canPlayType: video.canPlayType(contentType),
       mse: mseSupport(contentType),
       decodingInfo: info && { supported: info.supported, smooth: info.smooth, powerEfficient: info.powerEfficient },
-      error: info?.error ?? null,
+      decodingInfoMse: infoMse && {
+        supported: infoMse.supported,
+        smooth: infoMse.smooth,
+        powerEfficient: infoMse.powerEfficient,
+      },
+      error: info?.error ?? infoMse?.error ?? null,
     },
   };
 }
@@ -102,14 +111,17 @@ async function probeAudio(
 ): Promise<Probe> {
   const mime = contentType.split(";")[0];
   const container = mime.includes("matroska") ? "mkv" : mime.startsWith("audio/") ? "audio" : "mp4";
-  const info = await decodingInfo({
-    type: "file",
-    audio: {
-      contentType,
-      channels: String(channels),
-      samplerate: 48_000,
-      bitrate: options.bitrate ?? 640_000,
-    },
+  const audioConfig: AudioConfiguration = {
+    contentType,
+    channels: String(channels),
+    samplerate: 48_000,
+    bitrate: options.bitrate ?? 640_000,
+  };
+  const info = await decodingInfo({ type: "file", audio: audioConfig });
+  const mseContentType = container === "mkv" ? contentType.replace("audio/x-matroska", "audio/mp4") : contentType;
+  const infoMse = await decodingInfo({
+    type: "media-source",
+    audio: { ...audioConfig, contentType: mseContentType },
   });
   return {
     id,
@@ -121,7 +133,12 @@ async function probeAudio(
       canPlayType: video.canPlayType(contentType),
       mse: mseSupport(contentType),
       decodingInfo: info && { supported: info.supported, smooth: info.smooth, powerEfficient: info.powerEfficient },
-      error: info?.error ?? null,
+      decodingInfoMse: infoMse && {
+        supported: infoMse.supported,
+        smooth: infoMse.smooth,
+        powerEfficient: infoMse.powerEfficient,
+      },
+      error: info?.error ?? infoMse?.error ?? null,
     },
   };
 }
@@ -152,21 +169,21 @@ async function run(): Promise<LabResult> {
     }
   }
 
-  // --- hình: HDR ---
-  for (const [id, codec] of [
-    ["hevc", "hvc1.2.4.L150.B0"],
-    ["av1", "av01.0.09M.10"],
-    ["vp9", "vp09.02.10.10"],
+  // --- hình: HDR (đủ tham số màu primaries/transfer/matrix cho AV1/VP9 theo chuẩn ISOBMFF/WebM) ---
+  for (const [id, sdrCodec, pqCodec, hlgCodec] of [
+    ["hevc", "hvc1.2.4.L150.B0", "hvc1.2.4.L150.B0", "hvc1.2.4.L150.B0"],
+    ["av1", "av01.0.09M.10", "av01.0.09M.10.0.110.09.16.09.0", "av01.0.09M.10.0.110.09.18.09.0"],
+    ["vp9", "vp09.02.10.10", "vp09.02.10.10.01.09.16.09.00", "vp09.02.10.10.01.09.18.09.00"],
   ] as const) {
-    probes.push(await probeVideo(`${id}-hdr10-sdr-container`, `video/mp4; codecs="${codec}"`, uhd));
+    probes.push(await probeVideo(`${id}-hdr10-sdr-container`, `video/mp4; codecs="${sdrCodec}"`, uhd));
     probes.push(
-      await probeVideo(`${id}-hdr10-pq-bt2020`, `video/mp4; codecs="${codec}"`, uhd, {
+      await probeVideo(`${id}-hdr10-pq-bt2020`, `video/mp4; codecs="${pqCodec}"`, uhd, {
         transferFunction: "pq",
         colorGamut: "rec2020",
       }),
     );
     probes.push(
-      await probeVideo(`${id}-hlg-bt2020`, `video/mp4; codecs="${codec}"`, uhd, {
+      await probeVideo(`${id}-hlg-bt2020`, `video/mp4; codecs="${hlgCodec}"`, uhd, {
         transferFunction: "hlg",
         colorGamut: "rec2020",
       }),

@@ -7,6 +7,8 @@ namespace Beko.Server.Services;
 // Thứ cần gửi cho cả Room sau một thao tác: lệnh phát (nếu có) và trạng thái đợt chờ (nếu đổi).
 public sealed record RoomUpdate(string RoomId, PlaybackCommand? Command, RoomWait? Wait);
 
+public sealed record PlaybackActionOutcome(bool Allowed, RoomUpdate? Update);
+
 public enum WaitActionResult
 {
     Done,
@@ -23,10 +25,16 @@ public enum WaitTimeoutResult
     Invalid,
 }
 
-public sealed record WaitTimeoutOutcome(WaitTimeoutResult Result, string? RoomId, WaitTimeoutChange? Change);
+public sealed record WaitTimeoutOutcome(
+    WaitTimeoutResult Result,
+    string? RoomId,
+    WaitTimeoutChange? Change,
+    RoomUpdate? Update = null);
 
 // ChangedRoomId: Room có danh sách Viewer vừa đổi (cần gửi lại cho cả phòng).
 public sealed record ViewerEventOutcome(bool Valid, string? ChangedRoomId, RoomUpdate? Update = null);
+
+public sealed record LeaveOutcome(string RoomId, RoomUpdate? Update);
 
 public enum SyncPolicyResult
 {
@@ -76,7 +84,7 @@ public sealed partial class RoomPlaybackService(
 
         public required long WaitTimeoutMs { get; set; }
 
-        // Chọn được ở #37; tới lúc đó Everyone (user-journey.md).
+        // Mặc định Everyone (user-journey.md); Host đổi giữa chừng ở #37.
         public string PlaybackControl { get; init; } = PlaybackControls.Everyone;
 
         public WaitForAll Wait { get; } = new();
@@ -118,7 +126,12 @@ public sealed partial class RoomPlaybackService(
         {
             if (!_rooms.TryGetValue(room.RoomId, out var state))
             {
-                state = new RoomState { Anchor = Playhead.Initial(NowMs()), WaitTimeoutMs = room.WaitTimeoutMs };
+                state = new RoomState
+                {
+                    Anchor = Playhead.Initial(NowMs()),
+                    WaitTimeoutMs = room.WaitTimeoutMs,
+                    PlaybackControl = room.PlaybackControl,
+                };
                 _rooms[room.RoomId] = state;
                 // Timeline ghi policy từ đầu để báo cáo tách được nhóm đối chứng Free (sync-policy.md mục 3).
                 telemetry.Record(room.RoomId, null, NowMs(), TelemetryKinds.SyncPolicy, new { policy = state.SyncPolicy, changedBy = (string?)null });
@@ -201,10 +214,32 @@ public sealed partial class RoomPlaybackService(
 
             room.SyncPolicy = policy;
             var change = new SyncPolicyChange(policy, viewer.Member.DisplayName);
-            telemetry.Record(viewer.RoomId, viewer.ViewerId, NowMs(), TelemetryKinds.SyncPolicy, new { policy, changedBy = viewer.ViewerId });
-            // Đổi giữa chừng: đợt chờ đang diễn ra kết thúc và phòng chạy tiếp (sync-policy.md mục 5).
-            var update = ApplyWaitLocked(
-                viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, NowMs()), resume: true, PlaybackIssuers.WaitForAll, null);
+            var nowMs = NowMs();
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.SyncPolicy, new { policy, changedBy = viewer.ViewerId });
+            // Đổi giữa chừng: đợt chờ đang diễn ra kết thúc và phòng chạy tiếp; đổi sang Wait for All thì đưa các
+            // Viewer đang Lagging sẵn vào đợt chờ ngay (sync-policy.md mục 5).
+            RoomUpdate? update;
+            if (policy == SyncPolicies.WaitForAll)
+            {
+                update = ApplyWaitLocked(
+                    viewer.RoomId,
+                    room,
+                    WaitForLaggingViewersLocked(viewer.RoomId, room, nowMs),
+                    resume: true,
+                    PlaybackIssuers.WaitForAll,
+                    null);
+            }
+            else
+            {
+                update = ApplyWaitLocked(
+                    viewer.RoomId,
+                    room,
+                    room.Wait.End(WaitEndReason.Cancelled, nowMs),
+                    resume: true,
+                    PlaybackIssuers.WaitForAll,
+                    null);
+            }
+
             return new SyncPolicyOutcome(SyncPolicyResult.Changed, viewer.RoomId, change, update);
         }
     }
@@ -236,6 +271,45 @@ public sealed partial class RoomPlaybackService(
 
     // Trả Room có danh sách Viewer vừa đổi (Viewer đó thành mất kết nối), hoặc null.
     public string? Leave(string connectionId)
+    private WaitStep WaitForLaggingViewersLocked(string roomId, RoomState room, long nowMs)
+    {
+        var started = false;
+        var updated = false;
+        var fallen = new List<string>();
+        foreach (var viewerId in _viewers.Values.Where(v => v.RoomId == roomId).Select(v => v.ViewerId))
+        {
+            if (room.States.GetValueOrDefault(viewerId) != ViewerStates.Lagging)
+            {
+                continue;
+            }
+
+            var step = room.Wait.Report(viewerId, ViewerStates.Lagging, nowMs, room.WaitTimeoutMs, room.Anchor.Playing);
+            if (step.Kind == WaitStepKind.Started)
+            {
+                started = true;
+            }
+            else if (step.Kind == WaitStepKind.Updated)
+            {
+                updated = true;
+            }
+
+            if (step.FallenBack.Count > 0)
+            {
+                fallen.AddRange(step.FallenBack);
+            }
+        }
+
+        if (started)
+        {
+            return new WaitStep(WaitStepKind.Started, null, fallen);
+        }
+
+        return updated || fallen.Count > 0 ? new WaitStep(WaitStepKind.Updated, null, fallen) : WaitStep.None;
+    }
+
+    // Trả Room có danh sách Viewer vừa đổi (Viewer đó thành mất kết nối) kèm đợt chờ nếu mất mạng giữa chừng
+    // kích hoạt hoặc cập nhật Wait for All (sync-policy.md mục 16, 19).
+    public LeaveOutcome? Leave(string connectionId)
     {
         lock (_gate)
         {
@@ -244,8 +318,27 @@ public sealed partial class RoomPlaybackService(
                 return null;
             }
 
-            telemetry.Record(viewer.RoomId, viewer.ViewerId, NowMs(), TelemetryKinds.ViewerLeft, new { });
-            return viewer.RoomId;
+            var nowMs = NowMs();
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.ViewerLeft, new { });
+            RoomUpdate? update = null;
+            if (_rooms.TryGetValue(viewer.RoomId, out var room))
+            {
+                if (room.Wait.Active && room.Wait.Waiting.Contains(viewer.ViewerId))
+                {
+                    // Đang được chờ sẵn: giữ nguyên deadline, phát lại RoomWaitChanged để hiện (mất kết nối).
+                    update = ApplyWaitLocked(
+                        viewer.RoomId, room, new WaitStep(WaitStepKind.Updated, null, []), resume: true, PlaybackIssuers.WaitForAll, null);
+                }
+                else if (room.SyncPolicy == SyncPolicies.WaitForAll &&
+                         room.States.GetValueOrDefault(viewer.ViewerId) is not (ViewerStates.Away or ViewerStates.Joining))
+                {
+                    // Mất mạng giữa chừng tính như stall trong cùng timeout (sync-policy.md mục 16).
+                    var step = room.Wait.Report(viewer.ViewerId, ViewerStates.Lagging, nowMs, room.WaitTimeoutMs, room.Anchor.Playing);
+                    update = ApplyWaitLocked(viewer.RoomId, room, step, resume: true, PlaybackIssuers.WaitForAll, null);
+                }
+            }
+
+            return new LeaveOutcome(viewer.RoomId, update);
         }
     }
 
@@ -365,8 +458,16 @@ public sealed partial class RoomPlaybackService(
 
             room.WaitTimeoutMs = timeoutMs;
             room.Wait.SetTimeout(timeoutMs);
+            RoomUpdate? update = null;
+            if (room.Wait.Active)
+            {
+                var expired = room.Wait.Expire(NowMs());
+                var step = expired.Kind != WaitStepKind.None ? expired : new WaitStep(WaitStepKind.Updated, null, []);
+                update = ApplyWaitLocked(viewer.RoomId, room, step, resume: true, PlaybackIssuers.WaitForAll, null);
+            }
+
             return new WaitTimeoutOutcome(
-                WaitTimeoutResult.Changed, viewer.RoomId, new WaitTimeoutChange(timeoutMs, viewer.Member.DisplayName));
+                WaitTimeoutResult.Changed, viewer.RoomId, new WaitTimeoutChange(timeoutMs, viewer.Member.DisplayName), update);
         }
     }
 
@@ -425,63 +526,72 @@ public sealed partial class RoomPlaybackService(
         }
     }
 
-    // Play lúc phòng đang chờ là bỏ chờ, cùng quyền với nút "Chạy luôn".
-    public RoomUpdate? Play(string connectionId)
+    // Play lúc phòng đang chờ là bỏ chờ, cùng quyền với nút "Chạy luôn". Mọi lệnh Play/Pause/Seek theo Playback Control.
+    public PlaybackActionOutcome Play(string connectionId)
     {
         lock (_gate)
         {
-            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            if (!TryGetLocked(connectionId, out var viewer, out var room) ||
+                !WaitForAllRules.CanControlPlayback(room.PlaybackControl, viewer.Member.IsHost))
             {
-                return null;
+                return new PlaybackActionOutcome(false, null);
             }
 
             if (room.Wait.Active)
             {
-                return ForceRunLocked(viewer, room).Update;
+                return new PlaybackActionOutcome(true, ForceRunLocked(viewer, room).Update);
             }
 
-            return Command(viewer, room, PlaybackCommandKind.Play, (anchor, atMs) => Playhead.Play(anchor, atMs), null);
+            return new PlaybackActionOutcome(
+                true,
+                Command(viewer, room, PlaybackCommandKind.Play, (anchor, atMs) => Playhead.Play(anchor, atMs), null));
         }
     }
 
     // Pause lúc phòng đang chờ: đợt chờ kết thúc, phòng giữ dừng theo ý người bấm.
-    public RoomUpdate? Pause(string connectionId)
+    public PlaybackActionOutcome Pause(string connectionId)
     {
         lock (_gate)
         {
-            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            if (!TryGetLocked(connectionId, out var viewer, out var room) ||
+                !WaitForAllRules.CanControlPlayback(room.PlaybackControl, viewer.Member.IsHost))
             {
-                return null;
+                return new PlaybackActionOutcome(false, null);
             }
 
             var wait = room.Wait.Active
                 ? ApplyWaitLocked(viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, NowMs()), resume: false, viewer.ViewerId, viewer.Member.DisplayName)
                 : null;
-            return Command(viewer, room, PlaybackCommandKind.Pause, (anchor, atMs) => Playhead.Pause(anchor, atMs), wait?.Wait);
+            return new PlaybackActionOutcome(
+                true,
+                Command(viewer, room, PlaybackCommandKind.Pause, (anchor, atMs) => Playhead.Pause(anchor, atMs), wait?.Wait));
         }
     }
 
     // Seek xoá trạng thái Lagging, mọi người cùng nhảy (sync-policy.md mục 15). Lúc phòng đang chờ thì đợt chờ kết thúc và
     // phòng phát tiếp từ vị trí mới: dừng là của đợt chờ, không phải của ai bấm.
-    public RoomUpdate? Seek(string connectionId, long positionMs)
+    public PlaybackActionOutcome Seek(string connectionId, long positionMs)
     {
         lock (_gate)
         {
-            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            if (!TryGetLocked(connectionId, out var viewer, out var room) ||
+                !WaitForAllRules.CanControlPlayback(room.PlaybackControl, viewer.Member.IsHost))
             {
-                return null;
+                return new PlaybackActionOutcome(false, null);
             }
 
             var resume = room.Wait.Active;
             var wait = resume
                 ? ApplyWaitLocked(viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, NowMs()), resume: false, viewer.ViewerId, viewer.Member.DisplayName)
                 : null;
-            return Command(
-                viewer,
-                room,
-                PlaybackCommandKind.Seek,
-                (anchor, atMs) => Playhead.Seek(resume ? anchor with { Playing = true } : anchor, atMs, positionMs),
-                wait?.Wait);
+            return new PlaybackActionOutcome(
+                true,
+                Command(
+                    viewer,
+                    room,
+                    PlaybackCommandKind.Seek,
+                    (anchor, atMs) => Playhead.Seek(resume ? anchor with { Playing = true } : anchor, atMs, positionMs),
+                    wait?.Wait));
         }
     }
 

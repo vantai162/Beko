@@ -171,6 +171,139 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     }
 
     [Fact]
+    public async Task ChangingWaitTimeoutDuringAWaitBroadcastsUpdatedRoomWaitChanged()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var guest = Connect(app);
+        var waits = new List<RoomWait>();
+        var firstWait = new TaskCompletionSource<RoomWait>();
+        var updatedWait = new TaskCompletionSource<RoomWait>();
+        guest.On<RoomWait>(RoomHubEvents.RoomWaitChanged, w =>
+        {
+            lock (waits)
+            {
+                waits.Add(w);
+                if (waits.Count == 1)
+                {
+                    firstWait.TrySetResult(w);
+                }
+                else
+                {
+                    updatedWait.TrySetResult(w);
+                }
+            }
+        });
+        await host.StartAsync(ct);
+        await guest.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Host", room.HostToken, ct);
+        await guest.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Khách", null, ct);
+        await host.InvokeAsync("Play", ct);
+
+        await guest.InvokeAsync(
+            "ReportViewerEvent",
+            new ViewerEventReport(ViewerEventKinds.StateChanged, 0, ViewerStates.Lagging, null, null),
+            ct);
+        var initial = await firstWait.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        await host.InvokeAsync("SetWaitTimeout", 45_000L, ct);
+        var updated = await updatedWait.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+
+        Assert.True(updated.Active);
+        Assert.Equal(initial.DeadlineAtServerMs + 30_000, updated.DeadlineAtServerMs);
+    }
+
+    [Fact]
+    public async Task DisconnectingMidPlaybackBroadcastsPauseAndOfflineWaitBanner()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var guest = Connect(app);
+        var offlineWait = new TaskCompletionSource<RoomWait>();
+        var pauseCommand = new TaskCompletionSource<PlaybackCommand>();
+        host.On<PlaybackCommand>(RoomHubEvents.PlaybackCommand, c =>
+        {
+            if (c.Kind == PlaybackCommandKind.Pause && c.IssuedBy == PlaybackIssuers.WaitForAll)
+            {
+                pauseCommand.TrySetResult(c);
+            }
+        });
+        host.On<RoomWait>(RoomHubEvents.RoomWaitChanged, w =>
+        {
+            if (w.Active && w.Waiting.Any(v => v.DisplayName == "Khách" && !v.Online))
+            {
+                offlineWait.TrySetResult(w);
+            }
+        });
+        await host.StartAsync(ct);
+        await guest.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Host", room.HostToken, ct);
+        await guest.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Khách", null, ct);
+        await guest.InvokeAsync(
+            "ReportViewerEvent",
+            new ViewerEventReport(ViewerEventKinds.StateChanged, 0, ViewerStates.InSync, null, null),
+            ct);
+        await host.InvokeAsync("Play", ct);
+
+        await guest.StopAsync(ct);
+
+        var pause = await pauseCommand.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        var wait = await offlineWait.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+        Assert.False(pause.Anchor.Playing);
+        var waited = Assert.Single(wait.Waiting);
+        Assert.Equal(("Khách", false), (waited.DisplayName, waited.Online));
+    }
+
+    [Fact]
+    public async Task HostOnlyRejectsGuestPlayPauseAndSeekOverHub()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null, null, PlaybackControls.HostOnly),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var guest = Connect(app);
+        await host.StartAsync(ct);
+        await guest.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Host", room.HostToken, ct);
+        var guestSnap = await guest.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Khách", null, ct);
+
+        Assert.Equal(PlaybackControls.HostOnly, guestSnap.PlaybackControl);
+        var playErr = await Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync("Play", ct));
+        var seekErr = await Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync("Seek", 15_000L, ct));
+        await host.InvokeAsync("Play", ct);
+        var pauseErr = await Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync("Pause", ct));
+
+        Assert.Contains("not_allowed", playErr.Message, StringComparison.Ordinal);
+        Assert.Contains("not_allowed", seekErr.Message, StringComparison.Ordinal);
+        Assert.Contains("not_allowed", pauseErr.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task JoiningUnknownRoomIsRejected()
     {
         var ct = TestContext.Current.CancellationToken;

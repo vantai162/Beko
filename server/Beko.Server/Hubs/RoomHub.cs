@@ -19,6 +19,11 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
                        ?? throw new HubException("room_not_found");
         await Groups.AddToGroupAsync(Context.ConnectionId, snapshot.RoomId);
         await BroadcastViewers(snapshot.RoomId);
+        if (snapshot.Rejoined && snapshot.Wait.Active && snapshot.Wait.Waiting.Any(w => w.ViewerId == snapshot.ViewerId))
+        {
+            await Broadcast(new RoomUpdate(snapshot.RoomId, null, snapshot.Wait));
+        }
+
         return snapshot;
     }
 
@@ -66,6 +71,7 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
                 throw new HubException("not_host");
             default:
                 await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.WaitTimeoutChanged, outcome.Change);
+                await Broadcast(outcome.Update);
                 break;
         }
     }
@@ -103,15 +109,16 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
 
     public Task Play() => Broadcast(playback.Play(Context.ConnectionId));
 
-    public Task Pause() => Broadcast(playback.Pause(Context.ConnectionId));
+    public Task Pause() => BroadcastPlayback(playback.Pause(Context.ConnectionId));
 
-    public Task Seek(long positionMs) => Broadcast(playback.Seek(Context.ConnectionId, positionMs));
+    public Task Seek(long positionMs) => BroadcastPlayback(playback.Seek(Context.ConnectionId, positionMs));
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
-        if (playback.Leave(Context.ConnectionId) is { } roomId)
+        if (playback.Leave(Context.ConnectionId) is { } outcome)
         {
-            await BroadcastViewers(roomId);
+            await BroadcastViewers(outcome.RoomId);
+            await Broadcast(outcome.Update);
         }
 
         await base.OnDisconnectedAsync(exception);
@@ -119,6 +126,9 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
 
     private Task BroadcastViewers(string roomId) =>
         Clients.Group(roomId).SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(roomId));
+
+    private Task BroadcastPlayback(PlaybackActionOutcome outcome) =>
+        outcome.Allowed ? Broadcast(outcome.Update) : throw new HubException("not_allowed");
 
     // Người bấm cũng nhận lệnh qua cùng đường hẹn giờ với mọi người: Host không đi trước.
     private Task Broadcast(RoomUpdate? update) => RoomBroadcast.SendAsync(Clients, update);

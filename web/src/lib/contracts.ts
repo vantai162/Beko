@@ -8,6 +8,10 @@ export const api = {
   roomByInvite: (inviteCode: string) => `/api/rooms/${encodeURIComponent(inviteCode)}`,
   roomSkew: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/skew`,
   roomTelemetry: (roomId: string) => `/api/rooms/${encodeURIComponent(roomId)}/telemetry`,
+  instanceUpload: "/api/instance/upload",
+  instanceUploadMeasure: "/api/instance/upload/measure",
+  libraryAnalysis: "/api/library/analysis",
+  libraryAnalysisOf: (path: string) => `/api/library/analysis?path=${encodeURIComponent(path)}`,
 } as const;
 
 export const ADMIN_TOKEN_HEADER = "X-Beko-Admin-Token";
@@ -182,10 +186,31 @@ export type ActiveRoomSummary = {
   createdAtMs: number;
 };
 
+export type UploadBudgetSpec = {
+  effectiveMbps: number;
+  source: "declared" | "measured";
+  declaredMbps: number;
+  measuredMbps: number | null;
+  measuredAtMs: number | null;
+  overrideMbps: number | null;
+};
+
+export type SetUploadOverrideRequest = { mbps: number | null };
+export type RecordUploadMeasurementRequest = { mbps: number; measuredAtMs: number | null };
+
+export type BudgetDegradeSpec = {
+  degrade: boolean;
+  action: "degradeThenSkip" | "useLighterVariant" | "none";
+  reason: "serverLoad" | "";
+  message: string;
+};
+
 export type InstanceOverview = {
   adminPasswordConfigured: boolean;
   ceiling: QualityCeilingSpec;
   usage: InstanceUsageSpec;
+  uploadBudget: UploadBudgetSpec;
+  budgetDegrade: BudgetDegradeSpec;
   authPolicy: AdminAuthPolicySpec;
   rooms: ActiveRoomSummary[];
 };
@@ -206,6 +231,7 @@ export type CreateRoomRequest = {
   maxFps: number | null;
   reservedUploadMbps: number | null;
   waitTimeoutMs: number | null;
+  playbackControl?: PlaybackControl | null;
 };
 
 export type RoomInfo = {
@@ -219,6 +245,7 @@ export type RoomInfo = {
   usedEncodeSlots: number;
   createdAtMs: number;
   waitTimeoutMs: number;
+  playbackControl?: PlaybackControl;
 };
 
 export type AdminSessionTicket = {

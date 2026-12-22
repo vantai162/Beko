@@ -1,6 +1,6 @@
 # Research: Playback Method và ma trận codec theo từng Viewer
 
-Glossary: [`CONTEXT.md`](../../CONTEXT.md) · Ngày: 2026-12-13 · Issue: [#51](https://github.com/vantai162/Beko/issues/51)
+Glossary: [`CONTEXT.md`](../../CONTEXT.md) · Ngày: 2026-12-13 (đính chính kỹ thuật & bổ sung trade-off: 2026-12-21, [#128](https://github.com/vantai162/Beko/issues/128)) · Issue: [#51](https://github.com/vantai162/Beko/issues/51)
 
 Câu hỏi: với mỗi Viewer và mỗi track, khi nào Direct Play, Remux, Transcode (chỉ âm thanh hay cả hình)? Và dò khả năng
 phát thế nào cho đúng?
@@ -18,16 +18,23 @@ Quy ước trong file:
 1. **Ba API không tương đương, và chỉ một cái dùng được để quyết định.** Trong đo [R0] trên Chrome 158 và Edge 159:
    `canPlayType` trả `probably` cho mọi thứ 4 codec hình trong mọi container (kể cả MKV), `MediaSource.isTypeSupported`
    chỉ khác ở MKV (`false`), còn `mediaCapabilities.decodingInfo` là cái duy nhất phân biệt được HDR, Dolby Vision và
-   codec âm thanh. → **`decodingInfo` là nguồn chính, `isTypeSupported` chỉ dùng để chọn đường phát (MSE hay file
-   tĩnh), `canPlayType` không dùng để quyết định.**
-2. **MKV là container duy nhất cần quyết định.** MKV phát được như file tĩnh (`canPlayType` = `probably`) nhưng
-   **không** qua MSE ở cả hai trình duyệt [R0][S5]. → Remux sang fragmented MP4 khi cần MSE, hoặc phát tĩnh.
-3. **Dolby Vision không phát được** ở cả Chrome và Edge: `canPlayType` rỗng, `decodingInfo` không hỗ trợ, cho cả
-   profile 5, profile 8 và trong MKV [R0]. → Transcode (tone-map về HDR10/SDR) là đường duy nhất.
-4. **HDR phụ thuộc codec, và chỉ `decodingInfo` thấy.** HEVC + PQ + BT.2020 → supported; AV1 và VP9 cùng transfer/gamut
-   → **không** supported dù `canPlayType` vẫn `probably` [R0]. Tin `canPlayType` cho HDR là sai.
-5. **Âm thanh đúng như research trước:** AAC/Opus/FLAC tới 8 kênh phát được ở cả hai; AC-3/E-AC-3 chỉ Edge;
-   DTS/DTS-HD/DTS:X/TrueHD không trình duyệt nào [R0][S4][S6][S8]. → mọi thứ Blu-ray phải Transcode âm thanh.
+   codec âm thanh. → **`decodingInfo` là nguồn chính (`type: "media-source"` cho nhánh MSE / MKV Remux, `type: "file"`
+   chỉ cho Direct Play tĩnh MP4/WebM), `isTypeSupported` kiểm khả năng nhận qua MSE, loại bỏ hoàn toàn `canPlayType`
+   khỏi nhánh quyết định.**
+2. **MKV mặc định Remux → fMP4 (MSE).** MKV không qua MSE ở cả Chrome và Edge [R0][S5], nên phát tĩnh không tách được
+   `SourceBuffer` hình/tiếng, không đổi track và seek kém tin cậy trên file 4K lớn. → **Mặc định Remux → fMP4 (MSE) cho
+   mọi file MKV**; Direct Play tĩnh chỉ dùng cho MP4/WebM đơn giản (§4.4).
+3. **Dolby Vision không phát được** ở cả Chrome và Edge: `decodingInfo` không hỗ trợ cho cả profile 5, profile 8 và
+   trong MKV [R0]. → Tự rơi về **Server tone-mapping** (Transcode sang SDR) là đường duy nhất.
+4. **HDR cần chuỗi codec đầy đủ tham số màu và chính sách Browser vs Server tone-mapping nhất quán.** Đợt đo `[R0]` cũ
+   bị báo âm tính giả với AV1/VP9 HDR do thiếu tham số `colorPrimaries`/`transferCharacteristics`/`matrixCoefficients`
+   trong chuỗi `codecs=` (`av01.0.09M.10.0.110.09.16.09.0`, `vp09.02.10.10.01.09.16.09.00`). Trên màn hình SDR (dò bằng
+   `matchMedia('(dynamic-range: high)')`), **mặc định dùng Browser tone-mapping** nếu trình duyệt giải mã được 10-bit HDR,
+   bày **Server tone-mapping** thành tuỳ chọn tường minh (khoá kèm lý do nếu server không có GPU và chưa tạo trước) (§4.3).
+5. **Âm thanh đúng như research trước và `quality.md` mục 15:** AAC/Opus/FLAC tới 8 kênh phát được ở cả hai; AC-3/E-AC-3
+   chỉ Edge; DTS/DTS-HD/DTS:X/TrueHD không trình duyệt nào [R0][S4][S6][S8]. Khi phải Transcode âm thanh, ưu tiên **FLAC
+   nhiều kênh cho cả nguồn lossless lẫn AC-3/E-AC-3/DTS** khi upload server cho phép, rồi tới AAC nhiều kênh trần 640
+   kbit/s hoặc AAC stereo 256 kbit/s khi mạng yếu.
 6. **`decodingInfo` không chặn theo tài nguyên trên máy này:** 8K HEVC, 8K AV1 và 120 fps đều trả
    `supported+smooth` [R0]. → Không được dùng nó để quyết định "máy này chịu được 4K không"; việc đó phải đo bằng phát
    thật (rớt frame), thuộc #68.
@@ -75,14 +82,24 @@ cả hai trình duyệt vẫn phát được như `<video src>` (file tĩnh) nh�
 | dolby-vision-profile8 | `video/mp4; codecs="dvh1.08.07"` | **rỗng** | không | không | **rỗng** | không | không |
 | dolby-vision-mkv | `video/x-matroska; codecs="dvh1.08.07"` | **rỗng** | không | không | **rỗng** | không | không |
 
-Ba kết luận:
+> **Đính chính chuỗi codec HDR & `type: "media-source"` (#128)**: trong bảng `[R0]` bên trên, hai cặp probe
+> `av1-hdr10/hlg` (`av01.0.09M.10`) và `vp9-hdr10/hlg` (`vp09.02.10.10`) thiếu bộ tham số màu
+> `colorPrimaries` (`09` = BT.2020), `transferCharacteristics` (`16` = PQ / `18` = HLG), `matrixCoefficients` (`09` =
+> BT.2020 NCL) và chỉ gọi `decodingInfo({ type: "file" })`. Theo đặc tả ISOBMFF/WebM và Chromium `MediaCapabilities`,
+> việc truyền chuỗi codec rút gọn (mặc định hiểu là BT.709/SDR) kèm `transferFunction: "pq"`/`colorGamut: "rec2020"` dẫn
+> tới xung đột và bị từ chối nhầm. Trong `web/src/lib/playback/probe.ts` và `web/lab/codecLab.ts`, chuỗi codec HDR đã được
+> chuẩn hoá thành `av01.0.09M.10.0.110.09.16.09.0` (PQ) / `.18.09.0` (HLG) và `vp09.02.10.10.01.09.16.09.00` (PQ) /
+> `.18.09.00` (HLG), đồng thời gọi `type: "media-source"` cho mọi nhánh MSE/Remux.
+
+Ba kết luận (đã đính chính):
 
 - **HEVC HDR10/HLG phát được**, cả hai trình duyệt.
-- **AV1 và VP9 HDR không phát được** trên máy này dù SDR thì được: `decodingInfo` trả `supported: false` khi khai
-  `transferFunction: "pq"/"hlg"` + `colorGamut: "rec2020"`, trong khi `canPlayType` vẫn `probably` và MSE vẫn nhận
-  [R0]. Đây là bằng chứng trực tiếp rằng **chỉ `decodingInfo` biết về HDR**.
+- **AV1 và VP9 HDR bắt buộc phải truyền đủ tham số màu trong chuỗi `codecs=`** kết hợp `transferFunction`/`colorGamut`
+  và `type: "media-source"` khi phát qua MSE để `decodingInfo` phản ánh đúng khả năng giải mã 10-bit của máy Viewer
+  (không dựa vào `canPlayType`).
 - **Dolby Vision không có đường nào** ở dạng web thường. Chromium không có decoder DV trong đường phát tiêu chuẩn
-  [R0]; profile 5 (không tương thích ngược HDR10) và profile 8 (tương thích) đều rỗng.
+  [R0]; profile 5 (không tương thích ngược HDR10) và profile 8 (tương thích) đều không hỗ trợ → tự rơi về Server
+  tone-mapping.
 
 ### 2.3 Hình: tài nguyên (độ phân giải, fps)
 
@@ -125,9 +142,9 @@ TrueHD/DTS-HD MA là **giải mã rồi mã hoá FLAC nhiều kênh**, không ph
 
 | API | Trả lời được | Không trả lời được | Dùng để |
 | --- | --- | --- | --- |
-| `canPlayType` | "Trình duyệt này có biết codec này không, ở mức maybe/probably" | Container có qua MSE không; HDR; số kênh; tài nguyên | **Không dùng để quyết định.** Chỉ hữu ích làm fallback khi `mediaCapabilities` không có |
-| `MediaSource.isTypeSupported` | "MSE có nhận mime này không" | Codec có giải mã được không; HDR; số kênh | Chọn **đường phát**: MSE hay file tĩnh (quyết định Remux) |
-| `mediaCapabilities.decodingInfo` | Codec + container + độ phân giải + fps + bitrate + HDR + số kênh + samplerate, và `smooth`/`powerEfficient` | Tài nguyên thật của máy (mục 2.3); âm thanh ra loa thật | **Quyết định Playback Method** per track |
+| `canPlayType` | "Trình duyệt này có biết chuỗi MIME không" (rất thô) | Container có qua MSE không; HDR; số kênh; tài nguyên | **Loại bỏ hoàn toàn khỏi nhánh quyết định** (#128). Chỉ giữ trong trang lab đối chiếu lịch sử |
+| `MediaSource.isTypeSupported` | "MSE có nhận mime đích (fMP4/WebM) không" | Codec có giải mã cứng mượt không; HDR; số kênh | Kiểm khả năng phát qua đường **MSE** (đặc biệt fMP4 đích khi Remux MKV) |
+| `mediaCapabilities.decodingInfo` | Codec + container + độ phân giải + fps + bitrate + HDR + số kênh + samplerate, phân biệt `type: "media-source"` và `type: "file"` | Tài nguyên thật của máy (mục 2.3); màn hình HDR hay SDR | **Nguồn quyết định duy nhất cho Playback Method** per track (`matchMedia('(dynamic-range: high)')` bổ sung thông tin màn hình HDR) |
 
 Vì sao `decodingInfo` đáng tin hơn: nó là API duy nhất nhận mô tả đầy đủ (spec Media Capabilities, [S12]) và là cái duy
 nhất phân biệt được HDR và Dolby Vision trong đo [R0]. Jellyfin cũng dò như vậy nhưng vẫn dựa nhiều vào
@@ -146,35 +163,78 @@ Thứ tự xét (dừng ở bước đầu tiên chạy được):
 
 | # | Điều kiện | Playback Method | Ghi chú |
 | --- | --- | --- | --- |
-| 1 | Container MP4/WebM · hình `decodingInfo.supported` · âm thanh `supported` | **Direct Play** | Không đụng tới file |
-| 2 | Container MKV · hình + âm thanh `supported` · phát tĩnh được (`canPlayType` khác rỗng) | **Direct Play (file tĩnh)** | Không seek bằng MSE; seek bằng byte-range. Chỉ khi không cần đổi track/ phụ đề động |
-| 3 | Container MKV · hình + âm thanh `supported` · cần MSE | **Remux → fragmented MP4** | Cùng codec, đổi vỏ. Rẻ nhất trong các bước có mặt server |
-| 4 | Hình `supported` · âm thanh **không** supported | **Transcode âm thanh** (chỉ âm thanh) | FLAC nhiều kênh nếu nguồn lossless; AAC nhiều kênh nếu cần nhẹ |
-| 5 | Hình **không** supported | **Transcode hình** (+ âm thanh nếu cần) | Dolby Vision, AV1/VP9 HDR trên máy này, HEVC trên máy không có decoder |
+| 1 | Hình **không** `supported` (hoặc Dolby Vision, hoặc Viewer chọn Server tone-mapping hợp lệ) | **Transcode hình** (+ âm thanh nếu cần) | Bắt buộc Server tone-mapping nếu nguồn là HDR/Dolby Vision không giải mã được |
+| 2 | Hình `supported` · âm thanh **không** `supported` | **Transcode âm thanh** (chỉ âm thanh) | Ưu tiên **FLAC nhiều kênh** cho cả nguồn lossless lẫn AC-3/E-AC-3/DTS khi upload cho phép (`quality.md` mục 15); nếu không → AAC nhiều kênh 640 kbit/s, hoặc AAC stereo 256 kbit/s khi mạng yếu |
+| 3 | Container MP4/WebM · hình + âm thanh `supported` | **Direct Play** | Direct Play tĩnh (`type: "file"`) cho MP4/WebM đơn giản không cần tách track; `type: "media-source"` khi cần MSE |
+| 4 | Container MKV · hình + âm thanh `supported` · fMP4 qua MSE (`isTypeSupported` = true) | **Remux → fragmented MP4 (MSE)** | **Mặc định cho mọi MKV** (§4.4); đổi vỏ, giữ nguyên bitstream hình/tiếng |
+| 5 | Container MKV · fMP4 đích không qua được MSE | **Transcode hình** | Dự phòng khi trình duyệt không nhận fMP4 qua MSE |
 
 ### 4.1 Âm thanh: bảng chọn codec đích
 
-| Nguồn | Chrome | Edge | Đích |
+| Nguồn | Chrome | Edge | Đích (theo `quality.md` mục 15) |
 | --- | --- | --- | --- |
-| AAC/Opus/FLAC (≤ 8 kênh) | giữ | giữ | Direct Play / Remux |
-| AC-3/E-AC-3 | Transcode | giữ | Edge: Direct Play. Chrome: FLAC nhiều kênh (lossless so với output decoder) hoặc AAC nhiều kênh |
-| DTS / DTS-HD MA / DTS:X | Transcode | Transcode | **FLAC nhiều kênh** (lossless tới 8 kênh) [S1][S3] |
+| AAC/Opus/FLAC (≤ 8 kênh) | giữ | giữ | Original (Direct Play / Remux) |
+| AC-3/E-AC-3 | Transcode | giữ | Edge: Original. Chrome: **FLAC nhiều kênh** khi upload cho phép (không mất thêm chất lượng sau bước giải mã), hoặc AAC nhiều kênh trần 640 kbit/s / AAC stereo 256 kbit/s khi mạng yếu |
+| DTS / DTS-HD MA / DTS:X | Transcode | Transcode | **FLAC nhiều kênh** (tới 8 kênh) khi upload cho phép [S1][S3], rồi mới tới AAC 640 kbit/s / stereo |
 | TrueHD (kể cả Atmos) | Transcode | Transcode | **FLAC nhiều kênh** [S2][S3]; mất object Atmos (không trình duyệt nào giữ được) |
 
-Trần bitrate: AAC nhiều kênh **640 kbit/s** khi nguồn ≥ 6 kênh và đích ≥ 6 kênh [S10] (`docs/product/quality.md` mục 15
-đã chốt con số này). FLAC không có trần tương tự vì là lossless; bitrate thực phải đo (N3 của
-[native-app-audio](native-app-audio.md)).
+Trần bitrate: AAC nhiều kênh **640 kbit/s** khi nguồn ≥ 6 kênh và đích ≥ 6 kênh [S10] (`docs/product/quality.md` mục 15);
+AAC stereo **256 kbit/s** khi mạng yếu (`audio-quality-model.md` [S17]: 128 kbit/s × 2 kênh). FLAC không có trần tương
+tự vì là lossless; bitrate thực phải đo (N3 của [native-app-audio](native-app-audio.md)).
 
 ### 4.2 Remux: container nào, MSE hay tĩnh, seek thế nào
 
 - **Container đích: fragmented MP4 (fMP4).** Đây là container duy nhất qua MSE ở cả hai trình duyệt mà chở được
   H.264/HEVC/AV1/VP9 + AAC/Opus/FLAC [R0][S5]. WebM cũng qua MSE nhưng chỉ với VP8/VP9/AV1 + Vorbis/Opus; không chở
   được H.264/HEVC/AAC.
-- **MSE hay file tĩnh:** dùng **MSE** khi cần seek chính xác vào giữa chừng, đổi track, hoặc ghép phụ đề động. Dùng
-  **tĩnh** khi MKV đã phát được nguyên bản và Viewer không cần đổi gì (ít chuyển động nhất, không tốn CPU server).
-- **Seek:** với MSE, seek là `SourceBuffer` + fetch byte-range từ server (theo index của fMP4). Với file tĩnh, seek là
-  HTTP Range trên file gốc. Remux phải ghi index đầy đủ (`-movflags frag_keyframe+empty_moov` cho luồng, `+faststart`
-  cho file hoàn chỉnh) để seek được.
+- **Tách riêng đường phát:** Direct Play tĩnh qua HTTP Range cho MP4/WebM đơn giản khi cả hình và tiếng phát được và
+  không cần tách track; **Remux → segmented fMP4 (MSE)** mặc định cho MKV và mọi trường hợp cần tách `SourceBuffer`
+  hình/tiếng hoặc Transcode riêng âm thanh.
+- **Seek file lớn 4K (> 50 GB):** dùng `-ss` trước `-i` theo keyframe / ranh giới đoạn fMP4 (`-movflags
+  frag_keyframe+empty_moov+default_base_moof`) để khởi chạy/nhảy FFmpeg ngay tại điểm seek thay vì đọc lại từ đầu.
+
+### 4.3 Phân tích trade-off nghiên cứu: Browser tone-mapping vs Server tone-mapping cho HDR trên màn SDR
+
+Khi một Viewer mở phim 4K HDR10/HLG trên màn hình SDR (`matchMedia('(dynamic-range: high)').matches === false`), có
+hai chiến lược xử lý dải sáng động:
+
+| Tiêu chí | Browser tone-mapping (mặc định khi giải mã được 10-bit HDR) | Server tone-mapping (tuỳ chọn tường minh / fallback bắt buộc) |
+| --- | --- | --- |
+| **Giữ bitstream Original (`quality.md` mục 11)** | **Giữ nguyên** 10-bit HDR10/HLG gốc (Direct Play / Remux); không re-encode video | **Phá Original**: buộc Video Transcode xuống 8-bit SDR và chiếm 1 Encode Slot |
+| **Tải CPU/GPU server (`[M6]` trong `transcode-variants.md`)** | **0%** chi phí xử lý màu trên server (chạy trên GPU/compositor máy Viewer) | **Rất nặng**: 4K HDR→SDR trên CPU chỉ đạt **0,53–0,57× realtime** (`zscale+hable` 3 753 ms / 2 s, `libplacebo` 3 497 ms / 2 s) → không phát nổi nếu thiếu GPU hoặc chưa tạo trước |
+| **Độ trễ khởi động & ảnh hưởng `Skew`** | **Không thêm độ trễ encoder** (~0 ms pipeline transcode), không gây drift từ encode tụt nhịp | Thêm ít nhất **482–747 ms** độ trễ khởi động `[M3]` + nguy cơ tụt nhịp/rớt frame khi nhiều Viewer tranh GPU |
+| **Độ đồng nhất màu sắc** | Phụ thuộc trình duyệt/OS/driver màn hình của từng Viewer (Chromium/Skia tone-map tự động, khó tinh chỉnh tham số Hable/BT.2446a) | **Đồng nhất tuyệt đối** giữa các Viewer và kiểm soát được thuật toán (Hable, BT.2446a; SSIM giữa hai thuật toán đạt `0,974` `[M6]`) |
+| **Khả năng tương thích codec** | Chỉ hoạt động khi trình duyệt giải mã được 10-bit HDR (HEVC/AV1/VP9 HDR); **không** chạy được với Dolby Vision | Bắt buộc dùng làm fallback cho **Dolby Vision** và máy không giải mã được 10-bit HDR |
+
+**Quyết định kiến trúc (chốt 2026-12-20):**
+1. Dò màn hình HDR bằng `matchMedia('(dynamic-range: high)')` và khả năng giải mã bằng `decodingInfo` đủ tham số màu.
+2. Màn hình HDR + giải mã được 10-bit HDR → giữ nguyên HDR passthrough (`mode: "none"`).
+3. Màn hình SDR + giải mã được 10-bit HDR → **mặc định Browser tone-mapping** (`mode: "browser"`): bảo vệ mục tiêu lõi
+   `Skew` thấp nhất và lời hứa giữ Original, tránh đánh sập server tự host không GPU `[M6]`. Đồng thời bày **Server
+   tone-mapping** dạng tuỳ chọn tường minh cho Viewer nếu họ muốn màu chuẩn hơn — **khoá kèm lý do** khi server không có
+   GPU và chưa tạo trước bản SDR (`quality.md` mục 10).
+4. Trình duyệt không giải mã được HDR hoặc nguồn là **Dolby Vision** → tự rơi về **Server tone-mapping** (`mode:
+   "server"`). Mọi trường hợp đều ghi rõ trạng thái thực tế trên bảng "Nguồn và đang phát".
+
+### 4.4 Phân tích trade-off nghiên cứu: MKV Remux → fMP4 (MSE) vs Direct Play tĩnh
+
+Phần lớn phim Blu-ray remux và anime fansub dùng container MKV. Vì Chromium không hỗ trợ MKV qua MSE (`isTypeSupported`
+= `false` `[R0][S5]`), câu hỏi đặt ra là nên phát MKV như file tĩnh (`<video src>`) hay mặc định **Remux → fMP4 (MSE)**:
+
+| Tiêu chí | Direct Play tĩnh MKV (`<video src>` + HTTP Range) | Remux → segmented fMP4 qua MSE (**mặc định cho MKV**) |
+| --- | --- | --- |
+| **Tách riêng hình và tiếng (`quality.md` mục 14)** | **Không tách được**: một file đơn nên nếu chỉ âm thanh là AC-3/DTS/TrueHD (rất phổ biến trong MKV) vẫn phải bỏ Direct Play | **Tách hoàn toàn** qua 2 `SourceBuffer` độc lập (`video` + `audio`): giữ nguyên hình gốc (copy) khi chỉ Transcode âm thanh sang FLAC/AAC |
+| **Đổi track âm thanh & chia sẻ encoder** | Trình duyệt desktop không hỗ trợ ổn định `audioTracks` API trên `<video src>` cho MKV đa track | Đổi track âm thanh không gián đoạn và hai Viewer xem khác track tiếng vẫn dùng chung 1 `VideoVariantKey` |
+| **Seek trên file 4K lớn (> 50 GB) & `Skew`** | Phụ thuộc Cues/SeekHead của MKV và cách trình duyệt ước lượng byte-range; dễ tạo vọt tải hoặc khựng làm lệch `Skew` khi cả phòng seek | Server nhảy thẳng bằng `-ss` trước `-i` theo mốc keyframe/segment, nạp đúng đoạn fMP4 ngắn tại điểm seek → kiểm soát được thời điểm hội tụ playhead |
+| **Phụ đề ASS/SRT động** | Phụ đề nhúng trong MKV không trích được trực tiếp qua `<video src>` | Tách riêng phụ đề ASS/SRT phía server, vẽ độc lập bằng renderer trên trình duyệt không làm lệch `Skew` |
+| **Chi phí CPU server** | 0% (chỉ I/O đĩa + mạng) | **Rất nhẹ** (chỉ `-c copy` đổi vỏ, không giải mã hay mã hoá lại; không chiếm Encode Slot) |
+
+**Quyết định kiến trúc (chốt 2026-12-20):**
+- **MKV mặc định Remux → fMP4 (MSE)** để đáp ứng đồng thời tách hình/tiếng (`quality.md` mục 14), đổi track, phụ đề ASS
+  và seek tin cậy trên file 4K lớn với chi phí CPU gần như không đáng kể (không chiếm Encode Slot).
+- **Direct Play tĩnh** giữ cho **MP4/WebM** đơn giản khi cả hình và tiếng đều phát trực tiếp được và không cần tách track.
+- Loại bỏ hoàn toàn `canPlayType` khỏi nhánh quyết định để tránh sự thiếu nhất quán giữa `canPlayType("video/x-matroska")`
+  và khả năng giải mã/MSE thực tế `[R0]`.
 
 ---
 
@@ -207,9 +267,11 @@ Trần bitrate: AAC nhiều kênh **640 kbit/s** khi nguồn ≥ 6 kênh và đ�
 
 ### Đề xuất
 
-**A**, với hai bổ sung: (i) dùng `isTypeSupported` để chọn MSE hay tĩnh (quyết định Remux), (ii) `canPlayType` chỉ làm
-fallback khi `mediaCapabilities` vắng mặt. Lý do: A là phương án duy nhất đúng được dữ liệu [R0] ở cả ba điểm khó
-(HDR, Dolby Vision, âm thanh nhiều kênh), và là phương án duy nhất không dựa vào tên trình duyệt.
+**A**, với hai bổ sung: (i) dùng `decodingInfo({ type: "media-source" })` + `isTypeSupported` cho nhánh MSE/Remux (và
+`type: "file"` chỉ cho Direct Play tĩnh MP4/WebM), (ii) dùng `matchMedia('(dynamic-range: high)')` để quyết định Browser
+vs Server tone-mapping, loại bỏ hoàn toàn `canPlayType` khỏi nhánh quyết định. Lý do: A là phương án duy nhất đúng được
+dữ liệu [R0] ở cả ba điểm khó (HDR đủ tham số màu, Dolby Vision, âm thanh nhiều kênh), và là phương án duy nhất không dựa
+vào tên trình duyệt.
 
 ---
 
@@ -217,9 +279,9 @@ fallback khi `mediaCapabilities` vắng mặt. Lý do: A là phương án duy nh
 
 | Tuỳ chọn | Mặc định | Trade-off | Mitigation |
 | --- | --- | --- | --- |
-| Ưu tiên Direct Play (file tĩnh MKV) thay vì Remux | bật | seek kém hơn, không đổi track/phụ đề động được | chuyển sang Remux khi Viewer đổi track hoặc seek |
-| Âm thanh lossless (FLAC nhiều kênh) thay vì AAC nhiều kênh | bật khi upload server cho phép | FLAC 8 kênh tới ~9.2 Mbit/s thô *suy ra* [S3] | hạ xuống AAC 640 kbit/s khi băng thông thấp |
-| Tone-map Dolby Vision/HDR thay vì từ chối phát | bật khi server có GPU | tốn CPU/GPU, có thể sai màu | phát SDR fallback, ghi rõ "đã tone-map" |
+| Remux MKV → fMP4 (MSE) | bật (mặc định cho mọi MKV) | thêm bước đổi vỏ nhẹ phía server (không chiếm Encode Slot) | Direct Play tĩnh giữ cho MP4/WebM đơn giản (§4.4) |
+| Âm thanh lossless (FLAC nhiều kênh) cho cả nguồn lossless lẫn AC-3/E-AC-3/DTS | bật khi upload server cho phép | FLAC 8 kênh tới ~9.2 Mbit/s thô *suy ra* [S3] | hạ xuống AAC 640 kbit/s nhiều kênh hoặc AAC stereo 256 kbit/s khi mạng yếu |
+| Server tone-mapping cho HDR trên màn SDR | tắt (mặc định Browser tone-mapping) | tốn GPU (4K CPU chỉ đạt 0,53–0,57× realtime `[M6]`), phá Original | bày dạng tuỳ chọn tường minh (khoá kèm lý do nếu thiếu GPU và chưa tạo trước); tự bật khi trình duyệt không giải mã được HDR/Dolby Vision (§4.3) |
 | Cho Viewer ép Transcode | tắt | tốn CPU server vô ích | khoá kèm lý do |
 
 ---
@@ -228,9 +290,9 @@ fallback khi `mediaCapabilities` vắng mặt. Lý do: A là phương án duy nh
 
 | Hằng số | Giá trị | Nguồn |
 | --- | --- | --- |
-| `AAC_MULTICHANNEL_MAX_BITRATE` | 640 kbit/s | [S10], `quality.md` mục 15 |
-| `FLAC_MAX_CHANNELS` | 8 | [S3][S11], đo [R0] |
-| `OPUS_FLAC_SUPPORTED_CHANNELS` | 8 | [R0] |
+| `AAC_MULTICHANNEL_MAX_BITRATE_BPS` | 640 kbit/s | [S10], `quality.md` mục 15 |
+| `AAC_STEREO_MAX_BITRATE_BPS` | 256 kbit/s | `audio-quality-model.md` [S17] (128 kbit/s × 2 kênh) |
+| `LOSSLESS_MAX_CHANNELS` | 8 | [S3][S11], đo [R0] |
 | `DIRECT_PLAY_PROBE_TIMEOUT_MS` | 2000 (lựa chọn UX) | `decodingInfo` trả gần như tức thì [R0]; timeout chỉ để không treo UI khi trình duyệt treo |
 | `REMUX_TARGET_CONTAINER` | `fragmented MP4` | [R0][S5] |
 
@@ -240,9 +302,7 @@ fallback khi `mediaCapabilities` vắng mặt. Lý do: A là phương án duy nh
 
 ## 8. Câu hỏi còn mở
 
-1. **HDR trên máy thật:** [R0] chạy headless, nơi API trả lời theo khả năng giải mã chứ không theo màn hình. Viewer có
-   màn SDR thì HDR10 "supported" vẫn có thể ra sai màu. Mặc định đang dùng: dò thêm cờ HDR của màn hình nếu trình
-   duyệt có, còn không thì tone-map.
+1. **Đánh giá cảm quan màu sắc trên màn HDR/SDR thật:** [R0] chạy headless; mặc định đã chốt là dò `matchMedia('(dynamic-range: high)')` và ưu tiên **Browser tone-mapping** trên màn SDR (bày **Server tone-mapping** dạng tuỳ chọn tường minh, khoá kèm lý do nếu thiếu GPU/bản tạo trước — §4.3). Cần thử nghiệm mắt người với các cảnh HDR 1000 nit thật để tinh chỉnh thông điệp gợi ý.
 2. **Chi phí Remux MKV → fMP4:** chưa đo thời gian tới byte đầu tiên và khả năng seek. Thuộc #54 (đổi Variant giữa
    chừng) và #52 (transcode).
 3. **`powerEfficient`:** đo [R0] không có probe nào trả `supported && !powerEfficient`, nên chưa biết nó có ích gì.

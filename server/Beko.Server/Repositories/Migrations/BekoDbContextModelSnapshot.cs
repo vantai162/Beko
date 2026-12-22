@@ -16,6 +16,34 @@ namespace Beko.Server.Repositories.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.16");
 
+            modelBuilder.Entity("Beko.Server.Repositories.MediaAnalysisRow", b =>
+                {
+                    b.Property<string>("FileKey")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("file_key");
+
+                    b.Property<long>("AnalyzedAtMs")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("analyzed_at_ms");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("path");
+
+                    b.Property<string>("ResultJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("result_json");
+
+                    b.HasKey("FileKey");
+
+                    b.HasIndex("Path")
+                        .HasDatabaseName("ix_media_analysis_path");
+
+                    b.ToTable("media_analysis", (string)null);
+                });
+
             modelBuilder.Entity("Beko.Server.Repositories.TelemetryRow", b =>
                 {
                     b.Property<long>("Id")

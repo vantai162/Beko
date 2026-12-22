@@ -16,6 +16,25 @@ public sealed record InstanceUsageSpec(
     int UsedEncodeSlots,
     int RemainingEncodeSlots);
 
+// Nguồn upload mà coordinator dùng để cấp ngân sách (issue #48). override do admin đặt qua API, sống trong RAM theo ADR 0002.
+public sealed record UploadBudgetSpec(
+    double EffectiveMbps,
+    string Source,
+    double DeclaredMbps,
+    double? MeasuredMbps,
+    long? MeasuredAtMs,
+    double? OverrideMbps);
+
+public sealed record BudgetDegradeSpec(
+    bool Degrade,
+    string Action,
+    string Reason,
+    string Message);
+
+public sealed record SetUploadOverrideRequest(double? Mbps);
+
+public sealed record RecordUploadMeasurementRequest(double Mbps, long? MeasuredAtMs);
+
 public sealed record AdminAuthPolicySpec(
     int MaxFailedAttempts,
     long FailureWindowMs,
@@ -39,6 +58,8 @@ public sealed record InstanceOverview(
     bool AdminPasswordConfigured,
     QualityCeilingSpec Ceiling,
     InstanceUsageSpec Usage,
+    UploadBudgetSpec UploadBudget,
+    BudgetDegradeSpec BudgetDegrade,
     AdminAuthPolicySpec AuthPolicy,
     IReadOnlyList<ActiveRoomSummary> Rooms);
 
@@ -56,7 +77,8 @@ public sealed record CreateRoomRequest(
     int? MaxHeight,
     int? MaxFps,
     double? ReservedUploadMbps,
-    long? WaitTimeoutMs = null);
+    long? WaitTimeoutMs = null,
+    string? PlaybackControl = null);
 
 public sealed record RoomInfo(
     string RoomId,
@@ -68,7 +90,8 @@ public sealed record RoomInfo(
     double UsedUploadMbps,
     int UsedEncodeSlots,
     long CreatedAtMs,
-    long WaitTimeoutMs);
+    long WaitTimeoutMs,
+    string PlaybackControl = PlaybackControls.Everyone);
 
 public sealed record AdminSessionTicket(
     string Token,

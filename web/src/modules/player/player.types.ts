@@ -8,6 +8,7 @@ import type {
   ViewerAwayCoordination,
 } from "~/lib/away/away";
 import type { DriftTickerMode } from "~/lib/away/driftTicker";
+import type { PerceivedAudioSnapshot } from "~/lib/skew/perceived";
 
 export type DeliveryScenarioPresetId = "serverStreamWithLow" | "clientPlaybackOriginalOnly" | "clientPlaybackWithLow";
 
@@ -42,4 +43,10 @@ export type AwaySessionViewModel = {
   isLocallyMuted: boolean;
   pipSupported: boolean;
   playbackError: string | null;
+};
+
+export type PerceivedSkewViewModel = {
+  snapshot: PerceivedAudioSnapshot;
+  // Mẫu Perceived Skew gần nhất để log/báo cáo (#17); không phải mục tiêu Skew render.
+  lastSample: { renderSkewMs: number; perceivedSkewMs: number } | null;
 };

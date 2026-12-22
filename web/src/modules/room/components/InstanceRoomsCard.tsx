@@ -3,6 +3,7 @@ import { Link } from "react-router";
 
 import { buildInviteUrl } from "~/lib/adminAuth";
 import type { RoomLobbyState } from "~/modules/room/room.types";
+import { UploadBudgetCard } from "~/modules/room/components/UploadBudgetCard";
 import { syncColors, tabularNums } from "~/shared/theme/tokens";
 
 type InstanceRoomsCardProps = {
@@ -10,11 +11,19 @@ type InstanceRoomsCardProps = {
   onOpenCreate: () => void;
   onForgetAdmin: () => void;
   onDownloadTimeline: (roomId: string) => void;
+  onSetUploadOverride: (mbps: number | null) => Promise<boolean>;
+  onRecordUploadMeasurement: (mbps: number) => Promise<boolean>;
 };
 
-export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin, onDownloadTimeline }: InstanceRoomsCardProps) {
+export function InstanceRoomsCard({
+  state,
+  onOpenCreate,
+  onForgetAdmin,
+  onDownloadTimeline,
+  onSetUploadOverride,
+  onRecordUploadMeasurement,
+}: InstanceRoomsCardProps) {
   const { message } = App.useApp();
-
   if (state.loadingOverview) {
     return <Card size="small" loading title="Instance & Room" />;
   }
@@ -125,6 +134,13 @@ export function InstanceRoomsCard({ state, onOpenCreate, onForgetAdmin, onDownlo
               </Typography.Text>
             </Descriptions.Item>
           </Descriptions>
+
+          <UploadBudgetCard
+            overview={overview}
+            canEdit={rememberedAdmin !== null}
+            onSetOverride={onSetUploadOverride}
+            onRecordMeasurement={onRecordUploadMeasurement}
+          />
 
           {overview.rooms.length === 0 ? (
             <Typography.Text type="secondary">Chưa có Room nào đang chạy trên instance này.</Typography.Text>

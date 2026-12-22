@@ -152,6 +152,7 @@ media/
 ├── main.go          nối mọi thứ, đọc env; không logic
 └── internal/
     ├── api/         HTTP /v1 nhận lệnh từ coordinator, contract (contract.go)        ≈ Controller
+    ├── analysis/    Media Analysis: ffprobe/ffmpeg, fps thật và cảnh báo chi phí     ≈ Domain
     ├── stream/      luồng theo Room, peer theo Viewer; dựng lại từ lệnh coordinator   ≈ Service
     ├── playout/     logic thuần: timestamp RTP từ mốc + PTS, ánh xạ NTP↔RTP cho SR    ≈ Domain
     ├── rtc/         Pion: PeerConnection, interceptor, Sender Report tự viết
