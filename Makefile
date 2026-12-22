@@ -8,7 +8,7 @@ SLN := Beko.slnx
 	ci ci-media ci-server ci-web \
 	test test-media test-server test-web test-e2e \
 	build build-media build-server build-web \
-	format up down smoke testdata testdata-verify
+	format up down smoke testdata testdata-verify lab
 
 help: ## Liệt kê lệnh
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
@@ -78,6 +78,9 @@ down: ## docker compose down (giữ volume)
 
 smoke: ## Kiểm web → coordinator → media server khi đang chạy (dev hoặc up)
 	scripts/dev-smoke.sh
+
+lab: ## Lab nhiều Viewer (Chrome headless, tự dựng service); thêm tuỳ chọn: make lab ARGS="--scenarios seek"
+	scripts/lab.sh run $(ARGS)
 
 testdata: ## Tạo bộ file test dùng chung vào testdata/media/out (cần ffmpeg, ffprobe)
 	scripts/test-media.sh

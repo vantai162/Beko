@@ -40,3 +40,6 @@ media-files/
 
 # Go
 media/media
+
+# Kết quả của lab nhiều Viewer (scripts/lab.sh)
+lab-results/

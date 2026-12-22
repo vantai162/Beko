@@ -1,0 +1,159 @@
+# Lab tự động nhiều Viewer
+
+Một lệnh mở N Chrome (mặc định 5, headless) vào cùng một Room của app thật, chạy từng kịch bản dưới từng Sync Policy,
+rồi ra p99 Skew của cặp Viewer xấu nhất và thời gian hồi phục, ghi ra file so được giữa các lần chạy
+([#21](https://github.com/vantai162/Beko/issues/21), epic [#18](https://github.com/vantai162/Beko/issues/18)). Đây là
+công cụ đo của các issue sau: baseline thời gian hồi phục
+([#22](https://github.com/vantai162/Beko/issues/22)), Media File ([#47](https://github.com/vantai162/Beko/issues/47)),
+Degrade then Skip ([#11](https://github.com/vantai162/Beko/issues/11)).
+
+## Chạy
+
+```bash
+scripts/lab.sh run                                   # mọi kịch bản × mọi Sync Policy, 5 Viewer, ~30 phút
+scripts/lab.sh run --scenarios seek,reconnect --policies free --repeat 3
+scripts/lab.sh compare lab-results/<cũ>/summary.json lab-results/<mới>/summary.json
+```
+
+Cần Chrome hoặc Edge (`CHROME=<đường dẫn>` nếu không ở `PATH`), Node 22+, .NET 10 SDK, `ffmpeg` (lần đầu, để tạo file
+media test), `npm install` trong `web/`. Không cần media server: Client Playback chỉ cần coordinator.
+
+Mặc định `lab.sh` tự dựng một coordinator riêng (file SQLite tạm, admin password ngẫu nhiên, cổng trống,
+`BEKO_MAX_ROOMS=1000` vì mỗi lượt một Room) và Vite dev, rồi dọn khi xong; không đụng `beko.db` hay service đang chạy.
+`--attach` dùng service có sẵn, cần `BASE_URL`, `API_URL`, `BEKO_ADMIN_PASSWORD` và đủ chỗ cho số Room sẽ tạo.
+
+| Tuỳ chọn | Mặc định | |
+|---|---|---|
+| `--scenarios` | mọi kịch bản | Danh sách cách nhau bởi dấu phẩy, tên ở bảng dưới |
+| `--policies` | `waitForAll,degradeThenSkip,free` | Free là nhóm đối chứng ([sync-policy.md](product/sync-policy.md) mục 3) |
+| `--viewers` | 5 | Viewer đầu là Host |
+| `--repeat` | 1 | Số lượt mỗi tổ hợp × kịch bản; số đo các lượt được gộp |
+| `--steady-s` | 60 | Thời lượng của các kịch bản phát liên tục |
+| `--mode` | `headless` | `headed` mở cửa sổ thật (xem "Giới hạn") |
+| `--out` | `lab-results/<giờ UTC>` | Thư mục kết quả; `lab-results/` bị gitignore |
+
+`compare` in bảng chênh lệch theo từng tổ hợp. `--max-p99-increase-ms N` và `--max-recovery-increase-ms N` làm lệnh
+thoát mã 1 khi p99 Skew lúc ổn định hoặc p95 của một loại hồi phục tăng quá N ms, hoặc khi một số đo có ở lần trước mà
+lần này không có. Ngưỡng mặc định để trống: chọn ngưỡng từ phân phối baseline là việc của #22.
+
+## Kịch bản
+
+Mọi tổ hợp (Delivery Mode, Source) có trong app chạy với mọi Sync Policy. Hiện chỉ có (Client Playback, Media File):
+mỗi Viewer chọn cùng một file trên máy (`web/lab/media/multi-viewer/source.mp4`, 90 s, 640×360 24 fps H.264 + AAC,
+~900 kbit/s, tạo bằng `ffmpeg` cùng công thức với `playout-lab.sh`). Khi có cặp mới (Server Stream, External URL,
+Media File phát từ server ở #47), thêm vào `COMBINATIONS` trong `scripts/lab/lab.mjs` và cách vào Room tương ứng.
+
+| Kịch bản | Làm gì | Đo |
+|---|---|---|
+| `steady` | Host bấm Play, phát `--steady-s` giây | p99 Skew lúc ổn định |
+| `seek` | Phát 10 s, rồi Host seek 6 lần (40, 15, 70, 5, 55, 30 s), cách nhau 8 s | Hồi phục sau seek |
+| `pauseResume` | Phát 10 s, rồi 4 lần: Pause 4 s, Play, phát 8 s | Hồi phục sau resume |
+| `lateJoin` | N−1 Viewer phát 10 s, Viewer cuối mới vào (Joining), phát thêm 25 s | Hồi phục của người vào muộn |
+| `reconnect` | Phát 10 s, rồi 3 lần Viewer cuối đóng trang 3 s và vào lại cùng token | Hồi phục sau reconnect |
+| `throttle` | Viewer cuối tải file qua HTTP bị bóp 600 kbit/s, trễ 150 ms (dưới bitrate của file) | Lagging, đợt chờ, Skew khi mạng yếu |
+| `slowViewer` | Chrome của Viewer cuối chạy chậm 6 lần (`Emulation.setCPUThrottlingRate`) | Skew và Lagging khi máy yếu |
+
+Nhịp (10 s khởi động, 8 s giữa hai lệnh) là lựa chọn của lab, đủ để sau mỗi lệnh còn ≥ 5 s phát ổn định. Mỗi lượt
+một Room mới và Chrome profile mới. Vào Room như người dùng đã nhớ danh tính: token và tên trong `localStorage`, bấm
+nút thật qua CDP (`scripts/lab/viewer.mjs`), không gọi hub trực tiếp.
+
+## Số đo
+
+Mọi số đọc từ timeline Skew mà coordinator ghi trong lúc chạy (#20), dùng lại đúng thuật toán của app
+(`web/src/lib/skew/`): mỗi Viewer gửi thời điểm frame lên màn hình (rVFC, 10 Hz, giờ server), lab tính Skew theo cặp
+trên cửa sổ 500 ms như `Skew.SkewWindowMs` của coordinator, lấy cặp xấu nhất mỗi cửa sổ.
+
+- **p99 ổn định**: p99 của |Skew cặp xấu nhất| trên các cửa sổ "ổn định": nằm trọn sau lệnh, vào/rời Room, Lagging
+  hay Joining gần nhất ≥ 5 s ([skew-measurement.md](research/skew-measurement.md), mục "Độ dài cửa sổ"). Đây là chỉ số
+  (1) của [skew-targets.md](product/skew-targets.md).
+- **p99 cả lúc phát**: như trên nhưng mọi cửa sổ sau lệnh Play đầu tiên, để thấy cả lúc vừa seek hay vừa có người vào.
+- **Hồi phục** (chỉ số (2), metric của [sync-policy.md](product/sync-policy.md) mục 24): `seek`, `resume` từ mốc của
+  lệnh tới lúc mọi Viewer đang xem báo In sync (Viewer chưa từng rời In sync tính 0); `lateJoin`, `reconnect` từ lúc
+  người đó vào Room tới lần đầu họ báo In sync. Gồm cả 1 s giữ lệch nhỏ trước khi báo In sync
+  ([sync-zones.md](research/sync-zones.md)). `seekSkew`, `resumeSkew`: từ lệnh tới đầu chuỗi cửa sổ liền nhau đầu tiên
+  mà cặp xấu nhất dưới trần ~100 ms suốt 2 s, cùng cách đo với [client-playback-sync.md](research/client-playback-sync.md)
+  mục 3. Mỗi loại ghi p50, p95, p99, max và số lần không hồi phục trước lệnh kế tiếp.
+- **Lagging**, **Đợt chờ**: số lần Viewer báo Lagging và số đợt chờ Wait for All mở trong lượt.
+
+Phần cuối mỗi lượt (đóng Chrome làm Viewer rời Room) không tính: lab cắt timeline tại lúc kịch bản xong. Logic thuần
+nằm trong `web/src/lib/skew/lab.ts` và `recovery.ts`, có unit test.
+
+## Kết quả
+
+Mỗi lần chạy ghi vào thư mục kết quả:
+
+- `summary.json`: máy, commit, phiên bản Chrome, chế độ, số Viewer, rồi mỗi dòng một tổ hợp × kịch bản với phân phối
+  Skew và từng loại hồi phục. `compare` đọc file này.
+- `summary.md`: cùng nội dung dạng bảng.
+- `timelines/*.ndjson`: timeline gốc của từng lượt, đọc lại bằng `scripts/skew-report.sh`.
+
+### Lần chạy đầu
+
+2026-12-22, `scripts/lab.sh run` mặc định: 5 Viewer, Chrome 159 headless, 1 lượt mỗi ô, `--steady-s 60`, Linux
+16 CPU. Headless nên đây là mốc để so giữa các lần chạy, chưa phải số đưa vào báo cáo (xem "Giới hạn"). ms; hồi phục
+p50 / p95; "chưa về": percentile rơi vào lần chưa về In sync trước lệnh kế tiếp.
+
+| Sync Policy | Kịch bản | p99 ổn định | p99 cả lúc phát | Lagging | Đợt chờ | Hồi phục (In sync) | Hồi phục (Skew < 100 ms) |
+|---|---|---|---|---|---|---|---|
+| Wait for All | steady | 57 | 57 | 0 | 0 | | |
+| Wait for All | seek | 67 | 60 | 0 | 0 | seek 3 742 / 4 238 | 334 / 482 |
+| Wait for All | pauseResume | 54 | 61 | 0 | 0 | resume 6 019 / chưa về | 296 / 302 |
+| Wait for All | lateJoin | 58 | 58 | 0 | 0 | 3 123 | |
+| Wait for All | reconnect | 50 | 47 | 0 | 0 | 3 249 / 3 296 | |
+| Wait for All | throttle | 2 239 | 2 167 | 13 | 1 | resume chưa về | 318 |
+| Wait for All | slowViewer | 46 | 49 | 0 | 0 | | |
+| Degrade then Skip | steady | 53 | 53 | 0 | 0 | | |
+| Degrade then Skip | seek | 50 | 50 | 0 | 0 | seek 2 080 / 3 499 | 341 / 487 |
+| Degrade then Skip | pauseResume | 58 | 283 | 0 | 0 | resume 0 / chưa về | 135 / 144 |
+| Degrade then Skip | lateJoin | 50 | 50 | 0 | 0 | 3 182 | |
+| Degrade then Skip | reconnect | 58 | 46 | 0 | 0 | 3 293 / 3 358 | |
+| Degrade then Skip | throttle | (2 cửa sổ) | 2 447 | 18 | 0 | | |
+| Degrade then Skip | slowViewer | 58 | 146 | 0 | 0 | | |
+| Free | steady | 2 | 2 | 5 | 0 | | |
+| Free | seek | 17 | 19 | 5 | 0 | seek chưa về | 255 / 492 |
+| Free | pauseResume | 11 | 437 | 25 | 0 | resume chưa về | 30 / 33 |
+| Free | lateJoin | 85 | 83 | 4 | 0 | 3 163 | |
+| Free | reconnect | 128 | 125 | 5 | 0 | 3 238 / 3 434 | |
+| Free | throttle | 3 783 | 3 783 | 5 | 0 | | |
+| Free | slowViewer | 10 | 10 | 5 | 0 | | |
+
+Đọc kết quả:
+
+- **Không bóp mạng thì cả hai policy có chống spoil đều dưới trần ~100 ms** (p99 ổn định 46–67 ms), kể cả khi một
+  Viewer chạy chậm CPU 6 lần. Wait for All không mở đợt chờ nào ngoài kịch bản `throttle`.
+- **Free thấp hơn khi mọi máy như nhau**: cùng máy, cùng file, cùng lệnh hẹn giờ thì không ai lệch ai (p99 2 ms),
+  trong khi Drift Correction phản ứng với nhiễu đo của headless (rVFC lệch cả chục ms, xem "Giới hạn") và tự tạo
+  lệch nhỏ. Free tụt hẳn khi có người vào muộn, reconnect (85–128 ms, không có gì kéo về) hay mạng yếu (3,8 s). Dưới Free
+  mọi Viewer báo Lagging ngay sau Play và ở đó suốt lượt: Drift Correction tắt nên ai cũng chậm hơn playhead như nhau.
+  Cần chạy lại `--mode headed` trước khi kết luận Drift Correction làm tăng Skew khi máy đồng đều.
+- **Mạng yếu** (`throttle`): Wait for All chờ Viewer bị bóp ~2 s, họ lag lại 3,8 s sau đó nên rơi về Degrade then Skip
+  (sync-policy.md mục 7) và phòng không chờ nữa; Skew của cả lượt vì vậy vẫn cao (p99 2,2 s); Degrade then Skip không chờ ai, Viewer bị bóp liên tục Lagging (18 lần) và
+  gần như không còn cửa sổ ổn định. Phần hạ chất lượng thuộc #11 nên ở đây chỉ có nhảy.
+- **Hồi phục theo In sync chậm hơn hồi phục theo Skew nhiều lần** (seek 2–4 s so với 0,3–0,5 s): mốc In sync gồm 1 s
+  giữ lệch nhỏ và vòng Drift Correction, còn Skew giữa các Viewer về dưới 100 ms gần như ngay. Một lần resume dưới mỗi
+  policy chưa về In sync trong 8 s trước lệnh kế tiếp; baseline có phân phối (`--repeat`) là việc của #22.
+
+## Giới hạn
+
+- **Cùng một máy**: N Chrome, coordinator và Vite chung CPU, chung đồng hồ. Clock sync gần như hoàn hảo (RTT ~1 ms),
+  nên lab không đo được sai số clock sync qua mạng thật; `netem-proxy.mjs` của
+  [client-playback-sync.md](research/client-playback-sync.md) là chỗ đo phần đó. Viewer chạy chậm hay bị bóp mạng vẫn
+  tranh CPU với các Viewer khác.
+- **Headless không đại diện cho con số tuyệt đối**: `--headless=new` không có màn hình thật, vsync giả 16,7 ms, rVFC
+  bỏ frame và `expectedDisplayTime` lệch, sai số có lượt cả chục ms
+  ([skew-measurement.md](research/skew-measurement.md), mục "Đọc kết quả"). Dùng headless để so giữa các lần chạy (chống
+  regression) và để thấy hành vi (Lagging, đợt chờ, hồi phục); số đưa vào `docs/scenarios.md` nên chạy `--mode headed`
+  với cửa sổ không bị che. `compare` cảnh báo khi hai lần chạy khác chế độ, số Viewer hay máy.
+- **Không có GPU**: ở headless, `SystemInfo.getInfo` của Chrome 159 trên máy lab báo `video_decode`, `gpu_compositing`
+  và `rasterization` đều `disabled_software`: giải mã và vẽ bằng CPU. Chậm CPU 6 lần làm chậm cả giải mã, không giống
+  hệt một máy yếu thật có giải mã phần cứng.
+- **Reconnect là đóng trang rồi mở lại**, không phải mất mạng giữa chừng: SignalR đóng ngay nên coordinator thấy Viewer
+  rời Room tức thì. Mất mạng thật (kết nối treo tới khi hết timeout) chưa giả lập.
+- **Mạng yếu chỉ áp cho việc tải Media File** (`Network.emulateNetworkConditions` trên HTTP); kết nối SignalR không bị
+  bóp. Độ trễ lệnh qua mạng xa đo ở `netem-proxy.mjs`.
+- **Viewer đứng hình không có Skew trong cửa sổ đó**: Skew ghép frame theo `mediaTime`, người đứng hình không có frame
+  mới nên cặp của họ không vào cửa sổ. Lúc đó xem số Lagging, đợt chờ và thời gian hồi phục, không chỉ p99.
+- **`--attach` với coordinator ở máy khác**: lab cắt timeline theo giờ máy chạy lab; lệch đồng hồ giữa hai máy làm lệch
+  điểm cắt cuối lượt.
+- Perceived Skew (loa, tai nghe) và M1–M5 cần phần cứng, ngoài phạm vi của lab
+  ([skew-targets.md](product/skew-targets.md)).
