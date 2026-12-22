@@ -244,8 +244,9 @@ export function decidePlaybackMethod(file: FileCapability, options: DecideOption
     const reason =
       hdr.mode === "server"
         ? `${hdr.reason}${audioState === false ? " Đồng thời mã hoá lại âm thanh." : ""}`
-        : `Hình ${verdictNote(file.video.verdict)} trên máy này, phải mã hoá lại hình${audioState === false ? " và âm thanh" : ""
-        }.`;
+        : `Hình ${verdictNote(file.video.verdict)} trên máy này, phải mã hoá lại hình${
+            audioState === false ? " và âm thanh" : ""
+          }.`;
     return {
       method: { kind: "transcodeVideo", alsoAudio: audioState === false },
       reason,
@@ -257,8 +258,9 @@ export function decidePlaybackMethod(file: FileCapability, options: DecideOption
     const target = chooseAudioTarget(file.audio.probe, false, allowLossless, lowBandwidth);
     return {
       method: { kind: "transcodeAudio", target },
-      reason: `Hình phát được nhưng âm thanh ${verdictNote(file.audio.verdict)}; đổi âm thanh sang ${target.codec.toUpperCase()}${target.codec === "aac" ? ` ${target.channels}ch ${target.maxBitrateBps / 1000} kbit/s` : ` ${target.channels}ch`
-        } (chỉ âm thanh bị mã hoá lại).`,
+      reason: `Hình phát được nhưng âm thanh ${verdictNote(file.audio.verdict)}; đổi âm thanh sang ${target.codec.toUpperCase()}${
+        target.codec === "aac" ? ` ${target.channels}ch ${target.maxBitrateBps / 1000} kbit/s` : ` ${target.channels}ch`
+      } (chỉ âm thanh bị mã hoá lại).`,
       hdr,
     };
   }
