@@ -13,6 +13,19 @@ export type SkewSummary = { count: number; mean: number; p50: number; p99: numbe
 // Hai frame cách nhau quá khoảng này trên timeline phim thì không nội suy qua (seek, frame bị bỏ hàng loạt).
 export const MAX_INTERPOLATION_GAP_MS = 250;
 
+// Mẫu tham chiếu cho một cửa sổ, đúng phần coordinator còn giữ khi tính cửa sổ đó (TelemetryService.ComputeWindowsLocked):
+// từ 2 × MAX_INTERPOLATION_GAP_MS trước mép đầu, tới SkewWindowLatenessMs (MaxCommandLeadMs 3 000 + 1 000) sau mép cuối.
+// Phân tích lại cả timeline mà không giới hạn thì sau một lần seek lùi, mẫu bị ghép với lần phát trước của cùng frame.
+export const WINDOW_KEEP_BEFORE_MS = 2 * MAX_INTERPOLATION_GAP_MS;
+export const WINDOW_LATENESS_MS = 4_000;
+
+export function windowReference(samples: readonly FrameSample[], startMs: number, windowMs: number): FrameSample[] {
+  return samples.filter(
+    (s) =>
+      s.presentedAtMs >= startMs - WINDOW_KEEP_BEFORE_MS && s.presentedAtMs < startMs + windowMs + WINDOW_LATENESS_MS,
+  );
+}
+
 const frameKey = (mediaTimeMs: number) => Math.round(mediaTimeMs * 1000);
 
 export function matchedFrameSkewMs(reference: readonly FrameSample[], other: readonly FrameSample[]): number[] {

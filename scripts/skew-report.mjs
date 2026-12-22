@@ -4,7 +4,11 @@
 import { readFile, writeFile } from "node:fs/promises";
 
 import { recoveryAfterCommands } from "../web/src/lib/skew/recovery.ts";
-import { interpolatedSkewMs, summarize } from "../web/src/lib/skew/skew.ts";
+import {
+  interpolatedSkewMs,
+  summarize,
+  windowReference,
+} from "../web/src/lib/skew/skew.ts";
 
 // Cùng giá trị với Skew.MinSamplesPerPairWindow của coordinator (server/Beko.Server/Domain/Skew.cs).
 const MIN_SAMPLES_PER_PAIR_WINDOW = 3;
@@ -58,7 +62,11 @@ export function worstPairWindows(byViewer, windowMs) {
             (s) =>
               s.presentedAtMs >= start && s.presentedAtMs < start + windowMs,
           );
-        const skews = interpolatedSkewMs(byViewer.get(viewers[a]), inWindow);
+        // Như coordinator: chỉ ghép với mẫu quanh cửa sổ, không với lần chiếu trước của cùng frame (seek lùi).
+        const skews = interpolatedSkewMs(
+          windowReference(byViewer.get(viewers[a]), start, windowMs),
+          inWindow,
+        );
         if (skews.length < MIN_SAMPLES_PER_PAIR_WINDOW) {
           continue;
         }
