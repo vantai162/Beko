@@ -1,4 +1,5 @@
 using Beko.Server.Contracts;
+using Beko.Server.Domain;
 using Beko.Server.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -10,7 +11,8 @@ namespace Beko.Server.Controllers;
 [Route("api/library")]
 public sealed class LibraryController(
     MediaAnalysisService analysis,
-    InstanceCoordinatorService coordinator) : ControllerBase
+    InstanceCoordinatorService coordinator,
+    PreEncodeService preEncode) : ControllerBase
 {
     [HttpPost("analysis")]
     public async Task<ActionResult<AnalyzeMediaFileResponse>> Analyze(
@@ -45,5 +47,44 @@ public sealed class LibraryController(
         }
 
         return Ok(await analysis.ListAsync(path, ct));
+    }
+
+    // Tạo trước Variant (#57, quality.md mục 6): mặc định là tạo khi cần, đây là tuỳ chọn của Host/admin.
+    // Scope "file": một file; "library": các file đã có Media Analysis trong library (tối đa MaxJobsPerRequest).
+    [HttpPost("pre-encode")]
+    public async Task<ActionResult<PreEncodeResponse>> StartPreEncode(
+        [FromBody] PreEncodeRequest request,
+        CancellationToken ct)
+    {
+        var adminToken = Request.Headers[InstanceController.AdminTokenHeaderName].FirstOrDefault();
+        var session = coordinator.VerifyAdminSessionToken(adminToken);
+        if (!session.Valid)
+        {
+            return Unauthorized(session.Error is null
+                ? new ApiErrorResponse("admin_required", "Cần admin password để tạo trước Variant.")
+                : new ApiErrorResponse("admin_required", session.Error));
+        }
+
+        var libraryPaths = request.Scope == PreEncodeScopes.Library
+            ? await analysis.ListLibraryPathsAsync(ct)
+            : [];
+        var result = await preEncode.StartAsync(request, libraryPaths, ct);
+        return result.Payload is not null ? Ok(result.Payload) : StatusCode(result.HttpStatusCode, result.Error);
+    }
+
+    [HttpGet("pre-encode")]
+    public async Task<ActionResult<PreEncodeStatusResponse>> PreEncodeStatus(CancellationToken ct)
+    {
+        var adminToken = Request.Headers[InstanceController.AdminTokenHeaderName].FirstOrDefault();
+        var session = coordinator.VerifyAdminSessionToken(adminToken);
+        if (!session.Valid)
+        {
+            return Unauthorized(session.Error is null
+                ? new ApiErrorResponse("admin_required", "Cần admin password để xem trạng thái tạo trước.")
+                : new ApiErrorResponse("admin_required", session.Error));
+        }
+
+        await preEncode.RefreshAsync(ct);
+        return Ok(preEncode.GetStatus());
     }
 }

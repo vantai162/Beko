@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"os"
+
+	"github.com/vantai162/Beko/media/internal/encode"
 )
 
 // Analyzer là phần phân tích mà handler dùng; test thay bằng hàm giả, không cần ffprobe.
@@ -14,6 +16,18 @@ type Analyzer interface {
 }
 
 func NewHandler(health Health, analyzer Analyzer) http.Handler {
+	return NewHandlerWithPreEncode(health, analyzer, nil, encode.BackendCpu, 1)
+}
+
+// NewHandlerWithPreEncode như NewHandler nhưng có thêm route tạo trước Variant (#57). preEncoder nil thì không
+// gắn route, để test và môi trường chưa cấu hình không phải quan tâm.
+func NewHandlerWithPreEncode(
+	health Health,
+	analyzer Analyzer,
+	preEncoder PreEncoder,
+	backend encode.Backend,
+	slots int,
+) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -45,6 +59,7 @@ func NewHandler(health Health, analyzer Analyzer) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(result)
 	})
+	registerPreEncode(mux, preEncoder, backend, slots)
 	return mux
 }
 

@@ -3,7 +3,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ADMIN_TOKEN_HEADER, api } from "~/lib/contracts";
 import { loadRememberedAdminSession } from "~/lib/adminAuth";
-import type { AnalyzeMediaFileResponse, MediaAnalysis } from "~/modules/library/library.types";
+import type {
+  AnalyzeMediaFileResponse,
+  MediaAnalysis,
+  PreEncodeResponse,
+  PreEncodeStatusResponse,
+} from "~/modules/library/library.types";
 
 export type LibraryAnalysisState = {
   analysis: MediaAnalysis | null;
@@ -75,4 +80,79 @@ export function useAnalyzeAddedFiles(paths: readonly string[], analyze: (path: s
       }
     }
   }, [paths, analyze]);
+}
+
+// Tạo trước Variant (#57, quality.md mục 6): xem trạng thái và xin tạo trước cho một file hoặc cả library.
+// Mặc định là tạo khi cần; tạo trước là tuỳ chọn, và hệ quả của lựa chọn luôn được hiện ra.
+export function usePreEncode(): {
+  status: PreEncodeStatusResponse | null;
+  loading: boolean;
+  error: string | null;
+  start: (scope: "file" | "library", path: string) => Promise<PreEncodeResponse | null>;
+  refresh: () => Promise<void>;
+} {
+  const { message } = App.useApp();
+  const [status, setStatus] = useState<PreEncodeStatusResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    const session = loadRememberedAdminSession(Date.now());
+    if (!session) {
+      setStatus(null);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(api.libraryPreEncode, { headers: { [ADMIN_TOKEN_HEADER]: session.token } });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { message?: string } | null;
+        throw new Error(body?.message ?? `Không đọc được trạng thái tạo trước (HTTP ${response.status}).`);
+      }
+      setStatus((await response.json()) as PreEncodeStatusResponse);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      setError(detail);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const start = useCallback(
+    async (scope: "file" | "library", path: string): Promise<PreEncodeResponse | null> => {
+      const session = loadRememberedAdminSession(Date.now());
+      if (!session) {
+        message.error("Cần admin password để tạo trước Variant.");
+        return null;
+      }
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch(api.libraryPreEncode, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", [ADMIN_TOKEN_HEADER]: session.token },
+          body: JSON.stringify({ scope, path }),
+        });
+        if (!response.ok) {
+          const body = (await response.json().catch(() => null)) as { message?: string } | null;
+          throw new Error(body?.message ?? `Tạo trước thất bại (HTTP ${response.status}).`);
+        }
+        const result = (await response.json()) as PreEncodeResponse;
+        message.success(result.message);
+        await refresh();
+        return result;
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        setError(detail);
+        message.error(detail);
+        return null;
+      } finally {
+        setLoading(false);
+      }
+    },
+    [message, refresh],
+  );
+
+  return { status, loading, error, start, refresh };
 }

@@ -221,4 +221,64 @@ public sealed class LibraryControllerTests(BekoAppFactory factory) : IClassFixtu
         Assert.Equal(1, listed.GetArrayLength());
         Assert.Equal("telecine", listed[0].GetProperty("fps").GetProperty("kind").GetString());
     }
+
+    // Tạo trước (#57) là thao tác admin, và không đoán thông số khi file chưa được phân tích.
+    [Fact]
+    public async Task PreEncodeRequiresAdminToken()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (app, http, _, _) = CreateApp();
+        await using var _ = app;
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/library/pre-encode")
+        {
+            Content = JsonContent.Create(new PreEncodeRequest("file", "/media/a.mkv")),
+        };
+        request.Headers.Add("X-Beko-Admin-Token", "sai-token");
+        using var response = await http.SendAsync(request, ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task PreEncodeWithoutMediaAnalysisIsRejectedWithReasonInsteadOfGuessing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (app, http, media, dir) = CreateApp();
+        await using var _ = app;
+        var token = await AdminTokenAsync(http, ct);
+        var file = Path.Combine(dir, "chua-phan-tich.mkv");
+        await File.WriteAllTextAsync(file, "x", ct);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/api/library/pre-encode")
+        {
+            Content = JsonContent.Create(new PreEncodeRequest("file", file)),
+        };
+        request.Headers.Add("X-Beko-Admin-Token", token);
+        using var response = await http.SendAsync(request, ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var error = JsonElement.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.Contains("Media Analysis", error.GetProperty("message").GetString());
+        Assert.Equal(0, media.Calls);
+    }
+
+    // Trạng thái tạo trước luôn nói ra hệ quả của lựa chọn (quality.md mục 6), kể cả khi chưa có việc nào.
+    [Fact]
+    public async Task PreEncodeStatusExplainsTheConsequence()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (app, http, _, _) = CreateApp();
+        await using var _ = app;
+        var token = await AdminTokenAsync(http, ct);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/library/pre-encode");
+        request.Headers.Add("X-Beko-Admin-Token", token);
+        using var response = await http.SendAsync(request, ct);
+
+        response.EnsureSuccessStatusCode();
+        var status = JsonElement.Parse(await response.Content.ReadAsStringAsync(ct));
+        Assert.True(status.GetProperty("allowPreEncode").GetBoolean());
+        Assert.Contains("Skip", status.GetProperty("message").GetString());
+    }
 }

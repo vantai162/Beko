@@ -145,6 +145,17 @@ public sealed class MediaAnalysisService(
         return results;
     }
 
+    // Danh sách đường dẫn đã có Media Analysis, mỗi file một lần; dùng cho tạo trước theo library (#57).
+    public async Task<IReadOnlyList<string>> ListLibraryPathsAsync(CancellationToken ct)
+    {
+        var rows = await repository.ListAllPathsAsync(ct);
+        return rows
+            .Select(row => row.Path)
+            .Distinct(StringComparer.Ordinal)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+    }
+
     // Khoá nhận ra "file không đổi": đường dẫn + kích thước + mtime, cùng ba thứ media server dùng.
     public static string FileKeyOf(string path, long sizeBytes, long modifiedAtMs)
     {

@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { useAnalyzeAddedFiles, useMediaAnalysis } from "~/modules/library/library.hooks";
 import { MediaAnalysisSummary } from "~/modules/library/components/MediaAnalysisSummary";
+import { PreEncodeCard } from "~/modules/library/components/PreEncodeCard";
 
 // Library Media File: mỗi file một dòng kèm kết quả Media Analysis và cảnh báo chi phí hiện cạnh file
 // (quality.md mục 13). Đường dẫn là đường dẫn trong thư mục media của instance (BEKO_MEDIA_ROOT).
@@ -73,6 +74,7 @@ export function LibraryPage() {
           }}
         />
       )}
+      <PreEncodeCard path={paths.at(-1) ?? null} />
     </Flex>
   );
 }

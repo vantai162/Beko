@@ -45,3 +45,32 @@ export type MediaAnalysis = {
 };
 
 export type AnalyzeMediaFileResponse = { analysis: MediaAnalysis; fromCache: boolean };
+
+// Tạo trước Variant (#57): server/Beko.Server/Contracts/PreEncodeContracts.cs.
+export type PreEncodeJobSpec = {
+  jobId: string;
+  scope: "file" | "library";
+  path: string;
+  targetHeight: number;
+  capped: boolean;
+  estimatedOutputBytes: number;
+  estimatedEncodeMs: number;
+  backend: string;
+  state: "queued" | "running" | "done" | "failed" | "cancelled";
+  reason: string;
+  createdAtMs: number;
+};
+
+export type PreEncodeResponse = {
+  jobs: PreEncodeJobSpec[];
+  totalEstimatedOutputBytes: number;
+  totalEstimatedEncodeMs: number;
+  message: string;
+};
+
+export type PreEncodeStatusResponse = {
+  allowPreEncode: boolean;
+  hasGpu: boolean;
+  message: string;
+  jobs: PreEncodeJobSpec[];
+};
