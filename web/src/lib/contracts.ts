@@ -12,6 +12,7 @@ export const api = {
   instanceUploadMeasure: "/api/instance/upload/measure",
   libraryAnalysis: "/api/library/analysis",
   libraryAnalysisOf: (path: string) => `/api/library/analysis?path=${encodeURIComponent(path)}`,
+  libraryFiles: "/api/library/files",
   libraryPreEncode: "/api/library/pre-encode",
 } as const;
 
@@ -38,6 +39,10 @@ export const roomHub = {
   waitTimeoutChanged: "WaitTimeoutChanged",
   rotateInvite: "RotateInvite",
   inviteChanged: "InviteChanged",
+  setSource: "SetSource",
+  sourceChanged: "SourceChanged",
+  reportViewerCapabilities: "ReportViewerCapabilities",
+  roomCapabilitiesChanged: "RoomCapabilitiesChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -68,6 +73,97 @@ export type PlaybackCommand = {
   leadMs: number;
 };
 
+export type SourceKind = "mediaFile" | "externalUrl" | "virtualBrowser" | "hostScreen";
+
+export type DeliveryMode = "clientPlayback" | "serverStream";
+
+export type PlayoutPriority = "synchronized" | "interactive";
+
+export type SourceMediaFps = {
+  trueFps: number;
+  claimedFps: number;
+  kind: string;
+  tier: string;
+  fieldOrder: string;
+  framesAnalyzed: number;
+  telecineFrames: number;
+};
+
+export type SourceMediaVideo = {
+  codec: string;
+  width: number;
+  height: number;
+  pixFmt: string;
+  hdr: string;
+  interlaced: boolean;
+  bitrateBps: number;
+};
+
+export type SourceMediaAudio = {
+  codec: string;
+  channels: number;
+  language: string;
+};
+
+export type SourceMediaWarning = {
+  kind: string;
+  detail: string;
+};
+
+export type SourceMediaSummary = {
+  path: string;
+  formatName: string;
+  durationMs: number;
+  fps: SourceMediaFps;
+  video: SourceMediaVideo | null;
+  audio: SourceMediaAudio[];
+  warnings: SourceMediaWarning[];
+};
+
+export type RoomSourceSpec = {
+  source: SourceKind;
+  deliveryMode: DeliveryMode;
+  playoutPriority: PlayoutPriority | null;
+  target: string | null;
+  media: SourceMediaSummary | null;
+};
+
+export type SetSourceRequest = {
+  source: SourceKind;
+  deliveryMode: DeliveryMode | null;
+  playoutPriority: PlayoutPriority | null;
+  target: string | null;
+};
+
+export type SourceChange = {
+  source: RoomSourceSpec;
+  changedBy: string;
+  seq: number;
+  anchor: Anchor;
+  sourceSeq: number;
+};
+
+export type ViewerCapabilityReportRequest = {
+  sourceSeq: number;
+  originalSupported: boolean;
+  methodKind: string;
+  methodLabel: string;
+  reason: string;
+  displayHdr: boolean | null;
+};
+
+export type ViewerCapabilitySnapshot = {
+  viewerId: string;
+  displayName: string;
+  isHost: boolean;
+  sourceSeq: number;
+  originalSupported: boolean;
+  methodKind: string;
+  methodLabel: string;
+  reason: string;
+  displayHdr: boolean | null;
+};
+
 // JoinRoom(inviteCode, displayName, viewerToken). viewerToken: danh tính của trình duyệt, gửi lại khi vào lại để giữ tên và
 // vai trò (sync-policy.md mục 16); rejoined: Viewer này đã ở trong Room trước đó, không phải người mới.
 export type RoomSnapshot = {
@@ -84,6 +180,9 @@ export type RoomSnapshot = {
   waitTimeoutMs: number;
   playbackControl: PlaybackControl;
   wait: RoomWait;
+  sourceSpec: RoomSourceSpec;
+  sourceSeq: number;
+  viewerCapabilities: ViewerCapabilitySnapshot[];
 };
 
 // Playback Control (CONTEXT.md); chọn được ở #37, tới lúc đó luôn everyone.
@@ -222,6 +321,8 @@ export type InstanceOverview = {
   budgetDegrade: BudgetDegradeSpec;
   authPolicy: AdminAuthPolicySpec;
   rooms: ActiveRoomSummary[];
+  encodeBackend: string;
+  hasGpu: boolean;
 };
 
 export type AdminSessionStatus = {
@@ -241,6 +342,10 @@ export type CreateRoomRequest = {
   reservedUploadMbps: number | null;
   waitTimeoutMs: number | null;
   playbackControl?: PlaybackControl | null;
+  source?: SourceKind | null;
+  deliveryMode?: DeliveryMode | null;
+  playoutPriority?: PlayoutPriority | null;
+  sourceTarget?: string | null;
 };
 
 export type RoomInfo = {
@@ -255,6 +360,7 @@ export type RoomInfo = {
   createdAtMs: number;
   waitTimeoutMs: number;
   playbackControl?: PlaybackControl;
+  sourceSpec?: RoomSourceSpec | null;
 };
 
 export type AdminSessionTicket = {

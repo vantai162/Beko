@@ -49,6 +49,21 @@ public sealed class LibraryController(
         return Ok(await analysis.ListAsync(path, ct));
     }
 
+    [HttpGet("files")]
+    public async Task<ActionResult<IReadOnlyList<MediaAnalysis>>> ListFiles(CancellationToken ct)
+    {
+        var adminToken = Request.Headers[InstanceController.AdminTokenHeaderName].FirstOrDefault();
+        var session = coordinator.VerifyAdminSessionToken(adminToken);
+        if (!session.Valid)
+        {
+            return Unauthorized(session.Error is null
+                ? new ApiErrorResponse("admin_required", "Cần admin password để xem library.")
+                : new ApiErrorResponse("admin_required", session.Error));
+        }
+
+        return Ok(await analysis.ListLibraryFilesAsync(ct));
+    }
+
     // Tạo trước Variant (#57, quality.md mục 6): mặc định là tạo khi cần, đây là tuỳ chọn của Host/admin.
     // Scope "file": một file; "library": các file đã có Media Analysis trong library (tối đa MaxJobsPerRequest).
     [HttpPost("pre-encode")]

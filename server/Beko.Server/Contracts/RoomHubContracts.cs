@@ -58,6 +58,40 @@ public static class WaitEndReasons
 
 public sealed record WaitTimeoutChange(long TimeoutMs, string ChangedBy);
 
+public sealed record SetSourceRequest(
+    string Source,
+    string? DeliveryMode = null,
+    string? PlayoutPriority = null,
+    string? Target = null);
+
+// Thông báo cả Room khi Host đổi Source/Delivery Mode giữa chừng (user-journey.md mục 2, 8).
+public sealed record SourceChange(
+    RoomSourceSpec Source,
+    string ChangedBy,
+    long Seq,
+    Anchor Anchor,
+    int SourceSeq);
+
+// Kết quả dò khả năng phát mà mỗi Viewer gửi lên Room để dựng dự báo cho nhóm đang có mặt (quality.md mục 13, 31).
+public sealed record ViewerCapabilityReportRequest(
+    int SourceSeq,
+    bool OriginalSupported,
+    string MethodKind,
+    string MethodLabel,
+    string Reason,
+    bool? DisplayHdr);
+
+public sealed record ViewerCapabilitySnapshot(
+    string ViewerId,
+    string DisplayName,
+    bool IsHost,
+    int SourceSeq,
+    bool OriginalSupported,
+    string MethodKind,
+    string MethodLabel,
+    string Reason,
+    bool? DisplayHdr);
+
 // ViewerToken: danh tính của trình duyệt, gửi lại khi vào lại để giữ tên và vai trò (sync-policy.md mục 16). Rejoined:
 // Viewer này đã ở trong Room trước đó (reconnect), không phải người mới.
 public sealed record RoomSnapshot(
@@ -73,7 +107,10 @@ public sealed record RoomSnapshot(
     string SyncPolicy,
     long WaitTimeoutMs,
     string PlaybackControl,
-    RoomWait Wait);
+    RoomWait Wait,
+    RoomSourceSpec SourceSpec,
+    int SourceSeq,
+    IReadOnlyList<ViewerCapabilitySnapshot> ViewerCapabilities);
 
 // Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
 public static class SyncPolicies
@@ -109,6 +146,10 @@ public static class RoomHubEvents
     public const string WaitTimeoutChanged = "WaitTimeoutChanged";
 
     public const string InviteChanged = "InviteChanged";
+
+    public const string SourceChanged = "SourceChanged";
+
+    public const string RoomCapabilitiesChanged = "RoomCapabilitiesChanged";
 }
 
 // Trạng thái của một Viewer cho cả phòng thấy (sync-policy.md mục 18). State: inSync, correcting, lagging, joining, away.

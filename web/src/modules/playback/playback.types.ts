@@ -4,10 +4,15 @@ import type {
   PlaybackControl,
   RoomInfo,
   RoomSnapshot,
+  RoomSourceSpec,
   RoomViewer,
   RoomWait,
+  SetSourceRequest,
+  SourceChange,
   SyncPolicy,
   SyncPolicyChange,
+  ViewerCapabilityReportRequest,
+  ViewerCapabilitySnapshot,
   WaitTimeoutChange,
 } from "~/lib/contracts";
 import type { JoinPhase } from "~/lib/sync/joining";
@@ -51,6 +56,10 @@ export type PlaybackSync = {
   syncPolicyChange: SyncPolicyChange | null;
   // Lần Host đổi link mời gần nhất (để báo cả phòng); null khi chưa đổi.
   inviteChange: InviteChange | null;
+  sourceSpec: RoomSourceSpec;
+  sourceSeq: number;
+  sourceChange: SourceChange | null;
+  viewerCapabilities: ViewerCapabilitySnapshot[];
   // Đợt chờ của Wait for All (#10) và thời gian chờ tối đa Host đặt.
   wait: RoomWait;
   waitTimeoutMs: number;
@@ -60,6 +69,8 @@ export type PlaybackSync = {
   pause: () => void;
   seek: (positionMs: number) => void;
   changeSyncPolicy: (policy: SyncPolicy) => Promise<void>;
+  changeSource: (request: SetSourceRequest) => Promise<void>;
+  reportViewerCapabilities: (report: ViewerCapabilityReportRequest) => Promise<void>;
   forceRun: () => Promise<void>;
   withdrawFromWait: () => Promise<void>;
   changeWaitTimeout: (timeoutMs: number) => Promise<void>;

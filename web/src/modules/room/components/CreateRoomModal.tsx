@@ -1,9 +1,13 @@
-import { Alert, Button, Checkbox, Flex, Form, Input, InputNumber, Modal, Select, Space, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Flex, Form, Input, InputNumber, Modal, Select, Space, Typography } from "antd";
 import { useMemo, useState } from "react";
 
 import { buildCeilingFpsOptions, buildCeilingHeightOptions } from "~/lib/adminAuth";
+import type { SourceMediaSummary } from "~/lib/contracts";
+import { computeRoomForecast } from "~/lib/scenarios/forecast";
+import { defaultSyncPolicyForSource } from "~/lib/source/sourceRules";
 import { WaitTimeoutInput } from "~/shared/components/WaitTimeoutInput";
 import { DEFAULT_WAIT_TIMEOUT_MS } from "~/lib/sync/waitForAll";
+import { SourceDeliverySelector, type SourceDeliveryDraft } from "~/modules/room/components/SourceDeliverySelector";
 import type { CreateRoomFormInput, RoomLobbyState } from "~/modules/room/room.types";
 import { tabularNums } from "~/shared/theme/tokens";
 
@@ -27,9 +31,49 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
   const [selectedFps, setSelectedFps] = useState<number | null>(null);
   const [reservedUploadMbps, setReservedUploadMbps] = useState<number>(0);
   const [waitTimeoutMs, setWaitTimeoutMs] = useState(DEFAULT_WAIT_TIMEOUT_MS);
+  const [sourceDraft, setSourceDraft] = useState<SourceDeliveryDraft>({
+    source: "mediaFile",
+    deliveryMode: "clientPlayback",
+    playoutPriority: null,
+    target: "",
+  });
 
   const effectiveHeight = ceiling ? Math.min(selectedHeight ?? ceiling.maxHeight, ceiling.maxHeight) : 1080;
   const effectiveFps = ceiling ? Math.min(selectedFps ?? ceiling.maxFps, ceiling.maxFps) : 60;
+
+  const selectedAnalysis = useMemo((): SourceMediaSummary | null => {
+    if (sourceDraft.source !== "mediaFile" || !sourceDraft.target.trim()) {
+      return null;
+    }
+    const found = state.libraryFiles.find((f) => f.path === sourceDraft.target.trim());
+    if (!found) {
+      return null;
+    }
+    return {
+      path: found.path,
+      formatName: found.formatName,
+      durationMs: found.durationMs,
+      fps: found.fps,
+      video: found.video,
+      audio: found.audio,
+      warnings: found.warnings,
+    };
+  }, [sourceDraft.source, sourceDraft.target, state.libraryFiles]);
+
+  const roomForecast = useMemo(
+    () =>
+      computeRoomForecast({
+        source: sourceDraft.source,
+        deliveryMode: sourceDraft.deliveryMode,
+        playoutPriority: sourceDraft.playoutPriority,
+        mediaSummary: selectedAnalysis,
+        overview: state.overview,
+        viewers: [],
+        viewerCapabilities: [],
+        skewSummary: null,
+      }),
+    [selectedAnalysis, sourceDraft.deliveryMode, sourceDraft.playoutPriority, sourceDraft.source, state.overview],
+  );
 
   const heightOptions = useMemo(() => (ceiling ? buildCeilingHeightOptions(ceiling) : []), [ceiling]);
   const fpsOptions = useMemo(() => (ceiling ? buildCeilingFpsOptions(ceiling) : []), [ceiling]);
@@ -46,6 +90,10 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
       maxFps: effectiveFps,
       reservedUploadMbps,
       waitTimeoutMs,
+      source: sourceDraft.source,
+      deliveryMode: sourceDraft.deliveryMode,
+      playoutPriority: sourceDraft.playoutPriority,
+      sourceTarget: sourceDraft.target,
     });
   };
 
@@ -57,6 +105,7 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
   return (
     <Modal
       open={open}
+      width={820}
       title="Tạo Room mới"
       okText="Tạo Room (làm Host)"
       cancelText="Huỷ"
@@ -129,10 +178,21 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
 
         <Form.Item
           label="Wait for All: chờ người đang lag tối đa"
-          extra="Hết hạn thì phòng chạy tiếp, người lag tự nhảy tới vị trí phòng. Đổi được giữa chừng trong Room."
+          extra={`Sync Policy mặc định cho Source này: ${
+            defaultSyncPolicyForSource(sourceDraft.source) === "degradeThenSkip" ? "Degrade then Skip" : "Wait for All"
+          }. Đổi được giữa chừng trong Room.`}
         >
           <WaitTimeoutInput valueMs={waitTimeoutMs} onChange={setWaitTimeoutMs} />
         </Form.Item>
+
+        <Card size="small" title="Chọn Source & Delivery Mode" style={{ marginBottom: 16 }}>
+          <SourceDeliverySelector
+            value={sourceDraft}
+            libraryFiles={state.libraryFiles}
+            roomForecast={roomForecast}
+            onChange={setSourceDraft}
+          />
+        </Card>
 
         {ceiling && (
           <Flex vertical gap="small">

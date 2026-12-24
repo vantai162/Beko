@@ -1,14 +1,16 @@
 import { Alert, Button, Card, Flex, Form, Input, Layout, Spin, Tag, Typography } from "antd";
-import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
+import { tracksFromMediaAnalysis, tracksFromPickedFile } from "~/lib/playback/analysisTracks";
+import { DELIVERY_MODE_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
-import { trackProbe } from "~/lib/playback/capability";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
 import { InviteLinkCard } from "~/modules/playback/components/InviteLinkCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
 import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard";
+import { RoomSourceCard } from "~/modules/playback/components/RoomSourceCard";
 import { RoomViewersCard } from "~/modules/playback/components/RoomViewersCard";
 import { ViewerCapabilityCard } from "~/modules/playback/components/ViewerCapabilityCard";
 import { WaitBanner } from "~/modules/playback/components/WaitBanner";
@@ -16,7 +18,9 @@ import {
   useDeviceBaselineProbe,
   useInviteNotice,
   usePlaybackSync,
+  useRoomForecastContext,
   useRoomInviteLookup,
+  useSourceNotice,
   useSyncPolicyNotice,
   useWaitCountdown,
   useWaitNotices,
@@ -36,47 +40,112 @@ export function RoomPlaybackPage() {
   const inviteLookup = useRoomInviteLookup(joinInviteCode);
   const baselineProbe = useDeviceBaselineProbe();
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [fileUrl, setFileUrl] = useState<string | null>(null);
-  const [pickedFile, setPickedFile] = useState<File | null>(null);
+  const [localMedia, setLocalMedia] = useState<{ sourceKey: string; file: File; url: string } | null>(null);
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
   const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef);
 
-  // Track của Source đang mở: #105 dò Playback Method cho từng track trong Source đang mở. Chưa đọc được track của
-  // file người dùng chọn (Media Analysis của file đó thuộc #55/#58), nên suy từ đuôi file: MKV thì container mkv.
+  const currentSourceKey = `${sync.sourceSpec.source}:${sync.sourceSpec.target ?? ""}`;
+  const activeLocalMedia = localMedia?.sourceKey === currentSourceKey ? localMedia : null;
+
+  useEffect(() => {
+    const objectUrl = localMedia?.url;
+    return () => {
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [localMedia]);
+
+  const selfViewerId = sync.connection.kind === "joined" ? sync.connection.room.viewerId : null;
+  const isHost = sync.connection.kind === "joined" && sync.connection.room.isHost;
+  const roomId = sync.connection.kind === "joined" ? sync.connection.room.roomId : null;
+  const forecastCtx = useRoomForecastContext(roomId, isHost, sync.sourceSeq, sync.viewers.length);
+
+  // Track của Source đang mở (#105): ưu tiên Media Analysis từ server; nếu chưa gắn file từ library thì suy từ file chọn trên máy.
   const sourceTracks = useMemo(() => {
-    if (!pickedFile) {
+    if (sync.sourceSpec.source !== "mediaFile") {
       return [];
     }
-    const container = pickedFile.name.toLowerCase().endsWith(".mkv")
-      ? ("mkv" as const)
-      : pickedFile.name.toLowerCase().endsWith(".webm")
-        ? ("webm" as const)
-        : ("mp4" as const);
-    const videoCodec = /hevc|h265/i.test(pickedFile.name) ? "hvc1.2.4.L120.B0" : "avc1.640028";
-    return [
-      { id: "video", label: "Hình", probe: trackProbe({ kind: "video", codec: videoCodec, container }) },
-      { id: "audio", label: "Âm thanh", probe: trackProbe({ kind: "audio", codec: "mp4a.40.2", container }) },
-    ];
-  }, [pickedFile]);
+    if (sync.sourceSpec.media) {
+      return tracksFromMediaAnalysis(sync.sourceSpec.media);
+    }
+    if (activeLocalMedia) {
+      return tracksFromPickedFile(activeLocalMedia.file);
+    }
+    return [];
+  }, [activeLocalMedia, sync.sourceSpec.media, sync.sourceSpec.source]);
   // Cần MSE khi đổi track/phụ đề động; ở trang phòng, file được phát qua thẻ video nên mặc định cần MSE.
-  const trackCapabilities = useViewerCapabilities(sourceTracks, { needsMse: true });
+  const trackCapabilities = useViewerCapabilities(sourceTracks, {
+    needsMse: true,
+    serverHasGpu: forecastCtx.overview?.hasGpu ?? false,
+  });
+
+  const lastReportedCapKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (sync.connection.kind !== "joined" || baselineProbe.kind !== "ready" || trackCapabilities.pending) {
+      return;
+    }
+    const tracks = trackCapabilities.tracks;
+    const degradedTrack = tracks.find((t) => t.degraded);
+    const originalSupported = tracks.length > 0 ? !degradedTrack : true;
+    const methodKind = degradedTrack
+      ? degradedTrack.method.kind
+      : tracks.length > 0
+        ? (tracks[0]?.method.kind ?? "directPlay")
+        : sync.sourceSpec.deliveryMode;
+    const methodLabel = degradedTrack
+      ? degradedTrack.methodLabel
+      : tracks.length > 0
+        ? (tracks[0]?.methodLabel ?? "Direct Play")
+        : sync.sourceSpec.source === "mediaFile"
+          ? "Chưa chọn file (dò cơ bản sẵn sàng)"
+          : DELIVERY_MODE_LABELS[sync.sourceSpec.deliveryMode];
+    const reason = degradedTrack
+      ? degradedTrack.reason
+      : tracks.length > 0
+        ? (tracks[0]?.reason ?? "Phát được bản gốc.")
+        : baselineProbe.summary;
+
+    const payload = {
+      sourceSeq: sync.sourceSeq,
+      originalSupported,
+      methodKind,
+      methodLabel,
+      reason,
+      displayHdr: baselineProbe.displayHdr,
+    };
+    const key = JSON.stringify(payload);
+    if (lastReportedCapKeyRef.current === key) {
+      return;
+    }
+    lastReportedCapKeyRef.current = key;
+    void sync.reportViewerCapabilities(payload).catch(() => {
+      lastReportedCapKeyRef.current = null;
+    });
+  }, [
+    baselineProbe,
+    sync,
+    sync.connection.kind,
+    sync.sourceSeq,
+    sync.sourceSpec.deliveryMode,
+    sync.sourceSpec.source,
+    trackCapabilities.pending,
+    trackCapabilities.tracks,
+  ]);
 
   useSyncPolicyNotice(sync.syncPolicyChange);
   useInviteNotice(sync.inviteChange);
-  const selfViewerId = sync.connection.kind === "joined" ? sync.connection.room.viewerId : null;
-  const isHost = sync.connection.kind === "joined" && sync.connection.room.isHost;
+  useSourceNotice(sync.sourceChange);
   useWaitNotices(sync.wait, sync.waitTimeoutChange, selfViewerId, sync.viewers);
   const secondsLeft = useWaitCountdown(sync.wait, sync.serverNowMs);
 
   const onPickFile = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (file) {
-      setPickedFile(file);
-      setFileUrl((previous) => {
-        if (previous) {
-          URL.revokeObjectURL(previous);
-        }
-        return URL.createObjectURL(file);
+      setLocalMedia({
+        sourceKey: currentSourceKey,
+        file,
+        url: URL.createObjectURL(file),
       });
     }
   };
@@ -254,20 +323,60 @@ export function RoomPlaybackPage() {
           onRotateInvite={handleRotateInvite}
         />
 
-        <Card size="small" title="Media File">
+        <RoomSourceCard
+          key={sync.sourceSeq}
+          roomSource={sync.sourceSpec}
+          sourceSeq={sync.sourceSeq}
+          isHost={isHost}
+          joined={joined}
+          overview={forecastCtx.overview}
+          skewSummary={forecastCtx.skewSummary}
+          libraryFiles={forecastCtx.libraryFiles}
+          viewers={sync.viewers}
+          viewerCapabilities={sync.viewerCapabilities}
+          onChangeSource={sync.changeSource}
+        />
+
+        <Card
+          size="small"
+          title={`Nội dung: ${SOURCE_LABELS[sync.sourceSpec.source]} (${DELIVERY_MODE_LABELS[sync.sourceSpec.deliveryMode]})`}
+        >
           <Flex vertical gap="small">
-            <Typography.Text type="secondary">
-              Tạm thời mỗi Viewer tự chọn cùng một file trên máy mình; phát Media File từ server thuộc #47.
-            </Typography.Text>
-            <input type="file" accept="video/*" onChange={onPickFile} aria-label="Chọn Media File" />
-            {fileUrl && (
-              <video
-                ref={videoRef}
-                src={fileUrl}
-                preload="auto"
-                playsInline
-                style={{ width: "100%", visibility: sync.joining?.hidden ? "hidden" : "visible" }}
-                onLoadedData={sync.onVideoLoaded}
+            {sync.sourceSpec.source === "mediaFile" ? (
+              <>
+                <Typography.Text type="secondary">
+                  {sync.sourceSpec.target
+                    ? `Nguồn đang chọn: ${sync.sourceSpec.target} · Mỗi Viewer chọn cùng file trên máy (phát từ server thuộc #47).`
+                    : "Tạm thời mỗi Viewer tự chọn cùng một file trên máy mình; phát Media File từ server thuộc #47."}
+                </Typography.Text>
+                <input
+                  key={currentSourceKey}
+                  type="file"
+                  accept="video/*"
+                  onChange={onPickFile}
+                  aria-label="Chọn Media File"
+                />
+                {activeLocalMedia && (
+                  <video
+                    ref={videoRef}
+                    src={activeLocalMedia.url}
+                    preload="auto"
+                    playsInline
+                    style={{ width: "100%", visibility: sync.joining?.hidden ? "hidden" : "visible" }}
+                    onLoadedData={sync.onVideoLoaded}
+                  />
+                )}
+              </>
+            ) : (
+              <Alert
+                type="info"
+                showIcon
+                title={`Đang đặt Source ${SOURCE_LABELS[sync.sourceSpec.source]} · ${DELIVERY_MODE_LABELS[sync.sourceSpec.deliveryMode]}`}
+                description={
+                  sync.sourceSpec.target
+                    ? `Mục tiêu: ${sync.sourceSpec.target}. Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo.`
+                    : "Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo."
+                }
               />
             )}
             <PlaybackControls
@@ -283,6 +392,7 @@ export function RoomPlaybackPage() {
         <RoomViewersCard viewers={sync.viewers} selfViewerId={selfViewerId} />
         <RoomSettingsCard
           syncPolicy={sync.syncPolicy}
+          sourceSpec={sync.sourceSpec}
           isHost={isHost}
           onChange={sync.changeSyncPolicy}
           waitTimeoutMs={sync.waitTimeoutMs}

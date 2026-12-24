@@ -1,5 +1,6 @@
 using System.Globalization;
 using Beko.Server.Contracts;
+using Beko.Server.Domain;
 using Beko.Server.Services;
 using Microsoft.AspNetCore.Mvc;
 
@@ -7,10 +8,10 @@ namespace Beko.Server.Controllers;
 
 [ApiController]
 [Route("api/rooms")]
-public sealed class RoomsController(InstanceCoordinatorService coordinator) : ControllerBase
+public sealed class RoomsController(InstanceCoordinatorService coordinator, MediaAnalysisService analysis) : ControllerBase
 {
     [HttpPost]
-    public ActionResult<CreateRoomResponse> Create([FromBody] CreateRoomRequest request)
+    public async Task<ActionResult<CreateRoomResponse>> Create([FromBody] CreateRoomRequest request, CancellationToken ct)
     {
         var adminToken = Request.Headers[InstanceController.AdminTokenHeaderName].FirstOrDefault();
         var callerIp = HttpContext.Connection.RemoteIpAddress;
@@ -18,7 +19,13 @@ public sealed class RoomsController(InstanceCoordinatorService coordinator) : Co
             ? "local"
             : (callerIp.IsIPv4MappedToIPv6 ? callerIp.MapToIPv4() : callerIp).ToString();
 
-        var result = coordinator.CreateRoom(callerKey, request, adminToken);
+        var isMediaFile = string.IsNullOrWhiteSpace(request.Source) ||
+                          string.Equals(request.Source.Trim(), SourceKinds.MediaFile, StringComparison.Ordinal);
+        var mediaSummary = isMediaFile && !string.IsNullOrWhiteSpace(request.SourceTarget)
+            ? await analysis.FindLatestSummaryAsync(request.SourceTarget, ct)
+            : null;
+
+        var result = coordinator.CreateRoom(callerKey, request, adminToken, mediaSummary);
         if (result.Payload is not null)
         {
             return Created($"/api/rooms/{result.Payload.Room.InviteCode}", result.Payload);

@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace Beko.Server.Hubs;
 
-public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : Hub
+public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback, MediaAnalysisService? analysis = null) : Hub
 {
     public ClockPong ClockPing(double clientSendMs)
     {
@@ -85,6 +85,8 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
                 throw new HubException("invalid_sync_policy");
             case SyncPolicyResult.NotHost:
                 throw new HubException("not_host");
+            case SyncPolicyResult.LockedByInteractive:
+                throw new HubException("wait_for_all_locked_interactive");
             case SyncPolicyResult.Changed:
                 await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.SyncPolicyChanged, outcome.Change);
                 await Broadcast(outcome.Update);
@@ -104,6 +106,48 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback) : 
             default:
                 await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.InviteChanged, outcome.Change);
                 return outcome.InviteCode!;
+        }
+    }
+
+    public async Task SetSource(SetSourceRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var isMediaFile = string.Equals(request.Source?.Trim(), SourceKinds.MediaFile, StringComparison.Ordinal);
+        var mediaSummary = isMediaFile && analysis is not null && !string.IsNullOrWhiteSpace(request.Target)
+            ? await analysis.FindLatestSummaryAsync(request.Target, Context.ConnectionAborted)
+            : null;
+
+        var outcome = playback.SetSource(Context.ConnectionId, request, mediaSummary);
+        switch (outcome.Result)
+        {
+            case SetSourceResult.NotHost:
+                throw new HubException("not_host");
+            case SetSourceResult.Invalid:
+                throw new HubException($"invalid_source:{outcome.ErrorMessage}");
+            default:
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.SourceChanged, outcome.Change);
+                await BroadcastViewers(outcome.RoomId!);
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.RoomCapabilitiesChanged, outcome.Capabilities);
+                if (outcome.WaitUpdate is not null)
+                {
+                    await Broadcast(outcome.WaitUpdate);
+                }
+
+                if (outcome.SyncPolicyChange is not null)
+                {
+                    await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.SyncPolicyChanged, outcome.SyncPolicyChange);
+                }
+
+                break;
+        }
+    }
+
+    public async Task ReportViewerCapabilities(ViewerCapabilityReportRequest report)
+    {
+        var outcome = playback.ReportViewerCapabilities(Context.ConnectionId, report);
+        if (outcome.Accepted && outcome.RoomId is { } roomId)
+        {
+            await Clients.Group(roomId).SendAsync(RoomHubEvents.RoomCapabilitiesChanged, outcome.Capabilities);
         }
     }
 

@@ -317,4 +317,86 @@ public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture
         Assert.NotNull(tooMany.Sharing);
         Assert.NotEqual(EncodeSharingActions.None, tooMany.Sharing.Action);
     }
+
+    [Fact]
+    public async Task CreatesRoomsWithValidSourceAndDeliveryModeAndRejectsFixedModeViolations()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var configuredFactory = CreateConfiguredFactory();
+        using var client = configuredFactory.CreateClient();
+
+        // Media File cho chọn cả Client Playback lẫn Server Stream.
+        var mediaServerStream = await client.PostAsJsonAsync(
+            new Uri("/api/rooms", UriKind.Relative),
+            new CreateRoomRequest(
+                "test-admin-secret",
+                "Phòng Server Stream",
+                "Minh",
+                null,
+                true,
+                null,
+                null,
+                null,
+                null,
+                null,
+                SourceKinds.MediaFile,
+                DeliveryModes.ServerStream,
+                null,
+                "phim/demo.mkv"),
+            ct);
+        Assert.Equal(HttpStatusCode.Created, mediaServerStream.StatusCode);
+        var createdMedia = await mediaServerStream.Content.ReadFromJsonAsync<CreateRoomResponse>(ct);
+        Assert.Equal(SourceKinds.MediaFile, createdMedia!.Room.SourceSpec!.Source);
+        Assert.Equal(DeliveryModes.ServerStream, createdMedia.Room.SourceSpec.DeliveryMode);
+        Assert.Null(createdMedia.Room.SourceSpec.PlayoutPriority);
+        Assert.Equal("phim/demo.mkv", createdMedia.Room.SourceSpec.Target);
+
+        // External URL cố định Client Playback; gửi Server Stream phải bị từ chối kèm lý do.
+        using var badExtReq = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/rooms", UriKind.Relative));
+        badExtReq.Headers.Add(InstanceController.AdminTokenHeaderName, createdMedia.AdminSession!.Token);
+        badExtReq.Content = JsonContent.Create(new CreateRoomRequest(
+            null,
+            "Phòng URL lỗi",
+            "Minh",
+            null,
+            false,
+            null,
+            null,
+            null,
+            null,
+            null,
+            SourceKinds.ExternalUrl,
+            DeliveryModes.ServerStream,
+            null,
+            "https://youtu.be/abc"));
+        var badExtRes = await client.SendAsync(badExtReq, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, badExtRes.StatusCode);
+        var badExtErr = await badExtRes.Content.ReadFromJsonAsync<ApiErrorResponse>(ct);
+        Assert.Equal("invalid_delivery_mode", badExtErr!.Code);
+
+        // Virtual Browser tự cố định Server Stream và mặc định Playout Priority = Synchronized.
+        using var vbReq = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/rooms", UriKind.Relative));
+        vbReq.Headers.Add(InstanceController.AdminTokenHeaderName, createdMedia.AdminSession.Token);
+        vbReq.Content = JsonContent.Create(new CreateRoomRequest(
+            null,
+            "Phòng VB",
+            "Minh",
+            null,
+            false,
+            null,
+            null,
+            null,
+            null,
+            null,
+            SourceKinds.VirtualBrowser,
+            null,
+            PlayoutPriorities.Interactive,
+            null));
+        var vbRes = await client.SendAsync(vbReq, ct);
+        Assert.Equal(HttpStatusCode.Created, vbRes.StatusCode);
+        var vbRoom = await vbRes.Content.ReadFromJsonAsync<CreateRoomResponse>(ct);
+        Assert.Equal(SourceKinds.VirtualBrowser, vbRoom!.Room.SourceSpec!.Source);
+        Assert.Equal(DeliveryModes.ServerStream, vbRoom.Room.SourceSpec.DeliveryMode);
+        Assert.Equal(PlayoutPriorities.Interactive, vbRoom.Room.SourceSpec.PlayoutPriority);
+    }
 }

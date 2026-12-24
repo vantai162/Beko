@@ -380,6 +380,95 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         Assert.Equal(room.Room.RoomId, joinedNew.RoomId);
     }
 
+    [Fact]
+    public async Task HostChangingSourceMidRoomNotifiesWholeRoomPutsViewersThroughJoiningAndHandlesInteractiveLock()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim tối", "Minh", null, false, null, null, null),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var guest = Connect(app);
+        var sourceChangedTcs = new TaskCompletionSource<SourceChange>();
+        var viewersJoiningTcs = new TaskCompletionSource<RoomViewer[]>();
+        var policyChangedTcs = new TaskCompletionSource<SyncPolicyChange>();
+        var capabilitiesTcs = new TaskCompletionSource<ViewerCapabilitySnapshot[]>();
+
+        guest.On<SourceChange>(RoomHubEvents.SourceChanged, change => sourceChangedTcs.TrySetResult(change));
+        guest.On<SyncPolicyChange>(RoomHubEvents.SyncPolicyChanged, change => policyChangedTcs.TrySetResult(change));
+        host.On<ViewerCapabilitySnapshot[]>(RoomHubEvents.RoomCapabilitiesChanged, list =>
+        {
+            if (list.Any(c => c.DisplayName == "Lan"))
+            {
+                capabilitiesTcs.TrySetResult(list);
+            }
+        });
+
+        await host.StartAsync(ct);
+        await guest.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", room.HostToken, ct);
+        var guestSnap = await guest.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Lan", null, ct);
+        Assert.Equal(1, guestSnap.SourceSeq);
+
+        // Viewer báo năng lực thiết bị lên phòng; Host nhận được trong RoomCapabilitiesChanged.
+        await guest.InvokeAsync(
+            "ReportViewerCapabilities",
+            new ViewerCapabilityReportRequest(1, false, "transcodeAudio", "Transcode âm thanh → FLAC", "Chrome không giải mã được AC-3", false),
+            ct);
+        var reported = await capabilitiesTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var lanCap = Assert.Single(reported);
+        Assert.Equal("Lan", lanCap.DisplayName);
+        Assert.False(lanCap.OriginalSupported);
+
+        // Đưa mọi người về In sync trước khi Host đổi Source.
+        await host.InvokeAsync("ReportViewerEvent", new ViewerEventReport(ViewerEventKinds.StateChanged, 0, ViewerStates.InSync, null, null), ct);
+        await guest.InvokeAsync("ReportViewerEvent", new ViewerEventReport(ViewerEventKinds.StateChanged, 0, ViewerStates.InSync, null, null), ct);
+
+        guest.On<RoomViewer[]>(RoomHubEvents.RoomViewers, viewers =>
+        {
+            if (viewers.Length == 2 && viewers.All(v => v.State == ViewerStates.Joining))
+            {
+                viewersJoiningTcs.TrySetResult(viewers);
+            }
+        });
+
+        // Khách không được đổi Source.
+        var notHostErr = await Assert.ThrowsAsync<HubException>(() =>
+            guest.InvokeAsync("SetSource", new SetSourceRequest(SourceKinds.ExternalUrl, null, null, "https://youtu.be/test"), ct));
+        Assert.Contains("not_host", notHostErr.Message, StringComparison.Ordinal);
+
+        // Host đổi sang Virtual Browser Interactive -> cả phòng được báo, mọi Viewer chuyển sang Joining,
+        // và Sync Policy tự chuyển từ Wait for All sang Degrade then Skip.
+        await host.InvokeAsync(
+            "SetSource",
+            new SetSourceRequest(SourceKinds.VirtualBrowser, DeliveryModes.ServerStream, PlayoutPriorities.Interactive, "https://example.com"),
+            ct);
+
+        var sourceChange = await sourceChangedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Minh", sourceChange.ChangedBy);
+        Assert.Equal(SourceKinds.VirtualBrowser, sourceChange.Source.Source);
+        Assert.Equal(DeliveryModes.ServerStream, sourceChange.Source.DeliveryMode);
+        Assert.Equal(PlayoutPriorities.Interactive, sourceChange.Source.PlayoutPriority);
+        Assert.Equal(2, sourceChange.SourceSeq);
+
+        var joiningViewers = await viewersJoiningTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.All(joiningViewers, v => Assert.Equal(ViewerStates.Joining, v.State));
+
+        var policyChange = await policyChangedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(SyncPolicies.DegradeThenSkip, policyChange.Policy);
+
+        // Ở chế độ Interactive, Wait for All bị khoá.
+        var lockErr = await Assert.ThrowsAsync<HubException>(() =>
+            host.InvokeAsync("SetSyncPolicy", SyncPolicies.WaitForAll, ct));
+        Assert.Contains("wait_for_all_locked_interactive", lockErr.Message, StringComparison.Ordinal);
+    }
+
     private static HubConnection Connect(WebApplicationFactory<Program> app) =>
         new HubConnectionBuilder()
             .WithUrl(new Uri(app.Server.BaseAddress, "/hubs/room"), options =>

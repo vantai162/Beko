@@ -11,6 +11,7 @@ services:
       - "5173:5173"
     volumes:
       - ./web:/app
+      - ./docs/scenarios.md:/docs/scenarios.md:ro
       - web-node-modules:/app/node_modules
     depends_on:
       - server
