@@ -1,11 +1,11 @@
 import type { PlaybackCommandKind, ViewerState } from "~/lib/contracts";
 
-// Thời gian hồi phục (sync-policy.md mục 24): từ mốc của lệnh tới lúc mọi Viewer đang xem về In sync, đọc từ timeline
-// Skew (#20). Sau seek, mỗi Viewer báo Correcting rồi In sync (startRecovery), nên mốc về In sync luôn có trong timeline.
+// Thời gian hồi phục (sync-policy.md mục 24): từ lúc lệnh phát ra tới lúc mọi Viewer đang xem về In sync, đọc từ timeline
+// Skew (#20). Timeline ghi lệnh ở mốc có hiệu lực, tức lúc phát ra cộng leadMs, nên phải trừ lại leadMs. Sau seek, mỗi Viewer báo Correcting rồi In sync (startRecovery), nên mốc về In sync luôn có trong timeline.
 // Sau resume thì không: Viewer đang In sync lúc có lệnh và không báo gì tới lệnh kế tiếp là chưa từng lệch, tính 0.
 // Số này gồm cả settleMs (1 s giữ lệch nhỏ trước khi báo In sync, sync-zones.md).
 
-export type TimelineCommand = { atServerMs: number; kind: PlaybackCommandKind };
+export type TimelineCommand = { atServerMs: number; leadMs: number; kind: PlaybackCommandKind };
 export type TimelineState = { viewerId: string; atServerMs: number; state: ViewerState };
 
 // recoveredMs null: có Viewer chưa về In sync trước lệnh kế tiếp (hoặc trước khi timeline hết).
@@ -30,10 +30,12 @@ export function recoveryAfterCommands(
     if (!kinds.includes(command.kind)) {
       return [];
     }
-    const until = sortedCommands[i + 1]?.atServerMs ?? Infinity;
+    const issuedAtMs = command.atServerMs - command.leadMs;
+    const next = sortedCommands[i + 1];
+    const until = next ? next.atServerMs - next.leadMs : Infinity;
     const lastBefore = new Map<string, ViewerState>();
     for (const s of sortedStates) {
-      if (s.atServerMs <= command.atServerMs) {
+      if (s.atServerMs <= issuedAtMs) {
         lastBefore.set(s.viewerId, s.state);
       }
     }
@@ -43,21 +45,20 @@ export function recoveryAfterCommands(
     for (const viewerId of watching) {
       const stayed =
         lastBefore.get(viewerId) === "inSync" &&
-        !sortedStates.some((s) => s.viewerId === viewerId && s.atServerMs > command.atServerMs && s.atServerMs < until);
+        !sortedStates.some((s) => s.viewerId === viewerId && s.atServerMs > issuedAtMs && s.atServerMs < until);
       if (stayed) {
         continue;
       }
       const back = sortedStates.find(
-        (s) =>
-          s.viewerId === viewerId && s.state === "inSync" && s.atServerMs > command.atServerMs && s.atServerMs < until,
+        (s) => s.viewerId === viewerId && s.state === "inSync" && s.atServerMs > issuedAtMs && s.atServerMs < until,
       );
       if (!back) {
         recoveredMs = null;
         slowestViewerId = viewerId;
         break;
       }
-      if (back.atServerMs - command.atServerMs >= (recoveredMs ?? 0)) {
-        recoveredMs = back.atServerMs - command.atServerMs;
+      if (back.atServerMs - issuedAtMs >= (recoveredMs ?? 0)) {
+        recoveredMs = back.atServerMs - issuedAtMs;
         slowestViewerId = viewerId;
       }
     }

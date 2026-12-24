@@ -9,6 +9,10 @@ export const STEADY_AFTER_DISTURBANCE_MS = 5_000;
 export const SKEW_RECOVERY_CEILING_MS = 100;
 export const SKEW_RECOVERY_HOLD_MS = 2_000;
 
+// Khoảng cách giữa hai lệnh của lab: lần chưa về In sync trước lệnh kế tiếp là lâu hơn chừng này, không biết lâu hơn bao
+// nhiêu. Trung bình tính nó bằng đúng mức này.
+export const LAB_COMMAND_GAP_MS = 8_000;
+
 export type WorstPairWindow = { startMs: number; meanMs: number };
 
 export type Distribution = {
@@ -38,6 +42,13 @@ export function distribution(values: readonly (number | null)[]): Distribution {
     p99: at(99),
     max: finite(ranked.at(-1)),
   };
+}
+
+export type RecoveryDistribution = Distribution & { meanMs: number };
+
+export function recoveryDistribution(values: readonly (number | null)[]): RecoveryDistribution {
+  const capped = values.map((v) => Math.min(v ?? LAB_COMMAND_GAP_MS, LAB_COMMAND_GAP_MS));
+  return { ...distribution(values), meanMs: capped.reduce((sum, v) => sum + v, 0) / capped.length };
 }
 
 export function steadyWindows(
@@ -84,7 +95,7 @@ export type LabResult = {
   scenario: string;
   steadyAbsSkewMs: Distribution;
   playingAbsSkewMs: Distribution;
-  recoveryMs: Record<string, Distribution>;
+  recoveryMs: Record<string, RecoveryDistribution>;
 };
 
 export type LabComparison = {
@@ -96,12 +107,24 @@ export type LabComparison = {
   regressed: boolean;
 };
 
-export type RegressionLimits = { maxP99IncreaseMs?: number; maxRecoveryIncreaseMs?: number };
+export type RegressionLimits = { maxP99IncreaseMs?: number; recoveryIncreaseMs?: Readonly<Record<string, number>> };
+
+// Trung bình thời gian hồi phục được tăng tối đa bao nhiêu so với baseline (#22, docs/research/recovery-baseline.md mục
+// "Ngưỡng"): từ mức dao động 99,9% giữa hai lần chạy cùng code trở lên, khi lần mới có ≥ 4 lượt. Không gác p95: sau seek
+// và resume, hồi phục chia hai nhóm (về ngay, hoặc chậm thêm vài giây) nên p95 nhảy cả giây dù code không đổi.
+export const RECOVERY_INCREASE_LIMITS_MS: Readonly<Record<string, number>> = {
+  seek: 900,
+  resume: 2_600,
+  lateJoin: 150,
+  reconnect: 150,
+  seekSkew: 150,
+  resumeSkew: 350,
+};
 
 export const labResultKey = (r: LabResult) => `${r.deliveryMode}/${r.source}/${r.syncPolicy}/${r.scenario}`;
 
-// So hai lần chạy theo từng tổ hợp: p99 Skew lúc ổn định và p95 từng loại hồi phục. Chỉ đánh dấu tệ đi khi được truyền
-// giới hạn; mất hẳn một số đo (có ở lần trước, lần này null) luôn là tệ đi khi có giới hạn tương ứng.
+// So hai lần chạy theo từng tổ hợp: p99 Skew lúc ổn định, p95 (để đọc) và trung bình (để gác) từng loại hồi phục. Chỉ
+// đánh dấu tệ đi khi có giới hạn; mất hẳn một số đo (có ở lần trước, lần này null) luôn là tệ đi khi có giới hạn tương ứng.
 export function compareLabResults(
   base: readonly LabResult[],
   next: readonly LabResult[],
@@ -122,15 +145,16 @@ export function compareLabResults(
     const recoveryKinds = [...new Set([...Object.keys(b.recoveryMs), ...Object.keys(n.recoveryMs)])].sort();
     return [
       row(key, "steady p99", b.steadyAbsSkewMs.p99, n.steadyAbsSkewMs.p99, limits.maxP99IncreaseMs),
-      ...recoveryKinds.map((kind) =>
+      ...recoveryKinds.flatMap((kind) => [
+        row(key, `${kind} p95`, b.recoveryMs[kind]?.p95 ?? null, n.recoveryMs[kind]?.p95 ?? null, undefined),
         row(
           key,
-          `${kind} p95`,
-          b.recoveryMs[kind]?.p95 ?? null,
-          n.recoveryMs[kind]?.p95 ?? null,
-          limits.maxRecoveryIncreaseMs,
+          `${kind} trung bình`,
+          b.recoveryMs[kind]?.meanMs ?? null,
+          n.recoveryMs[kind]?.meanMs ?? null,
+          limits.recoveryIncreaseMs?.[kind],
         ),
-      ),
+      ]),
     ];
   });
 }

@@ -12,6 +12,7 @@ Degrade then Skip ([#11](https://github.com/vantai162/Beko/issues/11)).
 ```bash
 scripts/lab.sh run                                   # mọi kịch bản × mọi Sync Policy, 5 Viewer, ~30 phút
 scripts/lab.sh run --scenarios seek,reconnect --policies free --repeat 3
+scripts/lab.sh compare lab-results/<mới>/summary.json      # so với baseline thời gian hồi phục (#22)
 scripts/lab.sh compare lab-results/<cũ>/summary.json lab-results/<mới>/summary.json
 ```
 
@@ -28,13 +29,19 @@ Mặc định `lab.sh` tự dựng một coordinator riêng (file SQLite tạm, 
 | `--policies` | `waitForAll,degradeThenSkip,free` | Free là nhóm đối chứng ([sync-policy.md](product/sync-policy.md) mục 3) |
 | `--viewers` | 5 | Viewer đầu là Host |
 | `--repeat` | 1 | Số lượt mỗi tổ hợp × kịch bản; số đo các lượt được gộp |
+| `--parallel` | 1 | Số Room chạy cùng lúc trên cùng coordinator; 2 vừa sức máy 11 nhân, 3 làm hết CPU |
 | `--steady-s` | 60 | Thời lượng của các kịch bản phát liên tục |
 | `--mode` | `headless` | `headed` mở cửa sổ thật (xem "Giới hạn") |
 | `--out` | `lab-results/<giờ UTC>` | Thư mục kết quả; `lab-results/` bị gitignore |
 
-`compare` in bảng chênh lệch theo từng tổ hợp. `--max-p99-increase-ms N` và `--max-recovery-increase-ms N` làm lệnh
-thoát mã 1 khi p99 Skew lúc ổn định hoặc p95 của một loại hồi phục tăng quá N ms, hoặc khi một số đo có ở lần trước mà
-lần này không có. Ngưỡng mặc định để trống: chọn ngưỡng từ phân phối baseline là việc của #22.
+`compare` in bảng chênh lệch theo từng tổ hợp; chỉ đưa một file thì so với baseline
+[`scripts/lab/recovery-baseline.json`](../scripts/lab/recovery-baseline.json). Lệnh thoát mã 1 khi trung bình một loại hồi
+phục tăng quá ngưỡng `RECOVERY_INCREASE_LIMITS_MS` ([recovery-baseline.md](research/recovery-baseline.md)), hoặc khi một
+số đo có ở lần trước mà lần này không có. Ngưỡng tính cho lần mới có ≥ 4 lượt mỗi ô. `--max-p99-increase-ms N` gác thêm
+p99 Skew lúc ổn định.
+
+Lab canh CPU của máy trong lúc chạy kịch bản: lượt nào có hơn 2 giây CPU rảnh dưới 10% thì bị bỏ và chạy lại sau, vì lúc
+đó số đo nói về máy lab chứ không về Beko. `rejectedRuns` trong `summary.json` ghi số lượt đã bỏ.
 
 ## Kịch bản
 
@@ -48,7 +55,7 @@ Media File phát từ server ở #47), thêm vào `COMBINATIONS` trong `scripts/
 | `steady` | Host bấm Play, phát `--steady-s` giây | p99 Skew lúc ổn định |
 | `seek` | Phát 10 s, rồi Host seek 6 lần (40, 15, 70, 5, 55, 30 s), cách nhau 8 s | Hồi phục sau seek |
 | `pauseResume` | Phát 10 s, rồi 4 lần: Pause 4 s, Play, phát 8 s | Hồi phục sau resume |
-| `lateJoin` | N−1 Viewer phát 10 s, Viewer cuối mới vào (Joining), phát thêm 25 s | Hồi phục của người vào muộn |
+| `lateJoin` | N−3 Viewer phát 10 s, rồi 3 Viewer cuối lần lượt vào (Joining), cách nhau 8 s | Hồi phục của người vào muộn |
 | `reconnect` | Phát 10 s, rồi 3 lần Viewer cuối đóng trang 3 s và vào lại cùng token | Hồi phục sau reconnect |
 | `throttle` | Viewer cuối tải file qua HTTP bị bóp 600 kbit/s, trễ 150 ms (dưới bitrate của file) | Lagging, đợt chờ, Skew khi mạng yếu |
 | `slowViewer` | Chrome của Viewer cuối chạy chậm 6 lần (`Emulation.setCPUThrottlingRate`) | Skew và Lagging khi máy yếu |
@@ -67,9 +74,9 @@ trên cửa sổ 500 ms như `Skew.SkewWindowMs` của coordinator, lấy cặp 
   hay Joining gần nhất ≥ 5 s ([skew-measurement.md](research/skew-measurement.md), mục "Độ dài cửa sổ"). Đây là chỉ số
   (1) của [skew-targets.md](product/skew-targets.md).
 - **p99 cả lúc phát**: như trên nhưng mọi cửa sổ sau lệnh Play đầu tiên, để thấy cả lúc vừa seek hay vừa có người vào.
-- **Hồi phục** (chỉ số (2), metric của [sync-policy.md](product/sync-policy.md) mục 24): `seek`, `resume` từ mốc của
-  lệnh tới lúc mọi Viewer đang xem báo In sync (Viewer chưa từng rời In sync tính 0); `lateJoin`, `reconnect` từ lúc
-  người đó vào Room tới lần đầu họ báo In sync. Gồm cả 1 s giữ lệch nhỏ trước khi báo In sync
+- **Hồi phục** (chỉ số (2), metric của [sync-policy.md](product/sync-policy.md) mục 24): `seek`, `resume` từ lúc
+  lệnh phát ra tới lúc mọi Viewer đang xem báo In sync (Viewer chưa từng rời In sync tính 0); `lateJoin`, `reconnect` từ lúc
+  người đó vào Room tới lần đầu họ báo In sync. Sau seek và resume có thêm 1 s giữ lệch nhỏ trước khi báo In sync
   ([sync-zones.md](research/sync-zones.md)). `seekSkew`, `resumeSkew`: từ lệnh tới đầu chuỗi cửa sổ liền nhau đầu tiên
   mà cặp xấu nhất dưới trần ~100 ms suốt 2 s, cùng cách đo với [client-playback-sync.md](research/client-playback-sync.md)
   mục 3. Mỗi loại ghi p50, p95, p99, max và số lần không hồi phục trước lệnh kế tiếp.
@@ -88,6 +95,9 @@ Mỗi lần chạy ghi vào thư mục kết quả:
 - `timelines/*.ndjson`: timeline gốc của từng lượt, đọc lại bằng `scripts/skew-report.sh`.
 
 ### Lần chạy đầu
+
+> Bảng này có trước #22: số hồi phục theo In sync sau seek và resume tính từ lúc lệnh có hiệu lực, thấp hơn metric 500 ms,
+> và mỗi lượt chỉ có một late join. Baseline hiện hành: [recovery-baseline.md](research/recovery-baseline.md).
 
 2026-12-22, `scripts/lab.sh run` mặc định: 5 Viewer, Chrome 159 headless, 1 lượt mỗi ô, `--steady-s 60`, Linux
 16 CPU. Headless nên đây là mốc để so giữa các lần chạy, chưa phải số đưa vào báo cáo (xem "Giới hạn"). ms; hồi phục
@@ -131,7 +141,7 @@ p50 / p95; "chưa về": percentile rơi vào lần chưa về In sync trước 
   gần như không còn cửa sổ ổn định. Phần hạ chất lượng thuộc #11 nên ở đây chỉ có nhảy.
 - **Hồi phục theo In sync chậm hơn hồi phục theo Skew nhiều lần** (seek 2–4 s so với 0,3–0,5 s): mốc In sync gồm 1 s
   giữ lệch nhỏ và vòng Drift Correction, còn Skew giữa các Viewer về dưới 100 ms gần như ngay. Một lần resume dưới mỗi
-  policy chưa về In sync trong 8 s trước lệnh kế tiếp; baseline có phân phối (`--repeat`) là việc của #22.
+  policy chưa về In sync trong 8 s trước lệnh kế tiếp; phân phối đầy đủ ở [recovery-baseline.md](research/recovery-baseline.md).
 
 ## Giới hạn
 
@@ -147,6 +157,9 @@ p50 / p95; "chưa về": percentile rơi vào lần chưa về In sync trước 
 - **Không có GPU**: ở headless, `SystemInfo.getInfo` của Chrome 159 trên máy lab báo `video_decode`, `gpu_compositing`
   và `rasterization` đều `disabled_software`: giải mã và vẽ bằng CPU. Chậm CPU 6 lần làm chậm cả giải mã, không giống
   hệt một máy yếu thật có giải mã phần cứng.
+- **Headless không phát ra thiết bị âm thanh thật** (`--disable-audio-output`): hàng trăm luồng âm thanh của lab từng làm
+  `coreaudiod` trên macOS kẹt ở ~280% CPU, và video đi theo đồng hồ âm thanh nên gần như đứng. Độ trôi của đồng hồ âm thanh
+  từng máy vì vậy không có trong số đo.
 - **Reconnect là đóng trang rồi mở lại**, không phải mất mạng giữa chừng: SignalR đóng ngay nên coordinator thấy Viewer
   rời Room tức thì. Mất mạng thật (kết nối treo tới khi hết timeout) chưa giả lập.
 - **Mạng yếu chỉ áp cho việc tải Media File** (`Network.emulateNetworkConditions` trên HTTP); kết nối SignalR không bị

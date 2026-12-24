@@ -127,7 +127,11 @@ export function report(rows, windowLengthsMs) {
     recovery: recoveryAfterCommands(
       rows
         .filter((r) => r.kind === "command")
-        .map((r) => ({ atServerMs: r.atServerMs, kind: r.payload.kind })),
+        .map((r) => ({
+          atServerMs: r.atServerMs,
+          leadMs: r.payload.leadMs,
+          kind: r.payload.kind,
+        })),
       rows
         .filter((r) => r.kind === "stateChanged")
         .map((r) => ({

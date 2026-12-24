@@ -272,7 +272,7 @@ scripts/dev-smoke.sh             # kiểm web → coordinator → media server, 
 scripts/skew-report.sh <timeline.ndjson> [500,1000]   # phân tích timeline Skew tải ở trang chủ (admin)
 scripts/test-media.sh            # bộ file test dùng chung (cần ffmpeg); --verify kiểm đáp án; xem testdata/media/README.md
 scripts/lab.sh run               # lab 5 Viewer Chrome headless × kịch bản × Sync Policy, tự dựng service; xem docs/lab.md
-scripts/lab.sh compare <cũ/summary.json> <mới/summary.json>   # so hai lần chạy lab
+scripts/lab.sh compare [cũ/summary.json] <mới/summary.json>   # so hai lần chạy lab; bỏ trống "cũ" là so với baseline
 docker compose down              # thêm -v để xoá volume (mất beko.db)
 ```
 
