@@ -9,7 +9,7 @@ const state = (viewerId: string, atServerMs: number, s: TimelineState["state"]):
 });
 
 describe("recoveryAfterCommands", () => {
-  it("measures from the seek's moment to the last watching Viewer back In sync", () => {
+  it("measures from when the seek is issued, one lead before it takes effect, to the last watching Viewer back In sync", () => {
     const states = [
       state("an", 0, "inSync"),
       state("binh", 0, "inSync"),
@@ -19,15 +19,15 @@ describe("recoveryAfterCommands", () => {
       state("binh", 11_900, "inSync"),
     ];
 
-    expect(recoveryAfterCommands([{ atServerMs: 10_000, kind: "seek" }], states)).toEqual([
-      { atServerMs: 10_000, kind: "seek", viewers: 2, recoveredMs: 1_900, slowestViewerId: "binh" },
+    expect(recoveryAfterCommands([{ atServerMs: 10_000, leadMs: 500, kind: "seek" }], states)).toEqual([
+      { atServerMs: 10_000, kind: "seek", viewers: 2, recoveredMs: 2_400, slowestViewerId: "binh" },
     ]);
   });
 
   it("leaves out Away and Joining Viewers, as the Room never waits for them", () => {
     const states = [state("an", 0, "inSync"), state("chi", 0, "away"), state("an", 10_800, "inSync")];
 
-    expect(recoveryAfterCommands([{ atServerMs: 10_000, kind: "seek" }], states)[0].viewers).toBe(1);
+    expect(recoveryAfterCommands([{ atServerMs: 10_000, leadMs: 500, kind: "seek" }], states)[0].viewers).toBe(1);
   });
 
   it("reports no recovery when someone is still out of sync at the next command", () => {
@@ -35,8 +35,8 @@ describe("recoveryAfterCommands", () => {
 
     const [first] = recoveryAfterCommands(
       [
-        { atServerMs: 10_000, kind: "seek" },
-        { atServerMs: 20_000, kind: "pause" },
+        { atServerMs: 10_000, leadMs: 500, kind: "seek" },
+        { atServerMs: 20_000, leadMs: 500, kind: "pause" },
       ],
       states,
     );
@@ -48,14 +48,18 @@ describe("recoveryAfterCommands", () => {
     const states = [state("an", 0, "inSync"), state("binh", 0, "inSync"), state("binh", 10_400, "correcting")];
     states.push(state("binh", 11_500, "inSync"));
 
-    expect(recoveryAfterCommands([{ atServerMs: 10_000, kind: "play" }], states, ["play"])[0]).toMatchObject({
-      recoveredMs: 1_500,
+    expect(
+      recoveryAfterCommands([{ atServerMs: 10_000, leadMs: 500, kind: "play" }], states, ["play"])[0],
+    ).toMatchObject({
+      recoveredMs: 2_000,
       slowestViewerId: "binh",
     });
   });
 
   it("only looks at the command kinds asked for", () => {
-    expect(recoveryAfterCommands([{ atServerMs: 10_000, kind: "pause" }], [state("an", 0, "inSync")])).toEqual([]);
+    expect(
+      recoveryAfterCommands([{ atServerMs: 10_000, leadMs: 500, kind: "pause" }], [state("an", 0, "inSync")]),
+    ).toEqual([]);
   });
 });
 

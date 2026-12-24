@@ -1,0 +1,525 @@
+{
+  "version": 1,
+  "startedAt": "2026-12-24T03:37:03.000Z",
+  "commit": "f5545ca-dirty",
+  "chrome": "159.0.8154.113",
+  "mode": "headless",
+  "machine": "darwin 25.6.0, 11 CPU",
+  "viewers": 5,
+  "repeat": 8,
+  "parallel": 1,
+  "steadyS": 60,
+  "windowMs": 500,
+  "results": [
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "waitForAll",
+      "scenario": "seek",
+      "rejectedRuns": 1,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 329,
+        "missing": 0,
+        "p50": 29.7,
+        "p95": 54.5,
+        "p99": 58.4,
+        "max": 63.5
+      },
+      "playingAbsSkewMs": {
+        "count": 941,
+        "missing": 0,
+        "p50": 26.7,
+        "p95": 55.7,
+        "p99": 64.6,
+        "max": 575.5
+      },
+      "recoveryMs": {
+        "seek": {
+          "count": 47,
+          "missing": 1,
+          "p50": 2865,
+          "p95": 4996,
+          "p99": null,
+          "max": null,
+          "meanMs": 3299.5
+        },
+        "seekSkew": {
+          "count": 48,
+          "missing": 0,
+          "p50": 247,
+          "p95": 450,
+          "p99": 952,
+          "max": 952,
+          "meanMs": 251.9
+        }
+      },
+      "laggingEvents": 2,
+      "waits": 2,
+      "minSamplesPerViewer": 465
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "waitForAll",
+      "scenario": "pauseResume",
+      "rejectedRuns": 1,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 246,
+        "missing": 0,
+        "p50": 29.7,
+        "p95": 55.5,
+        "p99": 66.1,
+        "max": 471.1
+      },
+      "playingAbsSkewMs": {
+        "count": 673,
+        "missing": 0,
+        "p50": 24.2,
+        "p95": 61.7,
+        "p99": 573.9,
+        "max": 1135.2
+      },
+      "recoveryMs": {
+        "resume": {
+          "count": 31,
+          "missing": 1,
+          "p50": 0,
+          "p95": 6880,
+          "p99": null,
+          "max": null,
+          "meanMs": 1863.3
+        },
+        "resumeSkew": {
+          "count": 32,
+          "missing": 0,
+          "p50": 201,
+          "p95": 456,
+          "p99": 467,
+          "max": 467,
+          "meanMs": 211.1
+        }
+      },
+      "laggingEvents": 0,
+      "waits": 0,
+      "minSamplesPerViewer": 343
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "waitForAll",
+      "scenario": "lateJoin",
+      "rejectedRuns": 0,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 277,
+        "missing": 0,
+        "p50": 17.7,
+        "p95": 45.1,
+        "p99": 54.5,
+        "max": 59.9
+      },
+      "playingAbsSkewMs": {
+        "count": 623,
+        "missing": 0,
+        "p50": 16.3,
+        "p95": 46.5,
+        "p99": 56.3,
+        "max": 69.8
+      },
+      "recoveryMs": {
+        "lateJoin": {
+          "count": 24,
+          "missing": 0,
+          "p50": 3010,
+          "p95": 3041,
+          "p99": 3046,
+          "max": 3046,
+          "meanMs": 3001.8
+        }
+      },
+      "laggingEvents": 0,
+      "waits": 0,
+      "minSamplesPerViewer": 48
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "waitForAll",
+      "scenario": "reconnect",
+      "rejectedRuns": 0,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 386,
+        "missing": 0,
+        "p50": 26.2,
+        "p95": 54.4,
+        "p99": 60.1,
+        "max": 69.4
+      },
+      "playingAbsSkewMs": {
+        "count": 730,
+        "missing": 0,
+        "p50": 23.4,
+        "p95": 54.7,
+        "p99": 66.1,
+        "max": 88.7
+      },
+      "recoveryMs": {
+        "reconnect": {
+          "count": 24,
+          "missing": 0,
+          "p50": 2990,
+          "p95": 3031,
+          "p99": 3038,
+          "max": 3038,
+          "meanMs": 2986.4
+        }
+      },
+      "laggingEvents": 0,
+      "waits": 0,
+      "minSamplesPerViewer": 205
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "degradeThenSkip",
+      "scenario": "seek",
+      "rejectedRuns": 0,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 330,
+        "missing": 0,
+        "p50": 28.7,
+        "p95": 56.3,
+        "p99": 62.5,
+        "max": 64.7
+      },
+      "playingAbsSkewMs": {
+        "count": 943,
+        "missing": 0,
+        "p50": 25.6,
+        "p95": 56.2,
+        "p99": 63.4,
+        "max": 67.8
+      },
+      "recoveryMs": {
+        "seek": {
+          "count": 47,
+          "missing": 1,
+          "p50": 2462,
+          "p95": 5354,
+          "p99": null,
+          "max": null,
+          "meanMs": 3069.2
+        },
+        "seekSkew": {
+          "count": 48,
+          "missing": 0,
+          "p50": 213,
+          "p95": 459,
+          "p99": 492,
+          "max": 492,
+          "meanMs": 234.9
+        }
+      },
+      "laggingEvents": 1,
+      "waits": 0,
+      "minSamplesPerViewer": 474
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "degradeThenSkip",
+      "scenario": "pauseResume",
+      "rejectedRuns": 1,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 244,
+        "missing": 0,
+        "p50": 29.5,
+        "p95": 54.8,
+        "p99": 61.5,
+        "max": 228.5
+      },
+      "playingAbsSkewMs": {
+        "count": 676,
+        "missing": 0,
+        "p50": 24.3,
+        "p95": 61.3,
+        "p99": 412.4,
+        "max": 579.7
+      },
+      "recoveryMs": {
+        "resume": {
+          "count": 32,
+          "missing": 0,
+          "p50": 0,
+          "p95": 6929,
+          "p99": 7230,
+          "max": 7230,
+          "meanMs": 1655.8
+        },
+        "resumeSkew": {
+          "count": 32,
+          "missing": 0,
+          "p50": 117,
+          "p95": 479,
+          "p99": 487,
+          "max": 487,
+          "meanMs": 191.1
+        }
+      },
+      "laggingEvents": 0,
+      "waits": 0,
+      "minSamplesPerViewer": 344
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "degradeThenSkip",
+      "scenario": "lateJoin",
+      "rejectedRuns": 0,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 282,
+        "missing": 0,
+        "p50": 15.7,
+        "p95": 43.2,
+        "p99": 53.6,
+        "max": 61.9
+      },
+      "playingAbsSkewMs": {
+        "count": 626,
+        "missing": 0,
+        "p50": 14,
+        "p95": 46.4,
+        "p99": 61.9,
+        "max": 74.4
+      },
+      "recoveryMs": {
+        "lateJoin": {
+          "count": 24,
+          "missing": 0,
+          "p50": 3014,
+          "p95": 3054,
+          "p99": 3063,
+          "max": 3063,
+          "meanMs": 3009.6
+        }
+      },
+      "laggingEvents": 0,
+      "waits": 0,
+      "minSamplesPerViewer": 48
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "degradeThenSkip",
+      "scenario": "reconnect",
+      "rejectedRuns": 0,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 387,
+        "missing": 0,
+        "p50": 32.5,
+        "p95": 56.1,
+        "p99": 59.5,
+        "max": 65.5
+      },
+      "playingAbsSkewMs": {
+        "count": 731,
+        "missing": 0,
+        "p50": 29.7,
+        "p95": 55.6,
+        "p99": 63.1,
+        "max": 73.9
+      },
+      "recoveryMs": {
+        "reconnect": {
+          "count": 24,
+          "missing": 0,
+          "p50": 2994,
+          "p95": 3035,
+          "p99": 3049,
+          "max": 3049,
+          "meanMs": 2996
+        }
+      },
+      "laggingEvents": 0,
+      "waits": 0,
+      "minSamplesPerViewer": 205
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "free",
+      "scenario": "seek",
+      "rejectedRuns": 0,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 319,
+        "missing": 0,
+        "p50": 20.4,
+        "p95": 30.4,
+        "p99": 35.4,
+        "max": 35.5
+      },
+      "playingAbsSkewMs": {
+        "count": 944,
+        "missing": 0,
+        "p50": 20.4,
+        "p95": 30.4,
+        "p99": 35.5,
+        "max": 35.5
+      },
+      "recoveryMs": {
+        "seek": {
+          "count": 0,
+          "missing": 48,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null,
+          "meanMs": 8000
+        },
+        "seekSkew": {
+          "count": 48,
+          "missing": 0,
+          "p50": 224,
+          "p95": 459,
+          "p99": 496,
+          "max": 496,
+          "meanMs": 235.8
+        }
+      },
+      "laggingEvents": 40,
+      "waits": 0,
+      "minSamplesPerViewer": 472
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "free",
+      "scenario": "pauseResume",
+      "rejectedRuns": 0,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 158,
+        "missing": 0,
+        "p50": 16.9,
+        "p95": 35.8,
+        "p99": 36.1,
+        "max": 442.6
+      },
+      "playingAbsSkewMs": {
+        "count": 658,
+        "missing": 0,
+        "p50": 16.6,
+        "p95": 35.8,
+        "p99": 429.6,
+        "max": 631.8
+      },
+      "recoveryMs": {
+        "resume": {
+          "count": 0,
+          "missing": 32,
+          "p50": null,
+          "p95": null,
+          "p99": null,
+          "max": null,
+          "meanMs": 8000
+        },
+        "resumeSkew": {
+          "count": 32,
+          "missing": 0,
+          "p50": 271,
+          "p95": 488,
+          "p99": 498,
+          "max": 498,
+          "meanMs": 259.9
+        }
+      },
+      "laggingEvents": 200,
+      "waits": 0,
+      "minSamplesPerViewer": 342
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "free",
+      "scenario": "lateJoin",
+      "rejectedRuns": 0,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 256,
+        "missing": 0,
+        "p50": 100.1,
+        "p95": 132.5,
+        "p99": 132.5,
+        "max": 132.6
+      },
+      "playingAbsSkewMs": {
+        "count": 618,
+        "missing": 0,
+        "p50": 98.3,
+        "p95": 115.3,
+        "p99": 132.5,
+        "max": 132.6
+      },
+      "recoveryMs": {
+        "lateJoin": {
+          "count": 24,
+          "missing": 0,
+          "p50": 3016,
+          "p95": 3049,
+          "p99": 3056,
+          "max": 3056,
+          "meanMs": 3016.3
+        }
+      },
+      "laggingEvents": 16,
+      "waits": 0,
+      "minSamplesPerViewer": 48
+    },
+    {
+      "deliveryMode": "clientPlayback",
+      "source": "mediaFile",
+      "syncPolicy": "free",
+      "scenario": "reconnect",
+      "rejectedRuns": 0,
+      "runs": 8,
+      "steadyAbsSkewMs": {
+        "count": 368,
+        "missing": 0,
+        "p50": 18.6,
+        "p95": 111.3,
+        "p99": 125.1,
+        "max": 125.1
+      },
+      "playingAbsSkewMs": {
+        "count": 732,
+        "missing": 0,
+        "p50": 18.5,
+        "p95": 110.1,
+        "p99": 125.1,
+        "max": 125.2
+      },
+      "recoveryMs": {
+        "reconnect": {
+          "count": 24,
+          "missing": 0,
+          "p50": 3003,
+          "p95": 3043,
+          "p99": 3053,
+          "max": 3053,
+          "meanMs": 2999.2
+        }
+      },
+      "laggingEvents": 40,
+      "waits": 0,
+      "minSamplesPerViewer": 202
+    }
+  ]
+}

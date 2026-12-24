@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   compareLabResults,
   distribution,
+  recoveryDistribution,
   skewRecoveryMs,
   steadyWindows,
   type LabResult,
@@ -33,6 +34,12 @@ describe("distribution", () => {
 
   it("has no percentiles when nothing was measured", () => {
     expect(distribution([null])).toMatchObject({ count: 0, missing: 1, p50: null, max: null });
+  });
+});
+
+describe("recoveryDistribution", () => {
+  it("counts a recovery that never happened as the whole gap between commands in the mean", () => {
+    expect(recoveryDistribution([2_000, null])).toMatchObject({ missing: 1, max: null, meanMs: 5_000 });
   });
 });
 
@@ -70,33 +77,46 @@ describe("skewRecoveryMs", () => {
 });
 
 describe("compareLabResults", () => {
-  const result = (p99: number | null, seekP95: number | null): LabResult => ({
+  const result = (p99: number | null, seek: (number | null)[]): LabResult => ({
     deliveryMode: "clientPlayback",
     source: "mediaFile",
     syncPolicy: "waitForAll",
     scenario: "seek",
     steadyAbsSkewMs: { count: 1, missing: 0, p50: p99, p95: p99, p99, max: p99 },
     playingAbsSkewMs: { count: 1, missing: 0, p50: p99, p95: p99, p99, max: p99 },
-    recoveryMs: { seek: { count: 1, missing: 0, p50: seekP95, p95: seekP95, p99: seekP95, max: seekP95 } },
+    recoveryMs: seek.length ? { seek: recoveryDistribution(seek) } : {},
   });
 
   it("reports deltas per combination without judging when no limits are given", () => {
-    const rows = compareLabResults([result(40, 1_700)], [result(55, 2_900)]);
+    const rows = compareLabResults([result(40, [1_700])], [result(55, [2_900])]);
 
     expect(rows).toEqual([
       expect.objectContaining({ metric: "steady p99", deltaMs: 15, regressed: false }),
       expect.objectContaining({ metric: "seek p95", deltaMs: 1_200, regressed: false }),
+      expect.objectContaining({ metric: "seek trung bình", deltaMs: 1_200, regressed: false }),
     ]);
   });
 
-  it("flags a regression past the limit, and a measurement that disappeared", () => {
-    const worse = compareLabResults([result(40, 1_700)], [result(45, 2_900)], {
-      maxP99IncreaseMs: 10,
-      maxRecoveryIncreaseMs: 1_000,
-    });
-    const lost = compareLabResults([result(40, 1_700)], [result(40, null)], { maxRecoveryIncreaseMs: 1_000 });
+  it("flags a mean recovery past its limit, recoveries that stop happening, and a measurement that disappeared", () => {
+    const limits = { maxP99IncreaseMs: 10, recoveryIncreaseMs: { seek: 800 } };
+    const regressed = (seek: (number | null)[]) =>
+      compareLabResults([result(40, [2_000, 2_200])], [result(45, seek)], limits)
+        .filter((r) => r.regressed)
+        .map((r) => r.metric);
 
-    expect(worse.map((r) => r.regressed)).toEqual([false, true]);
-    expect(lost.find((r) => r.metric === "seek p95")?.regressed).toBe(true);
+    expect(regressed([2_100, 2_900])).toEqual([]);
+    expect(regressed([2_900, 3_100])).toEqual(["seek trung bình"]);
+    expect(regressed([2_000, null])).toEqual(["seek trung bình"]);
+    expect(regressed([])).toEqual(["seek trung bình"]);
+  });
+
+  it("does not judge the p95 alone, which jumps between runs of the same code", () => {
+    const base = result(40, [...Array<number>(19).fill(2_000), 2_000]);
+    const next = result(40, [...Array<number>(18).fill(2_000), 6_000, 6_000]);
+
+    const rows = compareLabResults([base], [next], { recoveryIncreaseMs: { seek: 800 } });
+
+    expect(rows.find((r) => r.metric === "seek p95")?.deltaMs).toBe(4_000);
+    expect(rows.some((r) => r.regressed)).toBe(false);
   });
 });

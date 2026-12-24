@@ -61,7 +61,9 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
       `--window-size=${WINDOW.width},${WINDOW.height}`,
       `--window-position=${slot * (WINDOW.width + 10)},0`,
       // Như playout-lab.mjs: trên Wayland Chrome không đặt được vị trí cửa sổ, cửa sổ chồng nhau làm rVFC thưa đi.
-      ...(mode === "headless" ? ["--headless=new"] : process.platform === "linux" ? ["--ozone-platform=x11"] : []),
+      // Headless không mở thiết bị âm thanh thật: hàng trăm luồng của lab từng làm coreaudiod (macOS) kẹt ở ~280% CPU, và
+      // video đi theo đồng hồ âm thanh nên đứng gần hết.
+      ...(mode === "headless" ? ["--headless=new", "--disable-audio-output"] : process.platform === "linux" ? ["--ozone-platform=x11"] : []),
       "about:blank",
     ],
     { stdio: "ignore" },
@@ -166,7 +168,7 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
     async close() {
       cdp.close();
       proc.kill();
-      await new Promise((r) => (proc.exitCode !== null ? r() : proc.once("exit", r)));
+      await new Promise((r) => (proc.exitCode !== null || proc.signalCode !== null ? r() : proc.once("exit", r)));
       await rm(profile, { recursive: true, force: true }).catch(() => undefined);
     },
   };

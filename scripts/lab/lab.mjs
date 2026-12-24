@@ -10,6 +10,9 @@ import { parseArgs } from "node:util";
 import {
   compareLabResults,
   distribution,
+  LAB_COMMAND_GAP_MS,
+  RECOVERY_INCREASE_LIMITS_MS,
+  recoveryDistribution,
   skewRecoveryMs,
   steadyWindows,
 } from "../../web/src/lib/skew/lab.ts";
@@ -26,19 +29,26 @@ const POLICIES = ["waitForAll", "degradeThenSkip", "free"];
 
 // Nhịp của kịch bản: lựa chọn của lab, đủ để mỗi lần đo có ≥ STEADY_AFTER_DISTURBANCE_MS (5 s) phát ổn định sau nó.
 const WARMUP_MS = 10_000;
-const BETWEEN_COMMANDS_MS = 8_000;
+const BETWEEN_COMMANDS_MS = LAB_COMMAND_GAP_MS;
 const SEEK_POSITIONS_S = [40, 15, 70, 5, 55, 30];
 const PAUSE_MS = 4_000;
 const RESUMES = 4;
 const RECONNECTS = 3;
 const RECONNECT_GAP_MS = 3_000;
-const AFTER_LATE_JOIN_MS = 25_000;
+// Lần lượt vào và ở lại: rời Room làm Wait for All mở đợt chờ, người vào sau sẽ gặp Room đang dừng.
+const LATE_JOINS = 3;
 const READY_TIMEOUT_MS = 45_000;
 // Máy yếu và mạng yếu cho riêng Viewer cuối. Bản gốc ~900 kbit/s (playout-lab.sh), nên 600 kbit/s là không kham nổi
 // liên tục; độ trễ 150 ms như Slow 4G của netem-proxy.mjs. CPU chậm 6 lần là mức "low-end mobile" của DevTools.
 const THROTTLE_KBPS = 600;
 const THROTTLE_LATENCY_MS = 150;
 const CPU_SLOWDOWN = 6;
+// Máy lab hết CPU (build khác đang chạy, --parallel quá cao) thì mọi Viewer cùng khựng và số đo nói về máy lab chứ không
+// về Beko. Lựa chọn của lab: mẫu 1 s còn dưới 10% CPU rảnh là bão hoà, quá 2 mẫu trong kịch bản thì bỏ lượt và chạy lại.
+const CPU_SAMPLE_MS = 1_000;
+const SATURATED_IDLE = 0.1;
+const MAX_SATURATED_SAMPLES = 2;
+const MAX_REJECTED_PER_RUN = 5;
 
 const SCENARIOS = {
   // Phát liên tục: p99 Skew lúc ổn định.
@@ -70,14 +80,16 @@ const SCENARIOS = {
       }
     },
   },
-  // Viewer cuối vào khi Room đang phát (Joining, sync-policy.md mục 10).
+  // LATE_JOINS Viewer cuối lần lượt vào khi Room đang phát (Joining, sync-policy.md mục 10).
   lateJoin: {
-    late: true,
+    late: LATE_JOINS,
     async act({ host, joinLate }) {
       await host.click("play");
       await sleep(WARMUP_MS);
-      await joinLate();
-      await sleep(AFTER_LATE_JOIN_MS);
+      for (let i = 0; i < LATE_JOINS; i++) {
+        await joinLate(i);
+        await sleep(BETWEEN_COMMANDS_MS);
+      }
     },
   },
   reconnect: {
@@ -147,6 +159,28 @@ async function createRoom(api, name) {
   return body;
 }
 
+function watchCpu() {
+  const read = () => {
+    const times = cpus().map((c) => c.times);
+    const idle = times.reduce((sum, t) => sum + t.idle, 0);
+    return { idle, total: times.reduce((sum, t) => sum + t.user + t.nice + t.sys + t.irq + t.idle, 0) };
+  };
+  const idles = [];
+  let last = read();
+  const timer = setInterval(() => {
+    const now = read();
+    idles.push((now.idle - last.idle) / (now.total - last.total));
+    last = now;
+  }, CPU_SAMPLE_MS);
+  return () => {
+    clearInterval(timer);
+    return {
+      meanIdle: idles.reduce((sum, v) => sum + v, 0) / idles.length,
+      saturated: idles.filter((v) => v < SATURATED_IDLE).length,
+    };
+  };
+}
+
 async function waitReady(host, count) {
   const deadline = Date.now() + READY_TIMEOUT_MS;
   while (Date.now() < deadline) {
@@ -166,6 +200,7 @@ async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
   const invite = created.room.inviteCode;
   const viewers = [];
   let endMs = Infinity;
+  let cpu;
   const launch = async (i) => {
     const viewer = await launchViewer({
       chrome: opts.chrome,
@@ -184,18 +219,23 @@ async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
   try {
     const host = await launch(0);
     await host.setSyncPolicy(policy);
-    const atStart = scenario.late ? opts.viewers - 1 : opts.viewers;
+    const atStart = opts.viewers - (scenario.late ?? 0);
     await Promise.all(Array.from({ length: atStart - 1 }, (_, k) => launch(k + 1)));
     const ctx = {
       host,
       last: viewers[opts.viewers - 1],
       steadyMs: opts.steadyS * 1000,
       mediaUrl: `${opts.base}/${opts.mediaUrlPath}`,
-      joinLate: () => launch(opts.viewers - 1),
+      joinLate: (i) => launch(atStart + i),
     };
     await scenario.prepare?.(ctx);
     await waitReady(host, atStart);
-    await scenario.act(ctx);
+    const stopCpu = watchCpu();
+    try {
+      await scenario.act(ctx);
+    } finally {
+      cpu = stopCpu();
+    }
     endMs = Date.now();
     // Mẫu frame gửi theo lô mỗi giây; chờ lô cuối trước khi đóng Chrome.
     await sleep(1_500);
@@ -212,7 +252,7 @@ async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
   await writeFile(timelinePath, text);
   // Đóng Chrome ở cuối lượt là rời Room (Wait for All còn mở đợt chờ): không thuộc kịch bản. Coordinator chạy cùng máy
   // nên giờ của nó gần như trùng Date.now() ở đây.
-  return parseTimeline(text).filter((r) => r.atServerMs <= endMs);
+  return { rows: parseTimeline(text).filter((r) => r.atServerMs <= endMs), cpu };
 }
 
 // Số đo của một lượt từ timeline: |Skew| cặp xấu nhất mỗi cửa sổ, thời gian hồi phục theo từng loại.
@@ -221,7 +261,7 @@ export function measure(rows) {
   const windows = worstPairWindows(byViewer, WINDOW_MS);
   const commands = rows
     .filter((r) => r.kind === "command")
-    .map((r) => ({ atServerMs: r.atServerMs, kind: r.payload.kind }))
+    .map((r) => ({ atServerMs: r.atServerMs, leadMs: r.payload.leadMs, kind: r.payload.kind, issuedBy: r.payload.issuedBy }))
     .sort((a, b) => a.atServerMs - b.atServerMs);
   const states = rows
     .filter((r) => r.kind === "stateChanged")
@@ -241,14 +281,19 @@ export function measure(rows) {
   const nextCommandAfter = (at) => commands.find((c) => c.atServerMs > at)?.atServerMs ?? Infinity;
   const lastSampleMs = Math.max(...[...byViewer.values()].flat().map((s) => s.presentedAtMs), 0);
 
-  const zone = (kind) => {
-    const all = recoveryAfterCommands(commands, states, [kind]);
-    // Lệnh play đầu tiên là bắt đầu phát, không phải resume.
-    return (kind === "play" ? all.filter((r) => r.atServerMs !== firstPlay) : all).map((r) => r.recoveredMs);
-  };
+  // Không phải resume: lệnh play đầu tiên (bắt đầu phát) và lệnh phát lại khi một đợt chờ của Wait for All kết thúc.
+  const notResume = new Set(
+    commands
+      .filter((c, i) => c.kind === "play" && (c.atServerMs === firstPlay || commands[i - 1]?.issuedBy === "waitForAll"))
+      .map((c) => c.atServerMs),
+  );
+  const zone = (kind) =>
+    recoveryAfterCommands(commands, states, [kind])
+      .filter((r) => !notResume.has(r.atServerMs))
+      .map((r) => r.recoveredMs);
   const bySkew = (kind) =>
     commands
-      .filter((c) => c.kind === kind && !(kind === "play" && c.atServerMs === firstPlay))
+      .filter((c) => c.kind === kind && !notResume.has(c.atServerMs))
       .map((c) => skewRecoveryMs(windows, c.atServerMs, Math.min(nextCommandAfter(c.atServerMs), lastSampleMs), WINDOW_MS));
   const afterJoins = recoveryAfterJoins(joins, states, leaves, firstPlay);
 
@@ -272,8 +317,13 @@ export function measure(rows) {
   };
 }
 
+// Số lượt mà RECOVERY_INCREASE_LIMITS_MS được tính cho.
+const MIN_REPEAT_TO_JUDGE = 4;
+// Baseline thời gian hồi phục (#22, docs/research/recovery-baseline.md): compare dùng nó khi chỉ được đưa một file.
+const BASELINE_FILE = join(import.meta.dirname, "recovery-baseline.json");
+
 // Gộp các lượt lặp của cùng một tổ hợp × kịch bản thành một dòng của summary.json.
-function pool(key, runs) {
+export function pool(key, runs) {
   const recoveryKinds = [...new Set(runs.flatMap((m) => Object.keys(m.recovery)))];
   return {
     ...key,
@@ -281,7 +331,7 @@ function pool(key, runs) {
     steadyAbsSkewMs: distribution(runs.flatMap((m) => m.steadyAbs)),
     playingAbsSkewMs: distribution(runs.flatMap((m) => m.playingAbs)),
     recoveryMs: Object.fromEntries(
-      recoveryKinds.map((kind) => [kind, distribution(runs.flatMap((m) => m.recovery[kind] ?? []))]),
+      recoveryKinds.map((kind) => [kind, recoveryDistribution(runs.flatMap((m) => m.recovery[kind] ?? []))]),
     ),
     laggingEvents: runs.reduce((sum, m) => sum + m.lagging, 0),
     waits: runs.reduce((sum, m) => sum + m.waits, 0),
@@ -342,6 +392,7 @@ async function run(argv) {
       policies: { type: "string", default: POLICIES.join(",") },
       viewers: { type: "string", default: "5" },
       repeat: { type: "string", default: "1" },
+      parallel: { type: "string", default: "1" },
       "steady-s": { type: "string", default: "60" },
       mode: { type: "string", default: "headless" },
       out: { type: "string" },
@@ -357,37 +408,49 @@ async function run(argv) {
     policies: list(values.policies, POLICIES, "Sync Policy"),
     viewers: Number(values.viewers),
     repeat: Number(values.repeat),
+    parallel: Number(values.parallel),
     steadyS: Number(values["steady-s"]),
     mode: list(values.mode, ["headless", "headed"], "mode")[0],
   };
-  if (!(opts.viewers >= 2 && opts.repeat >= 1 && opts.steadyS >= 10)) {
-    throw new Error("cần --viewers ≥ 2, --repeat ≥ 1, --steady-s ≥ 10");
+  if (!(opts.viewers >= LATE_JOINS + 1 && opts.repeat >= 1 && opts.parallel >= 1 && opts.steadyS >= 10)) {
+    throw new Error(`cần --viewers ≥ ${LATE_JOINS + 1}, --repeat ≥ 1, --parallel ≥ 1, --steady-s ≥ 10`);
   }
   const startedAt = new Date().toISOString();
   const out = resolve(values.out ?? join("lab-results", startedAt.replace(/[:.]/g, "-")));
   await mkdir(join(out, "timelines"), { recursive: true });
 
-  const results = [];
-  for (const combo of COMBINATIONS) {
-    for (const policy of opts.policies) {
-      for (const scenarioName of opts.scenarios) {
-        const runs = [];
-        for (let i = 1; i <= opts.repeat; i++) {
-          const file = `${combo.deliveryMode}-${combo.source}-${policy}-${scenarioName}-${i}.ndjson`;
-          const t0 = Date.now();
-          const rows = await runOnce({ opts, policy, scenarioName, run: i, timelinePath: join(out, "timelines", file) });
-          const m = measure(rows);
-          runs.push(m);
-          const p99 = distribution(m.steadyAbs).p99;
-          console.error(
-            `${policy} ${scenarioName} #${i}: p99 ổn định ${ms(p99)} ms, ${m.steadyAbs.length} cửa sổ, ` +
-              `${m.lagging} Lagging, ${((Date.now() - t0) / 1000).toFixed(0)} s`,
-          );
+  const groups = COMBINATIONS.flatMap((combo) =>
+    opts.policies.flatMap((policy) => opts.scenarios.map((scenarioName) => ({ combo, policy, scenarioName, runs: [], rejected: 0 }))),
+  );
+  // Mỗi vòng lặp chạy đủ mọi ô rồi mới lặp lại, để tải máy đổi theo thời gian không dồn vào một ô.
+  const queue = Array.from({ length: opts.repeat }, (_, i) => groups.map((group) => ({ group, i: i + 1 }))).flat();
+  const worker = async () => {
+    for (let job = queue.shift(); job; job = queue.shift()) {
+      const { group, i } = job;
+      const { combo, policy, scenarioName } = group;
+      const file = `${combo.deliveryMode}-${combo.source}-${policy}-${scenarioName}-${i}.ndjson`;
+      const t0 = Date.now();
+      const { rows, cpu } = await runOnce({ opts, policy, scenarioName, run: i, timelinePath: join(out, "timelines", file) });
+      const idle = `CPU rảnh ${Math.round(cpu.meanIdle * 100)}%`;
+      if (cpu.saturated > MAX_SATURATED_SAMPLES) {
+        group.rejected++;
+        console.error(`${policy} ${scenarioName} #${i}: bỏ, ${cpu.saturated} s hết CPU (${idle}); chạy lại sau`);
+        if (group.rejected > MAX_REJECTED_PER_RUN * opts.repeat) {
+          throw new Error("máy lab hết CPU quá nhiều lượt; tắt bớt việc khác hoặc giảm --parallel");
         }
-        results.push(pool({ ...combo, syncPolicy: policy, scenario: scenarioName }, runs));
+        queue.push(job);
+        continue;
       }
+      const m = measure(rows);
+      group.runs.push(m);
+      console.error(
+        `${policy} ${scenarioName} #${i}: p99 ổn định ${ms(distribution(m.steadyAbs).p99)} ms, ` +
+          `${m.steadyAbs.length} cửa sổ, ít nhất ${Math.min(...m.samplesPerViewer)} frame/Viewer, ${m.lagging} Lagging, ${idle}, ${((Date.now() - t0) / 1000).toFixed(0)} s`,
+      );
     }
-  }
+  };
+  await Promise.all(Array.from({ length: opts.parallel }, worker));
+  const results = groups.map((g) => pool({ ...g.combo, syncPolicy: g.policy, scenario: g.scenarioName, rejectedRuns: g.rejected }, g.runs));
 
   const summary = {
     version: 1,
@@ -398,6 +461,7 @@ async function run(argv) {
     machine: `${platform()} ${release()}, ${cpus().length} CPU`,
     viewers: opts.viewers,
     repeat: opts.repeat,
+    parallel: opts.parallel,
     steadyS: opts.steadyS,
     windowMs: WINDOW_MS,
     results,
@@ -414,22 +478,25 @@ async function compare(argv) {
     allowPositionals: true,
     options: {
       "max-p99-increase-ms": { type: "string" },
-      "max-recovery-increase-ms": { type: "string" },
     },
   });
-  if (positionals.length !== 2) {
-    throw new Error("dùng: lab.sh compare <cũ/summary.json> <mới/summary.json> [--max-p99-increase-ms N] [--max-recovery-increase-ms N]");
+  if (positionals.length !== 1 && positionals.length !== 2) {
+    throw new Error("dùng: lab.sh compare [cũ/summary.json, mặc định baseline] <mới/summary.json> [--max-p99-increase-ms N]");
   }
-  const [base, next] = await Promise.all(positionals.map(async (p) => JSON.parse(await readFile(p, "utf8"))));
-  for (const field of ["mode", "viewers", "machine", "steadyS"]) {
+  const files = positionals.length === 1 ? [BASELINE_FILE, positionals[0]] : positionals;
+  const [base, next] = await Promise.all(files.map(async (p) => JSON.parse(await readFile(p, "utf8"))));
+  for (const field of ["mode", "viewers", "machine", "parallel", "steadyS"]) {
     if (base[field] !== next[field]) {
       console.error(`cảnh báo: hai lần chạy khác ${field} (${base[field]} → ${next[field]}); số không so trực tiếp được`);
     }
   }
+  if (next.repeat < MIN_REPEAT_TO_JUDGE) {
+    console.error(`cảnh báo: lần mới chỉ có ${next.repeat} lượt mỗi ô; ngưỡng hồi phục đặt cho ≥ ${MIN_REPEAT_TO_JUDGE} lượt`);
+  }
   const limit = (v) => (v === undefined ? undefined : Number(v));
   const rows = compareLabResults(base.results, next.results, {
     maxP99IncreaseMs: limit(values["max-p99-increase-ms"]),
-    maxRecoveryIncreaseMs: limit(values["max-recovery-increase-ms"]),
+    recoveryIncreaseMs: RECOVERY_INCREASE_LIMITS_MS,
   });
   console.log(`So ${base.startedAt} (${base.commit}) → ${next.startedAt} (${next.commit}), ms\n`);
   console.log("| Tổ hợp / kịch bản | Số đo | Cũ | Mới | Chênh | |");
@@ -445,10 +512,12 @@ async function compare(argv) {
   }
 }
 
-const [command, ...rest] = process.argv.slice(2);
-const commands = { run, compare };
-if (!commands[command]) {
-  console.error("dùng: lab.sh run [tuỳ chọn] | lab.sh compare <cũ/summary.json> <mới/summary.json>; xem docs/lab.md");
-  process.exit(1);
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const [command, ...rest] = process.argv.slice(2);
+  const commands = { run, compare };
+  if (!commands[command]) {
+    console.error("dùng: lab.sh run [tuỳ chọn] | lab.sh compare [cũ/summary.json] <mới/summary.json>; xem docs/lab.md");
+    process.exit(1);
+  }
+  await commands[command](rest);
 }
-await commands[command](rest);

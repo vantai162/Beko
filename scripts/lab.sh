@@ -7,8 +7,8 @@
 # Không phá huỷ: chỉ ghi vào thư mục kết quả mới (mặc định lab-results/<giờ UTC>) và tạo file media test nếu chưa có.
 #
 # Dùng: scripts/lab.sh run [--attach] [--scenarios steady,seek,...] [--policies waitForAll,degradeThenSkip,free]
-#                          [--viewers 5] [--repeat 1] [--steady-s 60] [--mode headless|headed] [--out DIR]
-#       scripts/lab.sh compare <cũ/summary.json> <mới/summary.json> [--max-p99-increase-ms N] [--max-recovery-increase-ms N]
+#                          [--viewers 5] [--repeat 1] [--parallel 1] [--steady-s 60] [--mode headless|headed] [--out DIR]
+#       scripts/lab.sh compare [cũ/summary.json, mặc định baseline] <mới/summary.json> [--max-p99-increase-ms N]
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
