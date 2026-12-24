@@ -4,13 +4,17 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
+import { SCENARIOS_CATALOG } from "~/lib/scenarios/catalog";
 import {
   SCENARIO_FIELD_SPECS,
   SPOIL_CEILING_IS_SLO,
   SPOIL_CEILING_P99_MS,
   SPOIL_CEILING_SOURCE,
+  buildProsConsView,
   lookupScenarioSelection,
+  parseForecastGuidance,
   parseScenariosMarkdown,
+  sourceFixedDeliveryReason,
   type ScenarioDeliveryMode,
   type ScenarioSource,
 } from "~/lib/scenarios/scenarios";
@@ -135,5 +139,59 @@ describe("docs/scenarios.md machine-readable matrix", () => {
     expect(broken).not.toBe(markdown);
 
     expect(() => parseScenariosMarkdown(broken)).toThrow();
+  });
+
+  it("builds 8 UI pros/cons rows and fixed Delivery Mode lock reasons dynamically from docs/scenarios.md", () => {
+    const raw = readFileSync(SCENARIOS_DOC_PATH, "utf8");
+    const doc = parseScenariosMarkdown(raw);
+
+    const view = buildProsConsView(
+      doc,
+      { source: "Media File", deliveryMode: "Client Playback" },
+      "Client Playback: 2/2 Viewer phát Original. Skew thực tế của Room này: chưa đo.",
+    );
+    expect(view).not.toBeNull();
+    expect(view!.rows.map((r) => r.label)).toEqual([
+      "Skew",
+      "Độ trễ",
+      "Giữ gốc được gì",
+      "Tải server và upload",
+      "Yêu cầu máy Viewer",
+      "Tốc độ seek / vào giữa chừng",
+      "Mức độ chọn riêng",
+      "Dự báo cho Room này",
+    ]);
+
+    // Sửa nội dung trực tiếp trong bản markdown đầu vào -> thẻ pros/cons và lý do khoá phải đổi theo, chứng minh UI không viết cứng.
+    const editedMarkdown = raw.replace("Cao nhất trong các chế độ:", "TÙY CHỈNH TỪ SCENARIOS MD:");
+    const editedDoc = parseScenariosMarkdown(editedMarkdown);
+    const editedView = buildProsConsView(
+      editedDoc,
+      { source: "Media File", deliveryMode: "Client Playback" },
+      "Dự báo giả lập",
+    );
+    expect(editedView!.rows.find((r) => r.key === "originalPreservation")?.value).toContain(
+      "TÙY CHỈNH TỪ SCENARIOS MD:",
+    );
+
+    expect(SCENARIOS_CATALOG.cards).toHaveLength(7);
+    const cardSource = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "../../modules/room/components/ScenarioProsConsCard.tsx"),
+      "utf8",
+    );
+    expect(cardSource).toContain("SCENARIOS_CATALOG");
+    expect(cardSource).toContain("buildProsConsView");
+    expect(cardSource).not.toContain("p50 25 ms, p99 57–87 ms");
+
+    expect(sourceFixedDeliveryReason(doc, "Media File")).toBeNull();
+    const extFixed = sourceFixedDeliveryReason(doc, "External URL");
+    expect(extFixed?.fixedMode).toBe("Client Playback");
+    expect(extFixed?.reason).toContain("bên thứ ba");
+
+    const vbFixed = sourceFixedDeliveryReason(doc, "Virtual Browser");
+    expect(vbFixed?.fixedMode).toBe("Server Stream");
+
+    const guidance = parseForecastGuidance(raw);
+    expect(guidance.bullets.length).toBeGreaterThanOrEqual(3);
   });
 });

@@ -2,27 +2,33 @@ import { HubConnectionBuilder, type HubConnection } from "@microsoft/signalr";
 import { App } from "antd";
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
-import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
-import { startDriftTicker } from "~/lib/away/driftTicker";
-import { clockReport, clockSample, nextPingDelayMs, type ClockSample } from "~/lib/clock";
 import {
+  ADMIN_TOKEN_HEADER,
   api,
   roomHub,
   type Anchor,
   type ClockPong,
+  type InstanceOverview,
   type InviteChange,
   type PlaybackCommand,
-  type RoomInfo,
-  type RoomSnapshot,
-  type RoomViewer,
   type PlaybackControl,
+  type RoomInfo,
+  type RoomSkewSummary,
+  type RoomSnapshot,
+  type RoomSourceSpec,
+  type RoomViewer,
   type RoomWait,
+  type SetSourceRequest,
+  type SourceChange,
   type SyncPolicy,
   type SyncPolicyChange,
+  type ViewerCapabilityReportRequest,
+  type ViewerCapabilitySnapshot,
+  type ViewerState,
   type WaitTimeoutChange,
   WAIT_FOR_ALL_ISSUER,
-  type ViewerState,
 } from "~/lib/contracts";
+import { loadRememberedAdminSession, loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
 import { browserCapabilitySource, detectDisplayHdr, probeTrack, trackMime } from "~/lib/playback/probe";
 import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/skew/frameSampler";
@@ -30,6 +36,15 @@ import { createFrameTimingBatcher, FRAME_TIMING_BATCH_MS, viewerStateEvent } fro
 import { positionAtMs } from "~/lib/sync/anchor";
 import { planCommand, runCommand, type CommandClock, type PlayoutTarget } from "~/lib/sync/commands";
 import { createDriftController, driftCorrectionFor, isViewerAway } from "~/lib/sync/driftController";
+import { startDriftTicker } from "~/lib/away/driftTicker";
+import { clockReport, clockSample, nextPingDelayMs, type ClockSample } from "~/lib/clock";
+import {
+  DELIVERY_MODE_LABELS,
+  SOURCE_JOIN_LOAD_STEP_MS,
+  SOURCE_JOIN_MERGE_STEP_MS,
+  SOURCE_LABELS,
+} from "~/lib/source/sourceRules";
+import type { MediaAnalysis } from "~/modules/library/library.types";
 import type { Correction } from "~/lib/sync/driftCorrection";
 import { isClockReadyToJoin, JOIN_SEEK_LEAD_MS, runJoin, type JoinPhase } from "~/lib/sync/joining";
 import { nextReconnectDelayMs } from "~/lib/sync/reconnect";
@@ -69,6 +84,13 @@ const VIDEO_HAS_FUTURE_DATA = 3; // HTMLMediaElement.HAVE_FUTURE_DATA
 const JOIN_POLL_MS = 50;
 // Tới khi vào Room và biết policy thật: mặc định của Media File (sync-policy.md mục 5).
 const DEFAULT_SYNC_POLICY: SyncPolicy = "waitForAll";
+const DEFAULT_SOURCE_SPEC: RoomSourceSpec = {
+  source: "mediaFile",
+  deliveryMode: "clientPlayback",
+  playoutPriority: null,
+  target: null,
+  media: null,
+};
 
 export function useRoomInviteLookup(inviteCode: string): InviteLookupState {
   const [lookup, setLookup] = useState<InviteLookupState>({ kind: "checking" });
@@ -183,6 +205,10 @@ export function usePlaybackSync(
   const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>(DEFAULT_SYNC_POLICY);
   const [syncPolicyChange, setSyncPolicyChange] = useState<SyncPolicyChange | null>(null);
   const [inviteChange, setInviteChange] = useState<InviteChange | null>(null);
+  const [sourceSpec, setSourceSpec] = useState<RoomSourceSpec>(DEFAULT_SOURCE_SPEC);
+  const [sourceSeq, setSourceSeq] = useState(1);
+  const [sourceChange, setSourceChange] = useState<SourceChange | null>(null);
+  const [viewerCapabilities, setViewerCapabilities] = useState<ViewerCapabilitySnapshot[]>([]);
   const [wait, setWait] = useState<RoomWait>(IDLE_WAIT);
   const [waitTimeoutMs, setWaitTimeoutMs] = useState(DEFAULT_WAIT_TIMEOUT_MS);
   const [waitTimeoutChange, setWaitTimeoutChange] = useState<WaitTimeoutChange | null>(null);
@@ -191,6 +217,7 @@ export function usePlaybackSync(
   const offsetRef = useRef(0);
   const anchorRef = useRef<Anchor | null>(null);
   const seqRef = useRef(0);
+  const sourceSpecRef = useRef<RoomSourceSpec>(DEFAULT_SOURCE_SPEC);
   const batcherRef = useRef(createFrameTimingBatcher());
   const stopSamplerRef = useRef<(() => void) | null>(null);
   const requestMergeRef = useRef<((hidden: boolean) => void) | null>(null);
@@ -272,12 +299,22 @@ export function usePlaybackSync(
       }
     };
 
-    // Joining: chờ clock đủ mẫu và video có frame, rồi nhập vào. seqBefore: vào lại mà Room không có lệnh mới thì video
-    // trên máy vẫn đang theo đúng mốc, không cần seek (tránh một cú nhảy hình).
+    // Joining: chờ clock đủ mẫu và video có frame (với Media File), rồi nhập vào. seqBefore: vào lại mà Room không
+    // có lệnh mới thì video trên máy vẫn đang theo đúng mốc, không cần seek (tránh một cú nhảy hình).
     const merge = async (hidden: boolean, seqBefore: number | null) => {
       reportState("joining");
       showPhase("clock", hidden);
       await waitFor(() => isClockReadyToJoin(samples.length));
+      if (sourceSpecRef.current.source !== "mediaFile") {
+        showPhase("loading", false);
+        await sleep(SOURCE_JOIN_LOAD_STEP_MS);
+        showPhase("merging", false);
+        await sleep(SOURCE_JOIN_MERGE_STEP_MS);
+        drift.restart(true);
+        showPhase(null, false);
+        reportState(settledState());
+        return;
+      }
       showPhase("waitingForFile", hidden);
       await waitFor(() => (videoRef.current?.readyState ?? 0) >= VIDEO_HAS_FRAME);
       const video = videoRef.current;
@@ -368,6 +405,7 @@ export function usePlaybackSync(
       }
       anchorRef.current = room.anchor;
       seqRef.current = room.seq;
+      sourceSpecRef.current = room.sourceSpec;
       drift.setConfig(driftCorrectionFor(room.syncPolicy));
       joined = true;
       if (!stopped) {
@@ -376,6 +414,9 @@ export function usePlaybackSync(
         setWait(room.wait);
         setWaitTimeoutMs(room.waitTimeoutMs);
         setPlaybackControl(room.playbackControl);
+        setSourceSpec(room.sourceSpec);
+        setSourceSeq(room.sourceSeq);
+        setViewerCapabilities(room.viewerCapabilities);
       }
     };
 
@@ -508,6 +549,24 @@ export function usePlaybackSync(
         setInviteChange(change);
       }
     });
+    hub.on(roomHub.sourceChanged, (change: SourceChange) => {
+      anchorRef.current = change.anchor;
+      seqRef.current = change.seq;
+      sourceSpecRef.current = change.source;
+      if (!stopped) {
+        setSourceSpec(change.source);
+        setSourceSeq(change.sourceSeq);
+        setSourceChange(change);
+        setViewerCapabilities([]);
+        drift.restart(false);
+        void requestMerge(change.source.source === "mediaFile");
+      }
+    });
+    hub.on(roomHub.roomCapabilitiesChanged, (list: ViewerCapabilitySnapshot[]) => {
+      if (!stopped) {
+        setViewerCapabilities(list);
+      }
+    });
     // Mất mạng: video trên máy vẫn chạy theo mốc cũ nên không che; vào lại đi qua Joining.
     hub.onreconnecting(() => {
       joined = false;
@@ -581,6 +640,15 @@ export function usePlaybackSync(
     (policy: SyncPolicy) => hubRef.current?.invoke(roomHub.setSyncPolicy, policy) ?? Promise.resolve(),
     [],
   );
+  const changeSource = useCallback(
+    (request: SetSourceRequest) => hubRef.current?.invoke(roomHub.setSource, request) ?? Promise.resolve(),
+    [],
+  );
+  const reportViewerCapabilities = useCallback(
+    (report: ViewerCapabilityReportRequest) =>
+      hubRef.current?.invoke(roomHub.reportViewerCapabilities, report) ?? Promise.resolve(),
+    [],
+  );
   const forceRun = useCallback(() => hubRef.current?.invoke(roomHub.forceRun) ?? Promise.resolve(), []);
   const withdrawFromWait = useCallback(() => hubRef.current?.invoke(roomHub.withdrawFromWait) ?? Promise.resolve(), []);
   const changeWaitTimeout = useCallback(
@@ -634,6 +702,10 @@ export function usePlaybackSync(
     syncPolicy,
     syncPolicyChange,
     inviteChange,
+    sourceSpec,
+    sourceSeq,
+    sourceChange,
+    viewerCapabilities,
     wait,
     waitTimeoutMs,
     waitTimeoutChange,
@@ -642,6 +714,8 @@ export function usePlaybackSync(
     pause,
     seek,
     changeSyncPolicy,
+    changeSource,
+    reportViewerCapabilities,
     forceRun,
     withdrawFromWait,
     changeWaitTimeout,
@@ -731,4 +805,67 @@ export function useInviteNotice(change: InviteChange | null) {
       void message.info(`${change.changedBy} đã đổi link mời mới. Link cũ không còn hiệu lực.`);
     }
   }, [change, message]);
+}
+
+// Toast cho cả phòng khi Host đổi Source hoặc Delivery Mode giữa chừng (user-journey.md mục 2, 8).
+export function useSourceNotice(change: SourceChange | null) {
+  const { message } = App.useApp();
+  useEffect(() => {
+    if (change) {
+      const sourceLabel = SOURCE_LABELS[change.source.source];
+      const modeLabel = DELIVERY_MODE_LABELS[change.source.deliveryMode];
+      void message.info(
+        `${change.changedBy} đã đổi Source sang ${sourceLabel} (${modeLabel}). Cả phòng đang đi qua Joining.`,
+      );
+    }
+  }, [change, message]);
+}
+
+// Nạp thông tin instance, Skew hiện tại của Room và danh sách library đã phân tích cho dòng "Dự báo cho Room này".
+export function useRoomForecastContext(
+  roomId: string | null,
+  isHost: boolean,
+  sourceSeq: number,
+  viewerCount: number,
+): {
+  overview: InstanceOverview | null;
+  skewSummary: RoomSkewSummary | null;
+  libraryFiles: readonly MediaAnalysis[];
+} {
+  const [overview, setOverview] = useState<InstanceOverview | null>(null);
+  const [skewSummary, setSkewSummary] = useState<RoomSkewSummary | null>(null);
+  const [libraryFiles, setLibraryFiles] = useState<MediaAnalysis[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      const instanceRes = await fetch(api.instance).catch(() => null);
+      if (!cancelled && instanceRes?.ok) {
+        setOverview((await instanceRes.json()) as InstanceOverview);
+      }
+      if (roomId) {
+        const skewRes = await fetch(api.roomSkew(roomId)).catch(() => null);
+        if (!cancelled && skewRes?.ok) {
+          setSkewSummary((await skewRes.json()) as RoomSkewSummary);
+        }
+      }
+      if (isHost) {
+        const session = loadRememberedAdminSession(Date.now());
+        if (session) {
+          const libRes = await fetch(api.libraryFiles, {
+            headers: { [ADMIN_TOKEN_HEADER]: session.token },
+          }).catch(() => null);
+          if (!cancelled && libRes?.ok) {
+            setLibraryFiles((await libRes.json()) as MediaAnalysis[]);
+          }
+        }
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [roomId, isHost, sourceSeq, viewerCount]);
+
+  return { overview, skewSummary, libraryFiles };
 }

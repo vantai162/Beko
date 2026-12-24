@@ -12,6 +12,9 @@ export default defineConfig({
   server: {
     // Lets other devices on the LAN open the dev server as viewers.
     host: true,
+    fs: {
+      allow: [".", "../docs"],
+    },
     proxy: {
       "/api": serverUrl,
       "/hubs": { target: serverUrl, ws: true },

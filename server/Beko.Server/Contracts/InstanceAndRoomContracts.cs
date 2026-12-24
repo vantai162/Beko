@@ -42,6 +42,23 @@ public sealed record EncodeSharingSpec(
     string Reason,
     string Message);
 
+public sealed record SourceMediaSummary(
+    string Path,
+    string FormatName,
+    long DurationMs,
+    FpsVerdict Fps,
+    VideoTrackInfo? Video,
+    IReadOnlyList<AudioTrackInfo> Audio,
+    IReadOnlyList<CostWarning> Warnings);
+
+// Source và Delivery Mode đang chọn cho Room (overview.md, user-journey.md mục 8).
+public sealed record RoomSourceSpec(
+    string Source,
+    string DeliveryMode,
+    string? PlayoutPriority = null,
+    string? Target = null,
+    SourceMediaSummary? Media = null);
+
 public sealed record AdminAuthPolicySpec(
     int MaxFailedAttempts,
     long FailureWindowMs,
@@ -68,7 +85,9 @@ public sealed record InstanceOverview(
     UploadBudgetSpec UploadBudget,
     BudgetDegradeSpec BudgetDegrade,
     AdminAuthPolicySpec AuthPolicy,
-    IReadOnlyList<ActiveRoomSummary> Rooms);
+    IReadOnlyList<ActiveRoomSummary> Rooms,
+    string EncodeBackend = "libx264",
+    bool HasGpu = false);
 
 public sealed record AdminSessionStatus(
     bool Valid,
@@ -85,7 +104,11 @@ public sealed record CreateRoomRequest(
     int? MaxFps,
     double? ReservedUploadMbps,
     long? WaitTimeoutMs = null,
-    string? PlaybackControl = null);
+    string? PlaybackControl = null,
+    string? Source = null,
+    string? DeliveryMode = null,
+    string? PlayoutPriority = null,
+    string? SourceTarget = null);
 
 public sealed record RoomInfo(
     string RoomId,
@@ -98,7 +121,8 @@ public sealed record RoomInfo(
     int UsedEncodeSlots,
     long CreatedAtMs,
     long WaitTimeoutMs,
-    string PlaybackControl = PlaybackControls.Everyone);
+    string PlaybackControl = PlaybackControls.Everyone,
+    RoomSourceSpec? SourceSpec = null);
 
 public sealed record AdminSessionTicket(
     string Token,

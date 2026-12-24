@@ -49,6 +49,7 @@ public sealed class InstanceCoordinatorService
         public int UsedEncodeSlots { get; set; }
         public long WaitTimeoutMs { get; init; }
         public string PlaybackControl { get; init; } = PlaybackControls.Everyone;
+        public required RoomSourceSpec SourceSpec { get; set; }
         public double TotalCommittedUploadMbps => Math.Max(ReservedUploadMbps, AllocatedStreamUploadMbps);
     }
 
@@ -127,7 +128,9 @@ public sealed class InstanceCoordinatorService
                     InstanceDefaults.AdminMaxFailedAttempts,
                     InstanceDefaults.AdminFailureWindowMs,
                     InstanceDefaults.AdminLockoutDurationMs),
-                Rooms: summaries);
+                Rooms: summaries,
+                EncodeBackend: _encodeBackend,
+                HasGpu: _encodeBackend != "libx264");
         }
     }
 
@@ -176,7 +179,11 @@ public sealed class InstanceCoordinatorService
         return new AdminSessionStatus(false, null, "Quyền admin đã lưu không hợp lệ hoặc đã hết hạn.");
     }
 
-    public CreateRoomOperationResult CreateRoom(string callerKey, CreateRoomRequest request, string? adminTokenFromHeader)
+    public CreateRoomOperationResult CreateRoom(
+        string callerKey,
+        CreateRoomRequest request,
+        string? adminTokenFromHeader,
+        SourceMediaSummary? mediaSummary = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrEmpty(_configuredAdminPassword))
@@ -263,6 +270,22 @@ public sealed class InstanceCoordinatorService
                         "Playback Control chỉ chấp nhận everyone hoặc hostOnly."));
             }
 
+            var sourceResolution = RoomSourcePolicy.ResolveSelection(
+                request.Source,
+                request.DeliveryMode,
+                request.PlayoutPriority,
+                request.SourceTarget,
+                mediaSummary);
+            if (!sourceResolution.Succeeded || sourceResolution.Spec is null)
+            {
+                return new CreateRoomOperationResult(
+                    StatusCodes.Status400BadRequest,
+                    null,
+                    new ApiErrorResponse(
+                        sourceResolution.ErrorCode ?? "invalid_source",
+                        sourceResolution.ErrorMessage ?? "Lựa chọn Source / Delivery Mode không hợp lệ."));
+            }
+
             var usage = ComputeUsageLocked();
             var admission = InstanceQualityPolicy.CanCreateRoom(
                 effectiveCeiling,
@@ -306,6 +329,7 @@ public sealed class InstanceCoordinatorService
                 ReservedUploadMbps = ceilingResult.RoomCeiling.ReservedUploadMbps,
                 WaitTimeoutMs = waitTimeoutMs,
                 PlaybackControl = playbackControl,
+                SourceSpec = sourceResolution.Spec,
             };
             _rooms.Add(roomState);
 
@@ -484,6 +508,22 @@ public sealed class InstanceCoordinatorService
             return nextCode;
         }
     }
+
+    public bool UpdateRoomSource(string roomId, RoomSourceSpec sourceSpec)
+    {
+        ArgumentNullException.ThrowIfNull(sourceSpec);
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (room is null)
+            {
+                return false;
+            }
+
+            room.SourceSpec = sourceSpec;
+            return true;
+        }
+    }
     private double EffectiveUploadMbpsLocked() =>
         UploadBudgetPolicy.ResolveEffectiveUploadMbps(
             _instanceCeiling.TotalUploadMbps,
@@ -522,7 +562,8 @@ public sealed class InstanceCoordinatorService
             state.UsedEncodeSlots,
             state.CreatedAtMs,
             state.WaitTimeoutMs,
-            state.PlaybackControl);
+            state.PlaybackControl,
+            state.SourceSpec);
 
     private static string CreateRandomToken(int byteCount) =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(byteCount))

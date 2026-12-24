@@ -382,3 +382,104 @@ export function lookupScenarioSelection(
     matrixEntry: invalidEntry,
   };
 }
+
+export type ProsConsRow = {
+  key: Exclude<ScenarioFieldKey, "limits"> | "roomForecast";
+  label: string;
+  value: string;
+};
+
+export type ScenarioCardView = {
+  cardId: string;
+  spoilCeilingNote: string;
+  spoilCeilingP99Ms: number;
+  isSlo: boolean;
+  rows: readonly ProsConsRow[];
+  limits: string;
+};
+
+// Lấy lý do Delivery Mode cố định trực tiếp từ bảng ma trận của docs/scenarios.md (thao tác bị khoá kèm lý do).
+export function sourceFixedDeliveryReason(
+  catalog: ScenariosCatalog,
+  source: ScenarioSource,
+): { fixedMode: ScenarioDeliveryMode; reason: string } | null {
+  if (source === "Media File") {
+    return null;
+  }
+  const invalidEntry = catalog.matrix.find((row) => row.status === "Không có nghĩa" && row.source === source);
+  if (!invalidEntry) {
+    return null;
+  }
+  const fixedMode: ScenarioDeliveryMode =
+    invalidEntry.deliveryMode === "Server Stream" ? "Client Playback" : "Server Stream";
+  return { fixedMode, reason: invalidEntry.summary };
+}
+
+export type ForecastGuidance = {
+  intro: string;
+  bullets: readonly string[];
+};
+
+export function parseForecastGuidance(markdown: string): ForecastGuidance {
+  const lines = markdown.split(/\r?\n/);
+  const startIdx = lines.findIndex((line) => line.trim().startsWith("## Dự báo cho Room đang tạo"));
+  if (startIdx < 0) {
+    return { intro: "", bullets: [] };
+  }
+  let intro = "";
+  const bullets: string[] = [];
+  for (let i = startIdx + 1; i < lines.length; i += 1) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith("## ")) break;
+    if (!trimmed) continue;
+    if (trimmed.startsWith("- ")) {
+      bullets.push(trimmed.slice(2).trim());
+    } else if (!intro) {
+      intro = trimmed;
+    }
+  }
+  return { intro, bullets };
+}
+
+// Dựng đủ 8 dòng cho thẻ pros/cons (#35, quality.md mục 31): 7 dòng đầu + Dự báo cho Room này (lấy từ docs/scenarios.md).
+export function buildProsConsView(
+  catalog: ScenariosCatalog,
+  query: {
+    source: ScenarioSource;
+    deliveryMode: ScenarioDeliveryMode;
+    playoutPriority?: "Synchronized" | "Interactive";
+  },
+  roomForecast: string,
+): ScenarioCardView | null {
+  const lookup = lookupScenarioSelection(catalog, query);
+  if (lookup.kind !== "valid") {
+    return null;
+  }
+  const orderedKeys: ReadonlyArray<Exclude<ScenarioFieldKey, "limits">> = [
+    "skew",
+    "latency",
+    "originalPreservation",
+    "serverAndUploadLoad",
+    "viewerRequirements",
+    "seekAndJoinSpeed",
+    "perViewerCustomization",
+  ];
+  const rows: ProsConsRow[] = orderedKeys.map((key) => {
+    const label = catalog.fieldOrder.find((f) => f.key === key)?.label ?? key;
+    return { key, label, value: lookup.card.fields[key] };
+  });
+  rows.push({
+    key: "roomForecast",
+    label: "Dự báo cho Room này",
+    value: roomForecast,
+  });
+
+  return {
+    cardId: lookup.card.id,
+    spoilCeilingNote: catalog.spoilCeiling.note,
+    spoilCeilingP99Ms: catalog.spoilCeiling.p99Ms,
+    isSlo: catalog.spoilCeiling.isSlo,
+    rows,
+    limits: lookup.card.fields.limits,
+  };
+}

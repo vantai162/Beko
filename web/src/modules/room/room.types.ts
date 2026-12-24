@@ -1,4 +1,13 @@
-import type { AdminSessionTicket, ApiErrorResponse, CreateRoomResponse, InstanceOverview } from "~/lib/contracts";
+import type {
+  AdminSessionTicket,
+  ApiErrorResponse,
+  CreateRoomResponse,
+  DeliveryMode,
+  InstanceOverview,
+  PlayoutPriority,
+  SourceKind,
+} from "~/lib/contracts";
+import type { MediaAnalysis } from "~/modules/library/library.types";
 
 export type CreateRoomFormInput = {
   adminPassword: string;
@@ -9,12 +18,17 @@ export type CreateRoomFormInput = {
   maxFps: number;
   reservedUploadMbps: number;
   waitTimeoutMs: number;
+  source: SourceKind;
+  deliveryMode: DeliveryMode;
+  playoutPriority: PlayoutPriority | null;
+  sourceTarget: string;
 };
 
 export type RoomLobbyState = {
   overview: InstanceOverview | null;
   loadingOverview: boolean;
   overviewError: string | null;
+  libraryFiles: readonly MediaAnalysis[];
   rememberedAdmin: AdminSessionTicket | null;
   initialHostDisplayName: string;
   creating: boolean;

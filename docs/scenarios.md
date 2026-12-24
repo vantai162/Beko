@@ -169,6 +169,7 @@ Khi `Host` tạo `Room` và chọn `Source` / `Delivery Mode` ([`docs/product/qu
 - Kết quả `Media Analysis` của `Media File` (fps thật, HDR/Dolby Vision, các track âm thanh và cảnh báo file nặng).
 - Dự báo tương thích từng `Viewer` đang ở trong phòng qua `mediaCapabilities.decodingInfo` (ví dụ: _"Client Playback: 4/4 Viewer phát Original"_ hoặc _"Lan cần mã hoá lại âm thanh FLAC 5.1 vì Chrome không hỗ trợ AC-3"_).
 - Tình trạng phần cứng & băng thông của instance hiện tại (GPU sẵn có hay chỉ CPU, tải mã hoá hiện tại và upload so với ngân sách instance — hoặc lý do khoá lựa chọn khi không đáp ứng).
+- Những đại lượng chưa có số đo thực tế (Skew của Room, băng thông upload nếu chưa đo bằng `upload-probe.mjs`) hiển thị **`chưa đo`**. Khi `Host` đổi `Source` hoặc `Delivery Mode` giữa chừng, cả phòng nhận thông báo kèm tên người đổi và đi qua `Joining` để nạp lại theo `Source` mới.
 
 ## Nguồn
 

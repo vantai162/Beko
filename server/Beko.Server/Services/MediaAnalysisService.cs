@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Beko.Server.Clients;
 using Beko.Server.Contracts;
+using Beko.Server.Domain;
 using Beko.Server.Repositories;
 
 namespace Beko.Server.Services;
@@ -154,6 +155,39 @@ public sealed class MediaAnalysisService(
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
             .ToArray();
+    }
+
+    // Mọi Media Analysis mới nhất đã lưu trong library để Host chọn làm Source khi tạo/đổi trong Room (#35).
+    public async Task<IReadOnlyList<MediaAnalysis>> ListLibraryFilesAsync(CancellationToken ct)
+    {
+        var rows = await repository.ListAllPathsAsync(ct);
+        var byPath = new Dictionary<string, MediaAnalysis>(StringComparer.Ordinal);
+        foreach (var row in rows)
+        {
+            if (JsonSerializer.Deserialize<MediaAnalysis>(row.ResultJson, Json) is not { } item)
+            {
+                continue;
+            }
+
+            if (!byPath.TryGetValue(item.Path, out var existing) || item.AnalyzedAtMs > existing.AnalyzedAtMs)
+            {
+                byPath[item.Path] = item;
+            }
+        }
+
+        return byPath.Values.OrderBy(a => a.Path, StringComparer.Ordinal).ToArray();
+    }
+
+    // Tra nhanh bản tóm tắt Media Analysis mới nhất từ beko.db khi Host chọn một Media File từ library (#35).
+    public async Task<SourceMediaSummary?> FindLatestSummaryAsync(string? path, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        var list = await ListAsync(path.Trim(), ct);
+        return RoomSourcePolicy.SummaryFromAnalysis(list.Count > 0 ? list[0] : null);
     }
 
     // Khoá nhận ra "file không đổi": đường dẫn + kích thước + mtime, cùng ba thứ media server dùng.
