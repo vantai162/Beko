@@ -2,6 +2,7 @@ import { App, Button, Card, Flex, Space, Typography } from "antd";
 import { useState } from "react";
 
 import { buildInviteUrl } from "~/lib/adminAuth";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
 
 type InviteLinkCardProps = {
@@ -71,6 +72,7 @@ export function InviteLinkCard({ inviteCode, isHost, inviteRotatedForRoom, onRot
             >
               Đổi link mời
             </Button>
+            {rotating && <LoadingStageNote stage="inviteRotating" />}
             {!isHost && (
               <Typography.Text type="secondary" data-testid="rotate-invite-locked-reason">
                 Bị khoá: chỉ Host đổi được link mời.

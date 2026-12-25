@@ -49,6 +49,12 @@ export const roomHub = {
   playoutPriorityChanged: "PlayoutPriorityChanged",
   setQualityCeiling: "SetQualityCeiling",
   qualityCeilingChanged: "QualityCeilingChanged",
+  transferHost: "TransferHost",
+  hostChanged: "HostChanged",
+  requestBreak: "RequestBreak",
+  reportSkip: "ReportSkip",
+  reportServerDegrade: "ReportServerDegrade",
+  roomNotice: "RoomNotice",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -232,6 +238,24 @@ export type RoomWait = {
 };
 
 export type WaitTimeoutChange = { timeoutMs: number; changedBy: string };
+
+export type HostChange = {
+  newHostViewerId: string;
+  newHostDisplayName: string;
+  changedBy: string;
+  reason: string;
+};
+
+export type RoomNoticeKind = "viewerJoined" | "viewerLeft" | "viewerSkipped" | "serverDegraded" | "breakRequested";
+
+export type RoomNotice = {
+  kind: RoomNoticeKind;
+  actorName: string;
+  targetName: string | null;
+  detail: string | null;
+  atServerMs: number;
+  isMajor: boolean;
+};
 
 // Sync Policy của Room (CONTEXT.md). Free không chống spoil: chỉ để đo đối chứng (sync-policy.md mục 3).
 export type SyncPolicy = "waitForAll" | "degradeThenSkip" | "free";

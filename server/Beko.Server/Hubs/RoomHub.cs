@@ -19,6 +19,15 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback, Me
                        ?? throw new HubException("room_not_found");
         await Groups.AddToGroupAsync(Context.ConnectionId, snapshot.RoomId);
         await BroadcastViewers(snapshot.RoomId);
+        await Clients.Group(snapshot.RoomId).SendAsync(
+            RoomHubEvents.RoomNotice,
+            new RoomNotice(
+                RoomNoticeKinds.ViewerJoined,
+                snapshot.DisplayName,
+                null,
+                snapshot.Rejoined ? "rejoined" : null,
+                clock.GetUtcNow().ToUnixTimeMilliseconds(),
+                IsMajor: false));
         if (snapshot.Rejoined && snapshot.Wait.Active && snapshot.Wait.Waiting.Any(w => w.ViewerId == snapshot.ViewerId))
         {
             await Broadcast(new RoomUpdate(snapshot.RoomId, null, snapshot.Wait));
@@ -208,6 +217,33 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback, Me
         }
     }
 
+    public async Task TransferHost(string targetViewerId)
+    {
+        var outcome = playback.TransferHost(Context.ConnectionId, targetViewerId);
+        switch (outcome.Result)
+        {
+            case TransferHostResult.NotHost:
+                throw new HubException("not_host");
+            case TransferHostResult.AlreadyHost:
+                throw new HubException("already_host");
+            case TransferHostResult.TargetNotFound:
+                throw new HubException("target_viewer_not_found");
+            case TransferHostResult.Transferred:
+                await BroadcastViewers(outcome.RoomId!);
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.HostChanged, outcome.Change);
+                break;
+        }
+    }
+
+    public async Task RequestBreak(string? note = null) =>
+        await BroadcastNotice(playback.CreateNotice(Context.ConnectionId, RoomNoticeKinds.BreakRequested, note, isMajor: true));
+
+    public async Task ReportSkip(string? detail = null) =>
+        await BroadcastNotice(playback.CreateNotice(Context.ConnectionId, RoomNoticeKinds.ViewerSkipped, detail, isMajor: false));
+
+    public async Task ReportServerDegrade(string? detail = null) =>
+        await BroadcastNotice(playback.CreateNotice(Context.ConnectionId, RoomNoticeKinds.ServerDegraded, detail, isMajor: true));
+
     public Task Play() => BroadcastPlayback(playback.Play(Context.ConnectionId));
 
     public Task Pause() => BroadcastPlayback(playback.Pause(Context.ConnectionId));
@@ -219,11 +255,29 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback, Me
         if (playback.Leave(Context.ConnectionId) is { } outcome)
         {
             await BroadcastViewers(outcome.RoomId);
+            if (!string.IsNullOrWhiteSpace(outcome.DisplayName))
+            {
+                await BroadcastNotice(new RoomNoticeOutcome(
+                    outcome.RoomId,
+                    new RoomNotice(
+                        RoomNoticeKinds.ViewerLeft,
+                        outcome.DisplayName,
+                        null,
+                        null,
+                        clock.GetUtcNow().ToUnixTimeMilliseconds(),
+                        IsMajor: false)));
+            }
+
             await Broadcast(outcome.Update);
         }
 
         await base.OnDisconnectedAsync(exception);
     }
+
+    private Task BroadcastNotice(RoomNoticeOutcome? outcome) =>
+        outcome is null
+            ? Task.CompletedTask
+            : Clients.Group(outcome.RoomId).SendAsync(RoomHubEvents.RoomNotice, outcome.Notice);
 
     private Task BroadcastViewers(string roomId) =>
         Clients.Group(roomId).SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(roomId));

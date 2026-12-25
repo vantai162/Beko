@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Flex, Form, Input, Layout, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Input, Layout, Tag, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
@@ -11,6 +11,7 @@ import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
 import { InviteLinkCard } from "~/modules/playback/components/InviteLinkCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
+import { RoomNoticeBar } from "~/modules/playback/components/RoomNoticeBar";
 import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard";
 import { RoomSourceCard } from "~/modules/playback/components/RoomSourceCard";
 import { RoomViewersCard } from "~/modules/playback/components/RoomViewersCard";
@@ -18,20 +19,15 @@ import { ViewerCapabilityCard } from "~/modules/playback/components/ViewerCapabi
 import { WaitBanner } from "~/modules/playback/components/WaitBanner";
 import {
   useDeviceBaselineProbe,
-  useInviteNotice,
-  usePlaybackControlNotice,
   usePlaybackSync,
-  usePlayoutPriorityNotice,
-  useQualityCeilingNotice,
   useRoomForecastContext,
   useRoomInviteLookup,
-  useSourceNotice,
-  useSyncPolicyNotice,
+  useRoomNoticeToast,
   useWaitCountdown,
-  useWaitNotices,
 } from "~/modules/playback/playback.hooks";
 import { formatQualityCeilingSummary } from "~/lib/roomSettings";
 import { useViewerCapabilities } from "~/modules/player/player.hooks";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
 export function RoomPlaybackPage() {
   const { inviteCode: routeInviteCode = "" } = useParams();
@@ -145,11 +141,14 @@ export function RoomPlaybackPage() {
     trackCapabilities.tracks,
   ]);
 
+  const lastServerDegradeKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (sync.connection.kind !== "joined" || trackCapabilities.pending) {
       return;
     }
     const awayPrefs = loadAwayPreferences();
+    const budgetDegraded = forecastCtx.overview?.budgetDegrade.degrade ?? false;
+    const budgetMessage = budgetDegraded ? (forecastCtx.overview?.budgetDegrade.message ?? null) : null;
     const report = buildViewerQualityReport({
       sourceSpec: sync.sourceSpec,
       hasLocalFile: activeLocalMedia !== null,
@@ -158,11 +157,19 @@ export function RoomPlaybackPage() {
       isAway: sync.isAway,
       awayFeatureEnabled: awayPrefs.featureEnabled,
       awayMode: awayPrefs.mode,
-      serverBudgetMessage: forecastCtx.overview?.budgetDegrade.degrade
-        ? forecastCtx.overview.budgetDegrade.message
-        : null,
+      serverBudgetMessage: budgetMessage,
     });
     sync.reportVariant(report.variantId, report.reason, report.degradedFrom, report.detail);
+
+    if (budgetDegraded && report.reason === "degrade" && budgetMessage) {
+      const serverDegradeKey = `${sync.sourceSeq}|${budgetMessage}`;
+      if (lastServerDegradeKeyRef.current !== serverDegradeKey) {
+        lastServerDegradeKeyRef.current = serverDegradeKey;
+        void sync.reportServerDegrade(budgetMessage).catch(() => {
+          lastServerDegradeKeyRef.current = null;
+        });
+      }
+    }
   }, [
     activeLocalMedia,
     activeVideoDims,
@@ -177,13 +184,7 @@ export function RoomPlaybackPage() {
     trackCapabilities.tracks,
   ]);
 
-  useSyncPolicyNotice(sync.syncPolicyChange);
-  useInviteNotice(sync.inviteChange);
-  useSourceNotice(sync.sourceChange);
-  usePlaybackControlNotice(sync.playbackControlChange);
-  usePlayoutPriorityNotice(sync.playoutPriorityChange);
-  useQualityCeilingNotice(sync.qualityCeilingChange);
-  useWaitNotices(sync.wait, sync.waitTimeoutChange, selfViewerId, sync.viewers);
+  useRoomNoticeToast(sync.latestNotice, sync.wait, selfViewerId);
   const secondsLeft = useWaitCountdown(sync.wait, sync.serverNowMs);
 
   const onPickFile = (event: ChangeEvent<HTMLInputElement>) => {
@@ -218,11 +219,8 @@ export function RoomPlaybackPage() {
   if (inviteLookup.kind === "checking") {
     return (
       <Layout.Content style={{ padding: 24, maxWidth: 640, margin: "0 auto", width: "100%" }}>
-        <Card size="small">
-          <Flex align="center" gap="small">
-            <Spin size="small" />
-            <Typography.Text>Đang kiểm tra link mời Room…</Typography.Text>
-          </Flex>
+        <Card size="small" title="Kiểm tra Room">
+          <LoadingStageNote stage="inviteLookup" />
         </Card>
       </Layout.Content>
     );
@@ -280,9 +278,7 @@ export function RoomPlaybackPage() {
                 />
               </Form.Item>
               {baselineProbe.kind === "probing" ? (
-                <Typography.Text type="secondary" data-testid="capability-probing-text">
-                  Đang dò khả năng phát của trình duyệt trước khi phát (#61)…
-                </Typography.Text>
+                <LoadingStageNote stage="deviceBaselineProbe" data-testid="capability-probing-text" />
               ) : (
                 <Typography.Text type="secondary" style={tabularNums} data-testid="capability-summary-preview">
                   Đã dò thiết bị: {baselineProbe.summary}
@@ -337,10 +333,8 @@ export function RoomPlaybackPage() {
         {baselineProbe.kind === "probing" ? (
           <Alert
             type="info"
-            showIcon
-            icon={<Spin size="small" />}
             data-testid="capability-probing-alert"
-            title="Đang dò khả năng giải mã của máy bạn trước khi phát (#61)…"
+            title={<LoadingStageNote stage="deviceBaselineProbe" />}
           />
         ) : (
           <Alert
@@ -368,6 +362,14 @@ export function RoomPlaybackPage() {
           isHost={isHost}
           inviteRotatedForRoom={sync.inviteChange !== null}
           onRotateInvite={handleRotateInvite}
+        />
+
+        <RoomNoticeBar
+          latestNotice={sync.latestNotice}
+          notices={sync.notices}
+          disabled={!joined}
+          disabledReason={!joined ? "Chưa vào Room" : null}
+          onRequestBreak={sync.requestBreak}
         />
 
         <RoomSourceCard
@@ -444,7 +446,12 @@ export function RoomPlaybackPage() {
           </Flex>
         </Card>
         <ViewerCapabilityCard model={trackCapabilities} />
-        <RoomViewersCard viewers={sync.viewers} selfViewerId={selfViewerId} />
+        <RoomViewersCard
+          viewers={sync.viewers}
+          selfViewerId={selfViewerId}
+          selfIsHost={isHost}
+          onTransferHost={sync.transferHost}
+        />
         <RoomSettingsCard
           syncPolicy={sync.syncPolicy}
           waitTimeoutMs={sync.waitTimeoutMs}

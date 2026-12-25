@@ -1,9 +1,10 @@
-import { Alert, Button, Card, Empty, Flex, Input, List, Space, Spin, Typography } from "antd";
+import { Alert, Button, Card, Empty, Flex, Input, List, Space, Typography } from "antd";
 import { useState } from "react";
 
 import { useAnalyzeAddedFiles, useMediaAnalysis } from "~/modules/library/library.hooks";
 import { MediaAnalysisSummary } from "~/modules/library/components/MediaAnalysisSummary";
 import { PreEncodeCard } from "~/modules/library/components/PreEncodeCard";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 
 // Library Media File: mỗi file một dòng kèm kết quả Media Analysis và cảnh báo chi phí hiện cạnh file
 // (quality.md mục 13). Đường dẫn là đường dẫn trong thư mục media của instance (BEKO_MEDIA_ROOT).
@@ -50,9 +51,7 @@ export function LibraryPage() {
               <List.Item key={path}>
                 <Card size="small" style={{ width: "100%" }} title={path}>
                   {!state || state.analyzing ? (
-                    <Spin tip="Đang phân tích file…">
-                      <div style={{ minHeight: 40 }} />
-                    </Spin>
+                    <LoadingStageNote stage="libraryAnalysis" />
                   ) : state.error ? (
                     <Alert
                       type="error"

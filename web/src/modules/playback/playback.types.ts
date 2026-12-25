@@ -22,6 +22,7 @@ import type {
   ViewerCapabilitySnapshot,
   WaitTimeoutChange,
 } from "~/lib/contracts";
+import type { FormattedRoomNotice } from "~/lib/roomNotices";
 import type { JoinPhase } from "~/lib/sync/joining";
 import type { SyncZone } from "~/lib/sync/zones";
 
@@ -77,6 +78,8 @@ export type PlaybackSync = {
   playoutPriorityChange: PlayoutPriorityChange | null;
   qualityCeiling: RoomQualityCeiling;
   qualityCeilingChange: QualityCeilingChange | null;
+  latestNotice: FormattedRoomNotice | null;
+  notices: readonly FormattedRoomNotice[];
   play: () => void;
   pause: () => void;
   seek: (positionMs: number) => void;
@@ -85,6 +88,9 @@ export type PlaybackSync = {
   changePlayoutPriority: (priority: PlayoutPriority) => Promise<void>;
   changeQualityCeiling: (request: SetQualityCeilingRequest) => Promise<void>;
   changeSource: (request: SetSourceRequest) => Promise<void>;
+  transferHost: (targetViewerId: string) => Promise<void>;
+  requestBreak: (note?: string) => Promise<void>;
+  reportServerDegrade: (detail?: string) => Promise<void>;
   reportViewerCapabilities: (report: ViewerCapabilityReportRequest) => Promise<void>;
   reportVariant: (
     variantId: string,

@@ -3,6 +3,7 @@ import { Alert, Button, Card, Descriptions, Flex, Space, Table, Tag, Typography 
 import { usePreEncode } from "~/modules/library/library.hooks";
 import type { PreEncodeJobSpec } from "~/modules/library/library.types";
 import { formatPreEncodeSize, formatPreEncodeTime } from "~/lib/preEncode";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
 
 export type PreEncodeCardProps = {
@@ -34,6 +35,7 @@ export function PreEncodeCard({ path }: PreEncodeCardProps) {
       data-testid="pre-encode-card"
     >
       <Flex vertical gap="small">
+        {loading && <LoadingStageNote stage={status ? "preEncodeSubmitting" : "preEncodeStatus"} />}
         {consequence && <Typography.Text type="secondary">{consequence}</Typography.Text>}
 
         {!canPreEncode && (
