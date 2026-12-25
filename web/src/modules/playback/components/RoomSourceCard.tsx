@@ -160,6 +160,7 @@ export function RoomSourceCard({
           lockedReason={!isHost ? "Chỉ Host đổi được Source và Delivery Mode của Room." : null}
           libraryFiles={libraryFiles}
           roomForecast={roomForecast}
+          showPlayoutPriority={draft.source !== roomSource.source}
           onChange={setDraft}
         />
 

@@ -43,6 +43,12 @@ export const roomHub = {
   sourceChanged: "SourceChanged",
   reportViewerCapabilities: "ReportViewerCapabilities",
   roomCapabilitiesChanged: "RoomCapabilitiesChanged",
+  setPlaybackControl: "SetPlaybackControl",
+  playbackControlChanged: "PlaybackControlChanged",
+  setPlayoutPriority: "SetPlayoutPriority",
+  playoutPriorityChanged: "PlayoutPriorityChanged",
+  setQualityCeiling: "SetQualityCeiling",
+  qualityCeilingChanged: "QualityCeilingChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -164,6 +170,27 @@ export type ViewerCapabilitySnapshot = {
   displayHdr: boolean | null;
 };
 
+export type SetQualityCeilingRequest = {
+  maxHeight: number | null;
+  maxFps: number | null;
+  reservedUploadMbps: number | null;
+};
+
+export type PlaybackControlChange = {
+  playbackControl: PlaybackControl;
+  changedBy: string;
+};
+
+export type PlayoutPriorityChange = {
+  playoutPriority: PlayoutPriority;
+  changedBy: string;
+};
+
+export type QualityCeilingChange = {
+  ceiling: RoomQualityCeiling;
+  changedBy: string;
+};
+
 // JoinRoom(inviteCode, displayName, viewerToken). viewerToken: danh tính của trình duyệt, gửi lại khi vào lại để giữ tên và
 // vai trò (sync-policy.md mục 16); rejoined: Viewer này đã ở trong Room trước đó, không phải người mới.
 export type RoomSnapshot = {
@@ -183,6 +210,7 @@ export type RoomSnapshot = {
   sourceSpec: RoomSourceSpec;
   sourceSeq: number;
   viewerCapabilities: ViewerCapabilitySnapshot[];
+  ceiling: RoomQualityCeiling;
 };
 
 // Playback Control (CONTEXT.md); chọn được ở #37, tới lúc đó luôn everyone.
@@ -346,6 +374,7 @@ export type CreateRoomRequest = {
   deliveryMode?: DeliveryMode | null;
   playoutPriority?: PlayoutPriority | null;
   sourceTarget?: string | null;
+  syncPolicy?: SyncPolicy | null;
 };
 
 export type RoomInfo = {
@@ -361,6 +390,7 @@ export type RoomInfo = {
   waitTimeoutMs: number;
   playbackControl?: PlaybackControl;
   sourceSpec?: RoomSourceSpec | null;
+  syncPolicy?: SyncPolicy;
 };
 
 export type AdminSessionTicket = {

@@ -2,11 +2,17 @@ import type {
   InviteChange,
   PlaybackCommandKind,
   PlaybackControl,
+  PlaybackControlChange,
+  PlayoutPriority,
+  PlayoutPriorityChange,
+  QualityCeilingChange,
   RoomInfo,
+  RoomQualityCeiling,
   RoomSnapshot,
   RoomSourceSpec,
   RoomViewer,
   RoomWait,
+  SetQualityCeilingRequest,
   SetSourceRequest,
   SourceChange,
   SyncPolicy,
@@ -65,10 +71,17 @@ export type PlaybackSync = {
   waitTimeoutMs: number;
   waitTimeoutChange: WaitTimeoutChange | null;
   playbackControl: PlaybackControl;
+  playbackControlChange: PlaybackControlChange | null;
+  playoutPriorityChange: PlayoutPriorityChange | null;
+  qualityCeiling: RoomQualityCeiling;
+  qualityCeilingChange: QualityCeilingChange | null;
   play: () => void;
   pause: () => void;
   seek: (positionMs: number) => void;
   changeSyncPolicy: (policy: SyncPolicy) => Promise<void>;
+  changePlaybackControl: (control: PlaybackControl) => Promise<void>;
+  changePlayoutPriority: (priority: PlayoutPriority) => Promise<void>;
+  changeQualityCeiling: (request: SetQualityCeilingRequest) => Promise<void>;
   changeSource: (request: SetSourceRequest) => Promise<void>;
   reportViewerCapabilities: (report: ViewerCapabilityReportRequest) => Promise<void>;
   forceRun: () => Promise<void>;

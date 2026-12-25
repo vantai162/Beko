@@ -64,6 +64,17 @@ public sealed record SetSourceRequest(
     string? PlayoutPriority = null,
     string? Target = null);
 
+public sealed record SetQualityCeilingRequest(
+    int? MaxHeight,
+    int? MaxFps,
+    double? ReservedUploadMbps);
+
+public sealed record PlaybackControlChange(string PlaybackControl, string ChangedBy);
+
+public sealed record PlayoutPriorityChange(string PlayoutPriority, string ChangedBy);
+
+public sealed record QualityCeilingChange(RoomQualityCeiling Ceiling, string ChangedBy);
+
 // Thông báo cả Room khi Host đổi Source/Delivery Mode giữa chừng (user-journey.md mục 2, 8).
 public sealed record SourceChange(
     RoomSourceSpec Source,
@@ -110,7 +121,8 @@ public sealed record RoomSnapshot(
     RoomWait Wait,
     RoomSourceSpec SourceSpec,
     int SourceSeq,
-    IReadOnlyList<ViewerCapabilitySnapshot> ViewerCapabilities);
+    IReadOnlyList<ViewerCapabilitySnapshot> ViewerCapabilities,
+    RoomQualityCeiling Ceiling);
 
 // Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
 public static class SyncPolicies
@@ -150,6 +162,12 @@ public static class RoomHubEvents
     public const string SourceChanged = "SourceChanged";
 
     public const string RoomCapabilitiesChanged = "RoomCapabilitiesChanged";
+
+    public const string PlaybackControlChanged = "PlaybackControlChanged";
+
+    public const string PlayoutPriorityChanged = "PlayoutPriorityChanged";
+
+    public const string QualityCeilingChanged = "QualityCeilingChanged";
 }
 
 // Trạng thái của một Viewer cho cả phòng thấy (sync-policy.md mục 18). State: inSync, correcting, lagging, joining, away.

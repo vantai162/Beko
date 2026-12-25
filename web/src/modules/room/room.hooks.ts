@@ -203,10 +203,12 @@ export function useRoomLobby(now: () => number = Date.now): {
         maxFps: input.maxFps,
         reservedUploadMbps: input.reservedUploadMbps,
         waitTimeoutMs: input.waitTimeoutMs,
+        playbackControl: input.playbackControl,
         source: input.source,
         deliveryMode: input.deliveryMode,
         playoutPriority: input.playoutPriority,
         sourceTarget: input.sourceTarget.trim() || null,
+        syncPolicy: input.syncPolicy,
       };
 
       try {

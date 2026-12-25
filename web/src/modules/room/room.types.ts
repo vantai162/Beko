@@ -4,8 +4,10 @@ import type {
   CreateRoomResponse,
   DeliveryMode,
   InstanceOverview,
+  PlaybackControl,
   PlayoutPriority,
   SourceKind,
+  SyncPolicy,
 } from "~/lib/contracts";
 import type { MediaAnalysis } from "~/modules/library/library.types";
 
@@ -18,6 +20,8 @@ export type CreateRoomFormInput = {
   maxFps: number;
   reservedUploadMbps: number;
   waitTimeoutMs: number;
+  playbackControl: PlaybackControl;
+  syncPolicy: SyncPolicy;
   source: SourceKind;
   deliveryMode: DeliveryMode;
   playoutPriority: PlayoutPriority | null;

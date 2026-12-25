@@ -398,5 +398,54 @@ public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture
         Assert.Equal(SourceKinds.VirtualBrowser, vbRoom!.Room.SourceSpec!.Source);
         Assert.Equal(DeliveryModes.ServerStream, vbRoom.Room.SourceSpec.DeliveryMode);
         Assert.Equal(PlayoutPriorities.Interactive, vbRoom.Room.SourceSpec.PlayoutPriority);
+        Assert.Equal(SyncPolicies.DegradeThenSkip, vbRoom.Room.SyncPolicy);
+
+        // Có thể đặt Sync Policy (gồm Free) và Playback Control lúc tạo Room; nhưng Interactive không cho chọn Wait for All.
+        using var interactiveWaitErrReq = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/rooms", UriKind.Relative));
+        interactiveWaitErrReq.Headers.Add(InstanceController.AdminTokenHeaderName, createdMedia.AdminSession.Token);
+        interactiveWaitErrReq.Content = JsonContent.Create(new CreateRoomRequest(
+            null,
+            "Phòng Interactive Lỗi",
+            "Minh",
+            null,
+            false,
+            null,
+            null,
+            null,
+            null,
+            PlaybackControls.HostOnly,
+            SourceKinds.HostScreen,
+            null,
+            PlayoutPriorities.Interactive,
+            null,
+            SyncPolicies.WaitForAll));
+        var interactiveWaitErrRes = await client.SendAsync(interactiveWaitErrReq, ct);
+        Assert.Equal(HttpStatusCode.BadRequest, interactiveWaitErrRes.StatusCode);
+        Assert.Equal("wait_for_all_locked_interactive", (await interactiveWaitErrRes.Content.ReadFromJsonAsync<ApiErrorResponse>(ct))!.Code);
+
+        using var customFreeReq = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/rooms", UriKind.Relative));
+        customFreeReq.Headers.Add(InstanceController.AdminTokenHeaderName, createdMedia.AdminSession.Token);
+        customFreeReq.Content = JsonContent.Create(new CreateRoomRequest(
+            null,
+            "Phòng Đối Chứng",
+            "Minh",
+            null,
+            false,
+            720,
+            30,
+            10,
+            null,
+            PlaybackControls.HostOnly,
+            SourceKinds.MediaFile,
+            DeliveryModes.ClientPlayback,
+            null,
+            null,
+            SyncPolicies.Free));
+        var customFreeRes = await client.SendAsync(customFreeReq, ct);
+        Assert.Equal(HttpStatusCode.Created, customFreeRes.StatusCode);
+        var customRoom = (await customFreeRes.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!.Room;
+        Assert.Equal(SyncPolicies.Free, customRoom.SyncPolicy);
+        Assert.Equal(PlaybackControls.HostOnly, customRoom.PlaybackControl);
+        Assert.Equal(new RoomQualityCeiling(720, 30, 10), customRoom.Ceiling);
     }
 }

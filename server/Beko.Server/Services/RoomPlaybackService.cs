@@ -68,6 +68,33 @@ public sealed record CapabilitiesOutcome(
     string? RoomId = null,
     IReadOnlyList<ViewerCapabilitySnapshot>? Capabilities = null);
 
+public enum RoomSettingResult
+{
+    Changed,
+    Unchanged,
+    NotHost,
+    Invalid,
+    NotLive,
+}
+
+public sealed record PlaybackControlOutcome(
+    RoomSettingResult Result,
+    string? RoomId = null,
+    PlaybackControlChange? Change = null);
+
+public sealed record PlayoutPriorityOutcome(
+    RoomSettingResult Result,
+    string? RoomId = null,
+    PlayoutPriorityChange? Change = null,
+    SyncPolicyChange? SyncPolicyChange = null,
+    RoomUpdate? WaitUpdate = null);
+
+public sealed record QualityCeilingOutcome(
+    RoomSettingResult Result,
+    string? ErrorMessage = null,
+    string? RoomId = null,
+    QualityCeilingChange? Change = null);
+
 public enum RotateInviteResult
 {
     Changed,
@@ -107,7 +134,9 @@ public sealed partial class RoomPlaybackService(
         public required long WaitTimeoutMs { get; set; }
 
         // Mặc định Everyone (user-journey.md); Host đổi giữa chừng ở #37.
-        public string PlaybackControl { get; init; } = PlaybackControls.Everyone;
+        public string PlaybackControl { get; set; } = PlaybackControls.Everyone;
+
+        public required RoomQualityCeiling Ceiling { get; set; }
 
         public required RoomSourceSpec SourceSpec { get; set; }
 
@@ -161,8 +190,9 @@ public sealed partial class RoomPlaybackService(
                     Anchor = Playhead.Initial(NowMs()),
                     WaitTimeoutMs = room.WaitTimeoutMs,
                     PlaybackControl = room.PlaybackControl,
+                    Ceiling = room.Ceiling,
                     SourceSpec = sourceSpec,
-                    SyncPolicy = RoomSourcePolicy.DefaultSyncPolicy(sourceSpec.Source),
+                    SyncPolicy = room.SyncPolicy,
                 };
                 _rooms[room.RoomId] = state;
                 // Timeline ghi policy từ đầu để báo cáo tách được nhóm đối chứng Free (sync-policy.md mục 3).
@@ -221,7 +251,8 @@ public sealed partial class RoomPlaybackService(
                 WaitViewLocked(room.RoomId, state, WaitStep.None, null),
                 state.SourceSpec,
                 state.SourceSeq,
-                CapabilitiesViewLocked(state));
+                CapabilitiesViewLocked(state),
+                state.Ceiling);
         }
     }
 
@@ -253,6 +284,7 @@ public sealed partial class RoomPlaybackService(
             }
 
             room.SyncPolicy = policy;
+            rooms.UpdateRoomSyncPolicy(viewer.RoomId, policy);
             var change = new SyncPolicyChange(policy, viewer.Member.DisplayName);
             var nowMs = NowMs();
             telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.SyncPolicy, new { policy, changedBy = viewer.ViewerId });
@@ -361,6 +393,7 @@ public sealed partial class RoomPlaybackService(
             if (!RoomSourcePolicy.IsSyncPolicyAllowed(resolved.Spec.Source, resolved.Spec.PlayoutPriority, room.SyncPolicy))
             {
                 room.SyncPolicy = SyncPolicies.DegradeThenSkip;
+                rooms.UpdateRoomSyncPolicy(viewer.RoomId, room.SyncPolicy);
                 policyChange = new SyncPolicyChange(room.SyncPolicy, viewer.Member.DisplayName);
                 telemetry.Record(
                     viewer.RoomId,
@@ -426,6 +459,157 @@ public sealed partial class RoomPlaybackService(
                 report.Reason,
                 report.DisplayHdr);
             return new CapabilitiesOutcome(true, viewer.RoomId, CapabilitiesViewLocked(room));
+        }
+    }
+
+    // Host đổi Playback Control (everyone / hostOnly) giữa chừng; có hiệu lực ngay và báo cả phòng (#37).
+    public PlaybackControlOutcome SetPlaybackControl(string connectionId, string playbackControl)
+    {
+        if (!PlaybackControls.All.Contains(playbackControl))
+        {
+            return new PlaybackControlOutcome(RoomSettingResult.Invalid);
+        }
+
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room) || !viewer.Member.IsHost)
+            {
+                return new PlaybackControlOutcome(RoomSettingResult.NotHost);
+            }
+
+            if (room.PlaybackControl == playbackControl)
+            {
+                return new PlaybackControlOutcome(RoomSettingResult.Unchanged, viewer.RoomId);
+            }
+
+            room.PlaybackControl = playbackControl;
+            rooms.UpdateRoomPlaybackControl(viewer.RoomId, playbackControl);
+            telemetry.Record(
+                viewer.RoomId,
+                viewer.ViewerId,
+                NowMs(),
+                TelemetryKinds.PlaybackControl,
+                new { playbackControl, changedBy = viewer.ViewerId });
+            return new PlaybackControlOutcome(
+                RoomSettingResult.Changed,
+                viewer.RoomId,
+                new PlaybackControlChange(playbackControl, viewer.Member.DisplayName));
+        }
+    }
+
+    // Host đổi Playout Priority (synchronized / interactive) cho Source live (#37); interactive khoá Wait for All.
+    public PlayoutPriorityOutcome SetPlayoutPriority(string connectionId, string priority)
+    {
+        if (!PlayoutPriorities.All.Contains(priority))
+        {
+            return new PlayoutPriorityOutcome(RoomSettingResult.Invalid);
+        }
+
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room) || !viewer.Member.IsHost)
+            {
+                return new PlayoutPriorityOutcome(RoomSettingResult.NotHost);
+            }
+
+            if (!RoomSourcePolicy.IsLive(room.SourceSpec.Source))
+            {
+                return new PlayoutPriorityOutcome(RoomSettingResult.NotLive, viewer.RoomId);
+            }
+
+            if (room.SourceSpec.PlayoutPriority == priority)
+            {
+                return new PlayoutPriorityOutcome(RoomSettingResult.Unchanged, viewer.RoomId);
+            }
+
+            var nowMs = NowMs();
+            room.SourceSpec = room.SourceSpec with { PlayoutPriority = priority };
+            rooms.UpdateRoomSource(viewer.RoomId, room.SourceSpec);
+            telemetry.Record(
+                viewer.RoomId,
+                viewer.ViewerId,
+                nowMs,
+                TelemetryKinds.PlayoutPriority,
+                new { playoutPriority = priority, changedBy = viewer.ViewerId });
+
+            RoomUpdate? waitUpdate = null;
+            SyncPolicyChange? policyChange = null;
+            if (!RoomSourcePolicy.IsSyncPolicyAllowed(room.SourceSpec.Source, priority, room.SyncPolicy))
+            {
+                room.SyncPolicy = SyncPolicies.DegradeThenSkip;
+                rooms.UpdateRoomSyncPolicy(viewer.RoomId, room.SyncPolicy);
+                policyChange = new SyncPolicyChange(room.SyncPolicy, viewer.Member.DisplayName);
+                telemetry.Record(
+                    viewer.RoomId,
+                    viewer.ViewerId,
+                    nowMs,
+                    TelemetryKinds.SyncPolicy,
+                    new { policy = room.SyncPolicy, changedBy = viewer.ViewerId });
+                if (room.Wait.Active)
+                {
+                    waitUpdate = ApplyWaitLocked(
+                        viewer.RoomId,
+                        room,
+                        room.Wait.End(WaitEndReason.Cancelled, nowMs),
+                        resume: true,
+                        PlaybackIssuers.WaitForAll,
+                        null);
+                }
+            }
+
+            return new PlayoutPriorityOutcome(
+                RoomSettingResult.Changed,
+                viewer.RoomId,
+                new PlayoutPriorityChange(priority, viewer.Member.DisplayName),
+                policyChange,
+                waitUpdate);
+        }
+    }
+
+    // Host đổi Quality Ceiling của Room trong trần của instance (#37, quality.md mục 1); có hiệu lực ngay và báo cả phòng.
+    public QualityCeilingOutcome SetQualityCeiling(string connectionId, SetQualityCeilingRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room) || !viewer.Member.IsHost)
+            {
+                return new QualityCeilingOutcome(RoomSettingResult.NotHost);
+            }
+
+            var updated = rooms.UpdateRoomCeiling(
+                viewer.RoomId,
+                request.MaxHeight,
+                request.MaxFps,
+                request.ReservedUploadMbps);
+            if (!updated.Succeeded || updated.Ceiling is null)
+            {
+                return new QualityCeilingOutcome(RoomSettingResult.Invalid, updated.ErrorMessage, viewer.RoomId);
+            }
+
+            if (updated.Ceiling == room.Ceiling)
+            {
+                return new QualityCeilingOutcome(RoomSettingResult.Unchanged, null, viewer.RoomId);
+            }
+
+            room.Ceiling = updated.Ceiling;
+            telemetry.Record(
+                viewer.RoomId,
+                viewer.ViewerId,
+                NowMs(),
+                TelemetryKinds.QualityCeiling,
+                new
+                {
+                    maxHeight = updated.Ceiling.MaxHeight,
+                    maxFps = updated.Ceiling.MaxFps,
+                    reservedUploadMbps = updated.Ceiling.ReservedUploadMbps,
+                    changedBy = viewer.ViewerId,
+                });
+            return new QualityCeilingOutcome(
+                RoomSettingResult.Changed,
+                null,
+                viewer.RoomId,
+                new QualityCeilingChange(updated.Ceiling, viewer.Member.DisplayName));
         }
     }
 
