@@ -28,6 +28,7 @@ import {
   type SourceChange,
   type SyncPolicy,
   type SyncPolicyChange,
+  type VariantChangeReason,
   type ViewerCapabilityReportRequest,
   type ViewerCapabilitySnapshot,
   type ViewerState,
@@ -38,7 +39,12 @@ import { loadRememberedAdminSession, loadSavedViewerIdentity, saveViewerIdentity
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
 import { browserCapabilitySource, detectDisplayHdr, probeTrack, trackMime } from "~/lib/playback/probe";
 import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/skew/frameSampler";
-import { createFrameTimingBatcher, FRAME_TIMING_BATCH_MS, viewerStateEvent } from "~/lib/skew/telemetry";
+import {
+  createFrameTimingBatcher,
+  FRAME_TIMING_BATCH_MS,
+  viewerStateEvent,
+  viewerVariantEvent,
+} from "~/lib/skew/telemetry";
 import { positionAtMs } from "~/lib/sync/anchor";
 import { planCommand, runCommand, type CommandClock, type PlayoutTarget } from "~/lib/sync/commands";
 import { createDriftController, driftCorrectionFor, isViewerAway } from "~/lib/sync/driftController";
@@ -214,6 +220,7 @@ export function usePlaybackSync(
   const [clock, setClock] = useState<ClockStatus | null>(null);
   const [lastCommand, setLastCommand] = useState<LastCommand | null>(null);
   const [zone, setZone] = useState<SyncZone>("inSync");
+  const [awayState, setAwayState] = useState<boolean>(() => (typeof document !== "undefined" ? isAway() : false));
   const [viewers, setViewers] = useState<RoomViewer[]>([]);
   const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>(DEFAULT_SYNC_POLICY);
   const [syncPolicyChange, setSyncPolicyChange] = useState<SyncPolicyChange | null>(null);
@@ -235,6 +242,7 @@ export function usePlaybackSync(
   const anchorRef = useRef<Anchor | null>(null);
   const seqRef = useRef(0);
   const sourceSpecRef = useRef<RoomSourceSpec>(DEFAULT_SOURCE_SPEC);
+  const lastVariantKeyRef = useRef<string | null>(null);
   const batcherRef = useRef(createFrameTimingBatcher());
   const stopSamplerRef = useRef<(() => void) | null>(null);
   const requestMergeRef = useRef<((hidden: boolean) => void) | null>(null);
@@ -444,6 +452,9 @@ export function usePlaybackSync(
         wasAway = away;
         // Xoá cửa sổ mẫu cũ để không trộn timestamp rVFC (tab hiện / PiP) với currentTime nền (Away).
         drift.restart(false);
+        if (!stopped) {
+          setAwayState(away);
+        }
       }
       if (!mergingRef.current) {
         reportState(settledState());
@@ -495,6 +506,9 @@ export function usePlaybackSync(
         if (away !== wasAway) {
           wasAway = away;
           drift.restart(false);
+          if (!stopped) {
+            setAwayState(away);
+          }
         }
         const nowMs = commandClock.serverNowMs();
         const activePlayback = joined && !mergingRef.current && !busy && Boolean(video.currentSrc);
@@ -571,6 +585,7 @@ export function usePlaybackSync(
       anchorRef.current = change.anchor;
       seqRef.current = change.seq;
       sourceSpecRef.current = change.source;
+      lastVariantKeyRef.current = null;
       if (!stopped) {
         setSourceSpec(change.source);
         setSourceSeq(change.sourceSeq);
@@ -699,6 +714,29 @@ export function usePlaybackSync(
       hubRef.current?.invoke(roomHub.reportViewerCapabilities, report) ?? Promise.resolve(),
     [],
   );
+  const reportVariant = useCallback(
+    (
+      variantId: string,
+      reason: VariantChangeReason,
+      degradedFrom: string | null = null,
+      detail: string | null = null,
+    ) => {
+      const hub = hubRef.current;
+      if (!hub) {
+        return;
+      }
+      const key = `${variantId}|${reason}|${degradedFrom ?? ""}|${detail ?? ""}`;
+      if (lastVariantKeyRef.current === key) {
+        return;
+      }
+      lastVariantKeyRef.current = key;
+      const event = viewerVariantEvent(localNowMs() + offsetRef.current, variantId, reason, degradedFrom, detail);
+      hub.invoke(roomHub.reportViewerEvent, event).catch(() => {
+        lastVariantKeyRef.current = null;
+      });
+    },
+    [],
+  );
   const forceRun = useCallback(() => hubRef.current?.invoke(roomHub.forceRun) ?? Promise.resolve(), []);
   const withdrawFromWait = useCallback(() => hubRef.current?.invoke(roomHub.withdrawFromWait) ?? Promise.resolve(), []);
   const changeWaitTimeout = useCallback(
@@ -748,6 +786,7 @@ export function usePlaybackSync(
     clock,
     lastCommand,
     zone,
+    isAway: awayState,
     viewers,
     syncPolicy,
     syncPolicyChange,
@@ -773,6 +812,7 @@ export function usePlaybackSync(
     changeQualityCeiling,
     changeSource,
     reportViewerCapabilities,
+    reportVariant,
     forceRun,
     withdrawFromWait,
     changeWaitTimeout,

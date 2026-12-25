@@ -1,7 +1,8 @@
-import { Alert, Button, Tooltip } from "antd";
+import { Alert, Button, Tooltip, Typography } from "antd";
 
 import type { RoomWait } from "~/lib/contracts";
-import { isWaitingFor } from "~/lib/sync/waitForAll";
+import { formatWaitSummary, isWaitingFor } from "~/lib/sync/waitForAll";
+import { tabularNums } from "~/shared/theme/tokens";
 
 type WaitBannerProps = {
   wait: RoomWait;
@@ -18,23 +19,49 @@ export function WaitBanner({ wait, secondsLeft, selfViewerId, canForce, onForceR
   if (!wait.active) {
     return null;
   }
+
+  const { waitingNames, reasons } = formatWaitSummary(wait, selfViewerId);
+
   if (isWaitingFor(wait, selfViewerId)) {
     return (
       <Alert
         type="warning"
         showIcon
-        title={`Cả phòng đang chờ bạn tải xong · còn ${secondsLeft} s`}
-        description="Hết thời gian thì phòng chạy tiếp và máy bạn tự nhảy tới vị trí của phòng."
+        data-testid="wait-banner"
+        title={
+          <span data-testid="wait-who">
+            Cả phòng đang chờ {waitingNames} ·{" "}
+            <Typography.Text strong style={tabularNums} data-testid="wait-countdown">
+              còn {secondsLeft} s
+            </Typography.Text>
+          </span>
+        }
+        description={
+          <span data-testid="wait-reason">
+            Vì sao: {reasons}. Hết thời gian thì phòng chạy tiếp và máy bạn tự nhảy tới vị trí của phòng.
+          </span>
+        }
         action={<Button onClick={onWithdraw}>Đừng chờ tôi</Button>}
       />
     );
   }
-  const who = wait.waiting.map((v) => `${v.displayName} (${v.online ? "đang tải" : "mất kết nối"})`).join(", ");
+
   return (
     <Alert
       type="info"
       showIcon
-      title={`Đang chờ ${who} · còn ${secondsLeft} s`}
+      data-testid="wait-banner"
+      title={
+        <span data-testid="wait-who">
+          Đang chờ {waitingNames} ·{" "}
+          <Typography.Text strong style={tabularNums} data-testid="wait-countdown">
+            còn {secondsLeft} s
+          </Typography.Text>
+        </span>
+      }
+      description={
+        <span data-testid="wait-reason">Vì sao: {reasons}. Phòng sẽ chạy tiếp khi hết chờ hoặc hết thời gian.</span>
+      }
       action={
         <Tooltip title={canForce ? null : "Playback Control là Host Only: chỉ Host cho phòng chạy luôn được."}>
           <Button onClick={onForceRun} disabled={!canForce}>

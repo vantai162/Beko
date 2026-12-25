@@ -21,6 +21,27 @@ export function waitSecondsLeft(wait: RoomWait, serverNowMs: number): number {
 export const isWaitingFor = (wait: RoomWait, viewerId: string | null) =>
   wait.active && wait.waiting.some((viewer) => viewer.viewerId === viewerId);
 
+export function waitedViewerReason(online: boolean): string {
+  return online ? "Lagging (đang tải lại hoặc lệch quá lâu)" : "mất kết nối giữa chừng";
+}
+
+// Mô tả ai và vì sao phòng đang chờ (sync-policy.md mục 19).
+export function formatWaitSummary(
+  wait: RoomWait,
+  selfViewerId: string | null,
+): {
+  waitingNames: string;
+  reasons: string;
+} {
+  const waitingNames = wait.waiting
+    .map((v) => (v.viewerId === selfViewerId ? `${v.displayName} (bạn)` : v.displayName))
+    .join(", ");
+  const reasons = wait.waiting
+    .map((v) => `${v.viewerId === selfViewerId ? "bạn" : v.displayName}: ${waitedViewerReason(v.online)}`)
+    .join(" · ");
+  return { waitingNames, reasons };
+}
+
 export const IDLE_WAIT: RoomWait = {
   active: false,
   deadlineAtServerMs: null,

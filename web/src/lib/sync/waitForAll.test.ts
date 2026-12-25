@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { canControlPlayback, canForceRun, IDLE_WAIT, isWaitingFor, waitSecondsLeft } from "~/lib/sync/waitForAll";
+import {
+  IDLE_WAIT,
+  canControlPlayback,
+  canForceRun,
+  formatWaitSummary,
+  isWaitingFor,
+  waitSecondsLeft,
+  waitedViewerReason,
+} from "~/lib/sync/waitForAll";
 
 const waiting = {
   ...IDLE_WAIT,
@@ -32,5 +40,24 @@ describe("wait for all", () => {
     expect(canControlPlayback("everyone", false)).toBe(true);
     expect(canControlPlayback("hostOnly", false)).toBe(false);
     expect(canControlPlayback("hostOnly", true)).toBe(true);
+  });
+
+  it("formats who is waited on and why (lagging vs disconnected)", () => {
+    expect(waitedViewerReason(true)).toContain("Lagging");
+    expect(waitedViewerReason(false)).toContain("mất kết nối");
+
+    const summary = formatWaitSummary(
+      {
+        ...waiting,
+        waiting: [
+          { viewerId: "v-an", displayName: "An", online: true },
+          { viewerId: "v-binh", displayName: "Bình", online: false },
+        ],
+      },
+      "v-other",
+    );
+    expect(summary.waitingNames).toBe("An, Bình");
+    expect(summary.reasons).toContain("An: Lagging");
+    expect(summary.reasons).toContain("Bình: mất kết nối");
   });
 });

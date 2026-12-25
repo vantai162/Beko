@@ -247,6 +247,14 @@ export type FrameTiming = { mediaTimeMs: number; presentedAtMs: number };
 
 export type ViewerState = "inSync" | "correcting" | "lagging" | "joining" | "away";
 
+export type ViewerQuality = {
+  label: string;
+  reason: VariantChangeReason | null;
+  degraded: boolean;
+  degradedFrom: string | null;
+  detail: string | null;
+};
+
 // RoomViewers: danh sách Viewer cho cả phòng thấy (sync-policy.md mục 18); online = false khi mất kết nối.
 export type RoomViewer = {
   viewerId: string;
@@ -254,12 +262,21 @@ export type RoomViewer = {
   isHost: boolean;
   state: ViewerState;
   online: boolean;
+  quality?: ViewerQuality | null;
 };
 export type VariantChangeReason = "viewer" | "auto" | "degrade";
 
 export type ViewerEventReport =
   | { kind: "stateChanged"; atServerMs: number; state: ViewerState; variantId: null; reason: null }
-  | { kind: "variantChanged"; atServerMs: number; state: null; variantId: string; reason: VariantChangeReason };
+  | {
+      kind: "variantChanged";
+      atServerMs: number;
+      state: null;
+      variantId: string;
+      reason: VariantChangeReason;
+      degradedFrom?: string | null;
+      detail?: string | null;
+    };
 
 // Phân bố |trung bình cửa sổ| của cặp Viewer xấu nhất.
 export type RoomSkewSummary = {

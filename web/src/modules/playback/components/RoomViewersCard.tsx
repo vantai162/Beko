@@ -1,42 +1,58 @@
-import { Card, Flex, List, Tag, Typography } from "antd";
+import { Card, Flex, List, Space, Tag, Tooltip, Typography } from "antd";
 
-import type { RoomViewer, ViewerState } from "~/lib/contracts";
+import type { RoomViewer } from "~/lib/contracts";
+import { VIEWER_STATE_META, formatViewerChipTooltip } from "~/lib/playback/viewerQuality";
+import { tabularNums } from "~/shared/theme/tokens";
 
 type RoomViewersCardProps = { viewers: RoomViewer[]; selfViewerId: string | null };
 
-// Chip trạng thái của sync-policy.md (Gợi ý cho team); màu theo preset của antd, lấy từ token của theme.
-const stateTags: Record<ViewerState, { label: string; color: string; hint: string }> = {
-  inSync: { label: "In sync", color: "success", hint: "đang khớp với phòng" },
-  correcting: { label: "Correcting", color: "warning", hint: "máy đang tự kéo về nhịp phòng" },
-  lagging: { label: "Lagging", color: "error", hint: "đứng hình hoặc lệch quá lâu" },
-  joining: { label: "Joining", color: "processing", hint: "đang nạp để nhập vào phòng" },
-  away: { label: "Away", color: "default", hint: "đang ở tab khác, vẫn nghe tiếng" },
-};
-
+// Danh sách mọi người trong phòng kèm chip trạng thái và tooltip chất lượng đang phát (sync-policy.md mục 18,
+// quality.md mục 21, gợi ý 06).
 export function RoomViewersCard({ viewers, selfViewerId }: RoomViewersCardProps) {
   return (
-    <Card size="small" title="Mọi người trong phòng">
+    <Card size="small" title="Mọi người trong phòng" data-testid="room-viewers-card">
       <List
         size="small"
         dataSource={viewers}
         locale={{ emptyText: "Chưa có ai" }}
         renderItem={(viewer) => {
-          const tag = stateTags[viewer.state];
+          const meta = VIEWER_STATE_META[viewer.state];
+          const tooltipText = formatViewerChipTooltip(viewer);
           return (
-            <List.Item data-testid="room-viewer" data-viewer-state={viewer.online ? viewer.state : "offline"}>
-              <Flex justify="space-between" align="center" style={{ width: "100%" }}>
+            <List.Item
+              data-testid="room-viewer"
+              data-viewer-state={viewer.online ? viewer.state : "offline"}
+              data-viewer-quality={viewer.quality?.label ?? ""}
+            >
+              <Flex justify="space-between" align="center" wrap gap="small" style={{ width: "100%" }}>
                 <Typography.Text type={viewer.online ? undefined : "secondary"}>
                   {viewer.displayName}
                   {viewer.isHost && " · Host"}
                   {viewer.viewerId === selfViewerId && " (bạn)"}
                 </Typography.Text>
-                {viewer.online ? (
-                  <Tag color={tag.color} title={tag.hint}>
-                    {tag.label}
-                  </Tag>
-                ) : (
-                  <Tag title="mất kết nối; vào lại sẽ giữ tên và vai trò">Mất kết nối</Tag>
-                )}
+
+                <Space size="small" wrap>
+                  {viewer.quality && (
+                    <Typography.Text
+                      type={viewer.quality.degraded ? "warning" : "secondary"}
+                      style={tabularNums}
+                      data-testid="viewer-quality-label"
+                    >
+                      {viewer.quality.label}
+                    </Typography.Text>
+                  )}
+                  <Tooltip title={tooltipText}>
+                    {viewer.online ? (
+                      <Tag color={meta.color} tabIndex={0} aria-label={tooltipText} data-testid="viewer-state-chip">
+                        {meta.label}
+                      </Tag>
+                    ) : (
+                      <Tag tabIndex={0} aria-label={tooltipText} data-testid="viewer-state-chip">
+                        Mất kết nối
+                      </Tag>
+                    )}
+                  </Tooltip>
+                </Space>
               </Flex>
             </List.Item>
           );
