@@ -640,6 +640,91 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         Assert.Equal("1080p SDR · 23.976 fps · Direct Play", lanOnHost.Quality.DegradedFrom);
     }
 
+    [Fact]
+    public async Task RoomBroadcastsJoinLeaveHostTransferBreakSkipAndServerDegradeNotices()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Minh", null, false, null, null, null),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var guest = Connect(app);
+        var notices = new List<RoomNotice>();
+        var noticesGate = new Lock();
+        var gotBreak = new TaskCompletionSource<RoomNotice>();
+        var gotSkip = new TaskCompletionSource<RoomNotice>();
+        var gotServerDegrade = new TaskCompletionSource<RoomNotice>();
+        var gotLeft = new TaskCompletionSource<RoomNotice>();
+        var gotHostChanged = new TaskCompletionSource<HostChange>();
+
+        host.On<RoomNotice>(RoomHubEvents.RoomNotice, n =>
+        {
+            lock (noticesGate)
+            {
+                notices.Add(n);
+            }
+
+            switch (n.Kind)
+            {
+                case RoomNoticeKinds.BreakRequested:
+                    gotBreak.TrySetResult(n);
+                    break;
+                case RoomNoticeKinds.ViewerSkipped:
+                    gotSkip.TrySetResult(n);
+                    break;
+                case RoomNoticeKinds.ServerDegraded:
+                    gotServerDegrade.TrySetResult(n);
+                    break;
+                case RoomNoticeKinds.ViewerLeft when n.ActorName == "Lan":
+                    gotLeft.TrySetResult(n);
+                    break;
+            }
+        });
+        host.On<HostChange>(RoomHubEvents.HostChanged, c => gotHostChanged.TrySetResult(c));
+
+        await host.StartAsync(ct);
+        await guest.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", room.HostToken, ct);
+        var lan = await guest.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Lan", null, ct);
+
+        await guest.InvokeAsync("RequestBreak", "nghi 1 phut", ct);
+        await guest.InvokeAsync("ReportSkip", "lệch 1.5s", ct);
+        await guest.InvokeAsync("ReportServerDegrade", "hết upload budget", ct);
+        await host.InvokeAsync("TransferHost", lan.ViewerId, ct);
+
+        var breakEvt = await gotBreak.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Lan", breakEvt.ActorName);
+        Assert.Equal("nghi 1 phut", breakEvt.Detail);
+        Assert.True(breakEvt.IsMajor);
+
+        var skipEvt = await gotSkip.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Lan", skipEvt.ActorName);
+
+        var degradeEvt = await gotServerDegrade.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Lan", degradeEvt.ActorName);
+        Assert.True(degradeEvt.IsMajor);
+
+        var hostChange = await gotHostChanged.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(lan.ViewerId, hostChange.NewHostViewerId);
+        Assert.Equal("Lan", hostChange.NewHostDisplayName);
+        Assert.Equal("Minh", hostChange.ChangedBy);
+
+        await guest.DisposeAsync();
+        var leftEvt = await gotLeft.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Lan", leftEvt.ActorName);
+
+        lock (noticesGate)
+        {
+            Assert.Contains(notices, n => n.Kind == RoomNoticeKinds.ViewerJoined && n.ActorName == "Lan");
+        }
+    }
+
     private static HubConnection Connect(WebApplicationFactory<Program> app) =>
         new HubConnectionBuilder()
             .WithUrl(new Uri(app.Server.BaseAddress, "/hubs/room"), options =>

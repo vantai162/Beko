@@ -1,6 +1,7 @@
 import { Alert, Card, Flex, Space, Tag, Typography } from "antd";
 
 import type { ViewerCapabilitiesViewModel } from "~/modules/player/player.hooks";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 
 type ViewerCapabilityCardProps = {
   model: ViewerCapabilitiesViewModel;
@@ -9,6 +10,14 @@ type ViewerCapabilityCardProps = {
 // Playback Method của máy đang xem, cho từng track của Source đang mở (#105, quality.md mục 10). Khi không Direct
 // Play, lý do cụ thể hiện ngay cạnh nhãn: khoá kèm lý do, không ẩn lựa chọn.
 export function ViewerCapabilityCard({ model }: ViewerCapabilityCardProps) {
+  if (model.pending) {
+    return (
+      <Card size="small" title="Cách phát trên máy này">
+        <LoadingStageNote stage="trackCapabilities" />
+      </Card>
+    );
+  }
+
   if (model.tracks.length === 0 && !model.error) {
     return null;
   }

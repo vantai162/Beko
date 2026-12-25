@@ -34,7 +34,22 @@ public sealed record WaitTimeoutOutcome(
 // ChangedRoomId: Room có danh sách Viewer vừa đổi (cần gửi lại cho cả phòng).
 public sealed record ViewerEventOutcome(bool Valid, string? ChangedRoomId, RoomUpdate? Update = null);
 
-public sealed record LeaveOutcome(string RoomId, RoomUpdate? Update);
+public sealed record LeaveOutcome(string RoomId, RoomUpdate? Update, string? DisplayName = null);
+
+public enum TransferHostResult
+{
+    Transferred,
+    NotHost,
+    TargetNotFound,
+    AlreadyHost,
+}
+
+public sealed record TransferHostOutcome(
+    TransferHostResult Result,
+    string? RoomId = null,
+    HostChange? Change = null);
+
+public sealed record RoomNoticeOutcome(string RoomId, RoomNotice Notice);
 
 public enum SyncPolicyResult
 {
@@ -162,7 +177,7 @@ public sealed partial class RoomPlaybackService(
     private sealed class ViewerConnection
     {
         public required string RoomId { get; init; }
-        public required RoomMember Member { get; init; }
+        public required RoomMember Member { get; set; }
         public double? MaxRttMs { get; set; }
 
         public string ViewerId => Member.ViewerId;
@@ -684,7 +699,106 @@ public sealed partial class RoomPlaybackService(
                 }
             }
 
-            return new LeaveOutcome(viewer.RoomId, update);
+            return new LeaveOutcome(viewer.RoomId, update, viewer.Member.DisplayName);
+        }
+    }
+
+    // Chuyển quyền Host cho một Viewer khác trong Room (user-journey.md mục 2).
+    public TransferHostOutcome TransferHost(string connectionId, string targetViewerId)
+    {
+        if (string.IsNullOrWhiteSpace(targetViewerId))
+        {
+            return new TransferHostOutcome(TransferHostResult.TargetNotFound);
+        }
+
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room) || !viewer.Member.IsHost)
+            {
+                return new TransferHostOutcome(TransferHostResult.NotHost);
+            }
+
+            if (string.Equals(viewer.ViewerId, targetViewerId, StringComparison.Ordinal))
+            {
+                return new TransferHostOutcome(TransferHostResult.AlreadyHost, viewer.RoomId);
+            }
+
+            var oldEntry = room.Members.FirstOrDefault(kv => string.Equals(kv.Value.ViewerId, viewer.ViewerId, StringComparison.Ordinal));
+            var targetEntry = room.Members.FirstOrDefault(kv => string.Equals(kv.Value.ViewerId, targetViewerId, StringComparison.Ordinal));
+            if (oldEntry.Key is null || targetEntry.Key is null)
+            {
+                return new TransferHostOutcome(TransferHostResult.TargetNotFound, viewer.RoomId);
+            }
+
+            var updatedOld = oldEntry.Value with { IsHost = false };
+            var updatedTarget = targetEntry.Value with { IsHost = true };
+            room.Members[oldEntry.Key] = updatedOld;
+            room.Members[targetEntry.Key] = updatedTarget;
+
+            foreach (var conn in _viewers.Values.Where(v => string.Equals(v.RoomId, viewer.RoomId, StringComparison.Ordinal)))
+            {
+                if (string.Equals(conn.ViewerId, updatedOld.ViewerId, StringComparison.Ordinal))
+                {
+                    conn.Member = updatedOld;
+                }
+                else if (string.Equals(conn.ViewerId, updatedTarget.ViewerId, StringComparison.Ordinal))
+                {
+                    conn.Member = updatedTarget;
+                }
+            }
+
+            if (room.Capabilities.TryGetValue(updatedOld.ViewerId, out var oldCap))
+            {
+                room.Capabilities[updatedOld.ViewerId] = oldCap with { IsHost = false };
+            }
+
+            if (room.Capabilities.TryGetValue(updatedTarget.ViewerId, out var targetCap))
+            {
+                room.Capabilities[updatedTarget.ViewerId] = targetCap with { IsHost = true };
+            }
+
+            rooms.TransferRoomHost(viewer.RoomId, updatedTarget.ViewerId, updatedTarget.DisplayName, targetEntry.Key);
+            var nowMs = NowMs();
+            telemetry.Record(
+                viewer.RoomId,
+                viewer.ViewerId,
+                nowMs,
+                TelemetryKinds.HostChanged,
+                new { fromViewerId = updatedOld.ViewerId, toViewerId = updatedTarget.ViewerId });
+
+            return new TransferHostOutcome(
+                TransferHostResult.Transferred,
+                viewer.RoomId,
+                new HostChange(
+                    updatedTarget.ViewerId,
+                    updatedTarget.DisplayName,
+                    updatedOld.DisplayName,
+                    "manual"));
+        }
+    }
+
+    public RoomNoticeOutcome? CreateNotice(string connectionId, string kind, string? detail, bool isMajor)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out _))
+            {
+                return null;
+            }
+
+            var nowMs = NowMs();
+            var trimmedDetail = string.IsNullOrWhiteSpace(detail) ? null : detail.Trim();
+            var telemetryKind = kind switch
+            {
+                RoomNoticeKinds.BreakRequested => TelemetryKinds.BreakRequested,
+                RoomNoticeKinds.ViewerSkipped => TelemetryKinds.ViewerSkipped,
+                RoomNoticeKinds.ServerDegraded => TelemetryKinds.ServerDegraded,
+                _ => kind,
+            };
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, telemetryKind, new { detail = trimmedDetail });
+            return new RoomNoticeOutcome(
+                viewer.RoomId,
+                new RoomNotice(kind, viewer.Member.DisplayName, null, trimmedDetail, nowMs, isMajor));
         }
     }
 

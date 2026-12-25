@@ -1,6 +1,7 @@
 import { Badge, Card, Descriptions, Typography } from "antd";
 
 import { useServiceStatus } from "~/modules/status/status.hooks";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { syncColors, tabularNums } from "~/shared/theme/tokens";
 
 const formatMs = (ms: number) => `${ms.toFixed(1)} ms`;
@@ -9,7 +10,11 @@ export function ServiceStatusCard() {
   const status = useServiceStatus();
 
   if (status.kind === "loading") {
-    return <Card size="small" loading />;
+    return (
+      <Card size="small" title="Trạng thái service">
+        <LoadingStageNote stage="serviceHealth" />
+      </Card>
+    );
   }
 
   if (status.kind === "error") {

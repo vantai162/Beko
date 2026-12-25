@@ -46,7 +46,7 @@ public sealed class InstanceCoordinatorService
         public required string InviteCode { get; set; }
         public required string Name { get; set; }
         public required string HostViewerId { get; set; }
-        public required string HostToken { get; init; }
+        public required string HostToken { get; set; }
         public required string HostDisplayName { get; set; }
         public required RoomQualityCeiling Ceiling { get; set; }
         public required long CreatedAtMs { get; init; }
@@ -632,6 +632,32 @@ public sealed class InstanceCoordinatorService
             return new RoomCeilingUpdateResult(true, resolved.RoomCeiling, null, null);
         }
     }
+
+    public bool TransferRoomHost(string roomId, string newHostViewerId, string newHostDisplayName, string newHostToken)
+    {
+        if (string.IsNullOrWhiteSpace(roomId) ||
+            string.IsNullOrWhiteSpace(newHostViewerId) ||
+            string.IsNullOrWhiteSpace(newHostDisplayName) ||
+            string.IsNullOrWhiteSpace(newHostToken))
+        {
+            return false;
+        }
+
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (room is null)
+            {
+                return false;
+            }
+
+            room.HostViewerId = newHostViewerId;
+            room.HostDisplayName = newHostDisplayName;
+            room.HostToken = newHostToken;
+            return true;
+        }
+    }
+
     private double EffectiveUploadMbpsLocked() =>
         UploadBudgetPolicy.ResolveEffectiveUploadMbps(
             _instanceCeiling.TotalUploadMbps,

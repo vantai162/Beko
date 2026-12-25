@@ -606,4 +606,56 @@ public sealed class RoomPlaybackServiceTests
         Assert.NotNull(newGuest);
         Assert.Equal(guest.RoomId, newGuest.RoomId);
     }
+
+    [Fact]
+    public void TransferHostMovesHostPrivilegesAndPersistsAcrossRejoin()
+    {
+        var host = _playback.Join("c1", _inviteCode, "Host", _hostToken)!;
+        var lan = _playback.Join("c2", _inviteCode, "Lan", null)!;
+
+        Assert.Equal(TransferHostResult.NotHost, _playback.TransferHost("c2", host.ViewerId).Result);
+        Assert.Equal(TransferHostResult.AlreadyHost, _playback.TransferHost("c1", host.ViewerId).Result);
+        Assert.Equal(TransferHostResult.TargetNotFound, _playback.TransferHost("c1", "v-unknown").Result);
+
+        var transferred = _playback.TransferHost("c1", lan.ViewerId);
+        Assert.Equal(TransferHostResult.Transferred, transferred.Result);
+        Assert.NotNull(transferred.Change);
+        Assert.Equal(lan.ViewerId, transferred.Change!.NewHostViewerId);
+        Assert.Equal("Lan", transferred.Change.NewHostDisplayName);
+        Assert.Equal("Host", transferred.Change.ChangedBy);
+
+        var viewers = _playback.Viewers(lan.RoomId);
+        Assert.False(viewers.Single(v => v.ViewerId == host.ViewerId).IsHost);
+        Assert.True(viewers.Single(v => v.ViewerId == lan.ViewerId).IsHost);
+
+        Assert.Equal(SyncPolicyResult.NotHost, _playback.SetSyncPolicy("c1", SyncPolicies.DegradeThenSkip).Result);
+        Assert.Equal(SyncPolicyResult.Changed, _playback.SetSyncPolicy("c2", SyncPolicies.DegradeThenSkip).Result);
+
+        var left = _playback.Leave("c2");
+        Assert.Equal("Lan", left?.DisplayName);
+        var rejoined = _playback.Join("c3", _inviteCode, "Lan", lan.ViewerToken)!;
+        Assert.True(rejoined.IsHost);
+    }
+
+    [Fact]
+    public void CreateNoticeStampsActorNameAndMajorFlag()
+    {
+        _playback.Join("c1", _inviteCode, "Host", _hostToken);
+        _playback.Join("c2", _inviteCode, "Lan", null);
+
+        var breakNotice = _playback.CreateNotice("c2", RoomNoticeKinds.BreakRequested, "cần 2 phút", isMajor: true);
+        Assert.NotNull(breakNotice);
+        Assert.Equal(RoomNoticeKinds.BreakRequested, breakNotice!.Notice.Kind);
+        Assert.Equal("Lan", breakNotice.Notice.ActorName);
+        Assert.Equal("cần 2 phút", breakNotice.Notice.Detail);
+        Assert.True(breakNotice.Notice.IsMajor);
+
+        var skipNotice = _playback.CreateNotice("c2", RoomNoticeKinds.ViewerSkipped, "lệch 1.8s", isMajor: false);
+        Assert.Equal(RoomNoticeKinds.ViewerSkipped, skipNotice!.Notice.Kind);
+        Assert.False(skipNotice.Notice.IsMajor);
+
+        var serverNotice = _playback.CreateNotice("c2", RoomNoticeKinds.ServerDegraded, "hết upload budget", isMajor: true);
+        Assert.Equal(RoomNoticeKinds.ServerDegraded, serverNotice!.Notice.Kind);
+        Assert.True(serverNotice.Notice.IsMajor);
+    }
 }

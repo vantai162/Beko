@@ -22,6 +22,10 @@ public static class TelemetryKinds
     public const string PlaybackControl = "playbackControl";
     public const string PlayoutPriority = "playoutPriority";
     public const string QualityCeiling = "qualityCeiling";
+    public const string HostChanged = "hostChanged";
+    public const string BreakRequested = "breakRequested";
+    public const string ViewerSkipped = "viewerSkipped";
+    public const string ServerDegraded = "serverDegraded";
 }
 
 // Timeline Skew và sự kiện của mỗi Room (#20). Giữ trong RAM rồi TelemetryWriter ghi xuống bảng telemetry theo lô, để

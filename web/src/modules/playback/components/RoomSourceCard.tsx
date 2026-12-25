@@ -14,6 +14,7 @@ import { computeRoomForecast } from "~/lib/scenarios/forecast";
 import { DELIVERY_MODE_LABELS, PLAYOUT_PRIORITY_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import type { MediaAnalysis } from "~/modules/library/library.types";
 import { SourceDeliverySelector, type SourceDeliveryDraft } from "~/modules/room/components/SourceDeliverySelector";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 
 type RoomSourceCardProps = {
   roomSource: RoomSourceSpec;
@@ -165,7 +166,8 @@ export function RoomSourceCard({
         />
 
         <Flex justify="flex-end" align="center" gap="small" wrap>
-          {isHost && hasChanges && (
+          {submitting && <LoadingStageNote stage="sourceSwitching" />}
+          {isHost && hasChanges && !submitting && (
             <Typography.Text type="secondary">
               Đổi giữa chừng sẽ đưa cả phòng qua Joining và thông báo tới mọi Viewer.
             </Typography.Text>

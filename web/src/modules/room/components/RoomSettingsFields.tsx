@@ -35,6 +35,7 @@ import {
   isWaitForAllLocked,
 } from "~/lib/roomSettings";
 import { PLAYOUT_PRIORITY_LABELS, isLiveSourceKind } from "~/lib/source/sourceRules";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { WaitTimeoutInput } from "~/shared/components/WaitTimeoutInput";
 import { tabularNums } from "~/shared/theme/tokens";
 
@@ -146,18 +147,21 @@ function QualityCeilingEditor({
         <Typography.Text type="secondary" style={tabularNums}>
           {`Trần của instance: ${instanceCeiling.maxHeight}p · ${instanceCeiling.maxFps} fps · tổng upload ${instanceCeiling.totalUploadMbps.toFixed(1)} Mbit/s (Room không vượt instance).`}
         </Typography.Text>
-        {requiresApplyButton && (
-          <Button
-            type="primary"
-            size="small"
-            disabled={disabled || !dirty}
-            loading={applying}
-            onClick={() => void onApply?.(draft)}
-            data-testid="apply-quality-ceiling-btn"
-          >
-            Áp dụng Quality Ceiling
-          </Button>
-        )}
+        <Space size="small" wrap>
+          {applying && <LoadingStageNote stage="qualityCeilingApplying" />}
+          {requiresApplyButton && (
+            <Button
+              type="primary"
+              size="small"
+              disabled={disabled || !dirty}
+              loading={applying}
+              onClick={() => void onApply?.(draft)}
+              data-testid="apply-quality-ceiling-btn"
+            >
+              Áp dụng Quality Ceiling
+            </Button>
+          )}
+        </Space>
       </Flex>
     </Flex>
   );

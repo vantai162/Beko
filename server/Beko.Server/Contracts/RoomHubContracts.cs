@@ -168,7 +168,35 @@ public static class RoomHubEvents
     public const string PlayoutPriorityChanged = "PlayoutPriorityChanged";
 
     public const string QualityCeilingChanged = "QualityCeilingChanged";
+
+    public const string HostChanged = "HostChanged";
+
+    public const string RoomNotice = "RoomNotice";
 }
+
+public sealed record HostChange(
+    string NewHostViewerId,
+    string NewHostDisplayName,
+    string ChangedBy,
+    string Reason);
+
+public static class RoomNoticeKinds
+{
+    public const string ViewerJoined = "viewerJoined";
+    public const string ViewerLeft = "viewerLeft";
+    public const string ViewerSkipped = "viewerSkipped";
+    public const string ServerDegraded = "serverDegraded";
+    public const string BreakRequested = "breakRequested";
+}
+
+// Thông báo sự kiện cấp Room (kèm người gây ra) cho breadcrumb/toast (user-journey.md mục 2, 3).
+public sealed record RoomNotice(
+    string Kind,
+    string ActorName,
+    string? TargetName,
+    string? Detail,
+    long AtServerMs,
+    bool IsMajor);
 
 // Chất lượng / Variant đang phát của từng Viewer cho cả phòng thấy (quality.md mục 21, sync-policy.md mục 18).
 public sealed record ViewerQuality(

@@ -1,6 +1,7 @@
-import { Alert, Button, Tooltip, Typography } from "antd";
+import { Alert, Button, Flex, Tooltip, Typography } from "antd";
 
 import type { RoomWait } from "~/lib/contracts";
+import { getLoadingStageNote } from "~/lib/loadingStages";
 import { formatWaitSummary, isWaitingFor } from "~/lib/sync/waitForAll";
 import { tabularNums } from "~/shared/theme/tokens";
 
@@ -60,7 +61,12 @@ export function WaitBanner({ wait, secondsLeft, selfViewerId, canForce, onForceR
         </span>
       }
       description={
-        <span data-testid="wait-reason">Vì sao: {reasons}. Phòng sẽ chạy tiếp khi hết chờ hoặc hết thời gian.</span>
+        <Flex vertical gap={2}>
+          <span data-testid="wait-reason">Vì sao: {reasons}. Phòng sẽ chạy tiếp khi hết chờ hoặc hết thời gian.</span>
+          <Typography.Text type="secondary" data-testid="loading-stage-waitForAll">
+            {getLoadingStageNote("waitForAll")}
+          </Typography.Text>
+        </Flex>
       }
       action={
         <Tooltip title={canForce ? null : "Playback Control là Host Only: chỉ Host cho phòng chạy luôn được."}>

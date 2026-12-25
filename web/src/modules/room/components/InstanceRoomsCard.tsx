@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { buildInviteUrl } from "~/lib/adminAuth";
 import type { RoomLobbyState } from "~/modules/room/room.types";
 import { UploadBudgetCard } from "~/modules/room/components/UploadBudgetCard";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { syncColors, tabularNums } from "~/shared/theme/tokens";
 
 type InstanceRoomsCardProps = {
@@ -25,7 +26,11 @@ export function InstanceRoomsCard({
 }: InstanceRoomsCardProps) {
   const { message } = App.useApp();
   if (state.loadingOverview) {
-    return <Card size="small" loading title="Instance & Room" />;
+    return (
+      <Card size="small" title="Instance & Room">
+        <LoadingStageNote stage="instanceOverview" />
+      </Card>
+    );
   }
 
   if (state.overviewError || !state.overview) {

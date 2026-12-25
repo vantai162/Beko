@@ -8,6 +8,7 @@ import {
   roomHub,
   type Anchor,
   type ClockPong,
+  type HostChange,
   type InstanceOverview,
   type InviteChange,
   type PlaybackCommand,
@@ -17,6 +18,7 @@ import {
   type PlayoutPriorityChange,
   type QualityCeilingChange,
   type RoomInfo,
+  type RoomNotice,
   type RoomQualityCeiling,
   type RoomSkewSummary,
   type RoomSnapshot,
@@ -35,6 +37,22 @@ import {
   type WaitTimeoutChange,
   WAIT_FOR_ALL_ISSUER,
 } from "~/lib/contracts";
+import {
+  MAX_ROOM_NOTICE_HISTORY,
+  formatHostChangeNotice,
+  formatInviteChangeNotice,
+  formatPlaybackCommandNotice,
+  formatPlaybackControlNotice,
+  formatPlayoutPriorityNotice,
+  formatQualityCeilingNotice,
+  formatRoomNoticeEvent,
+  formatSourceChangeNotice,
+  formatSyncPolicyNotice,
+  formatWaitEndedByActorNotice,
+  formatWaitFallbackNotice,
+  formatWaitTimeoutNotice,
+  type FormattedRoomNotice,
+} from "~/lib/roomNotices";
 import { loadRememberedAdminSession, loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
 import { browserCapabilitySource, detectDisplayHdr, probeTrack, trackMime } from "~/lib/playback/probe";
@@ -237,11 +255,15 @@ export function usePlaybackSync(
   const [playoutPriorityChange, setPlayoutPriorityChange] = useState<PlayoutPriorityChange | null>(null);
   const [qualityCeiling, setQualityCeiling] = useState<RoomQualityCeiling>(DEFAULT_ROOM_CEILING);
   const [qualityCeilingChange, setQualityCeilingChange] = useState<QualityCeilingChange | null>(null);
+  const [latestNotice, setLatestNotice] = useState<FormattedRoomNotice | null>(null);
+  const [notices, setNotices] = useState<FormattedRoomNotice[]>([]);
   const hubRef = useRef<HubConnection | null>(null);
   const offsetRef = useRef(0);
   const anchorRef = useRef<Anchor | null>(null);
   const seqRef = useRef(0);
   const sourceSpecRef = useRef<RoomSourceSpec>(DEFAULT_SOURCE_SPEC);
+  const syncPolicyRef = useRef<SyncPolicy>(DEFAULT_SYNC_POLICY);
+  const viewersRef = useRef<RoomViewer[]>([]);
   const lastVariantKeyRef = useRef<string | null>(null);
   const batcherRef = useRef(createFrameTimingBatcher());
   const stopSamplerRef = useRef<(() => void) | null>(null);
@@ -278,6 +300,16 @@ export function usePlaybackSync(
     let reportedState: ViewerState | null = null;
     let wasAway = isAway();
     const settledState = (): ViewerState => (isAway() ? "away" : currentZone);
+
+    const pushNotice = (notice: FormattedRoomNotice) => {
+      if (!stopped) {
+        setLatestNotice(notice);
+        setNotices((prev) => [notice, ...prev].slice(0, MAX_ROOM_NOTICE_HISTORY));
+      }
+    };
+
+    const resolveViewerName = (viewerId: string) =>
+      viewersRef.current.find((v) => v.viewerId === viewerId)?.displayName ?? "Ai đó";
 
     const showPhase = (phase: JoinPhase | null, hidden: boolean) => {
       if (!stopped) {
@@ -386,6 +418,17 @@ export function usePlaybackSync(
       }
       seqRef.current = command.seq;
       anchorRef.current = command.anchor;
+      if (command.issuedBy !== WAIT_FOR_ALL_ISSUER) {
+        pushNotice(
+          formatPlaybackCommandNotice({
+            kind: command.kind,
+            positionMs: command.anchor.positionMs,
+            actorName: resolveViewerName(command.issuedBy),
+            seq: command.seq,
+            atServerMs: command.anchor.atServerMs,
+          }),
+        );
+      }
       const video = videoRef.current;
       if (mergingRef.current || !video?.currentSrc) {
         return;
@@ -431,6 +474,7 @@ export function usePlaybackSync(
       anchorRef.current = room.anchor;
       seqRef.current = room.seq;
       sourceSpecRef.current = room.sourceSpec;
+      syncPolicyRef.current = room.syncPolicy;
       drift.setConfig(driftCorrectionFor(room.syncPolicy));
       joined = true;
       if (!stopped) {
@@ -473,6 +517,9 @@ export function usePlaybackSync(
           busy = false;
         });
       drift.restart(true);
+      if (joined && syncPolicyRef.current === "degradeThenSkip") {
+        void hub.invoke(roomHub.reportSkip, "nhảy tới vị trí chung").catch(() => undefined);
+      }
     };
     const applyCorrection = (video: HTMLVideoElement, correction: Correction | null) => {
       if (correction?.kind === "seek") {
@@ -554,32 +601,39 @@ export function usePlaybackSync(
     hub.on(roomHub.playbackCommand, (command: PlaybackCommand) => void onCommand(command));
     // Đổi giữa chừng áp dụng ngay và cả phòng được báo (sync-policy.md mục 5). Free: Drift Correction tắt, Skew vẫn đo.
     hub.on(roomHub.syncPolicyChanged, (change: SyncPolicyChange) => {
+      syncPolicyRef.current = change.policy;
       drift.setConfig(driftCorrectionFor(change.policy));
       if (!stopped) {
         setSyncPolicy(change.policy);
         setSyncPolicyChange(change);
       }
+      pushNotice(formatSyncPolicyNotice(change, syncPolicyNames, commandClock.serverNowMs()));
     });
     hub.on(roomHub.roomWaitChanged, (next: RoomWait) => {
       if (!stopped) {
         setWait(next);
       }
-    });
-    hub.on(roomHub.waitTimeoutChanged, (change: WaitTimeoutChange) => {
-      if (!stopped) {
-        setWaitTimeoutMs(change.timeoutMs);
-        setWaitTimeoutChange(change);
+      if (next.fallenBack.length > 0) {
+        const fallenNames = next.fallenBack.map((id) => resolveViewerName(id));
+        pushNotice(formatWaitFallbackNotice(fallenNames, commandClock.serverNowMs()));
+      } else if (next.endReason === "forced" || next.endReason === "withdrawn") {
+        pushNotice(formatWaitEndedByActorNotice(next.endReason, next.endedBy ?? "Ai đó", commandClock.serverNowMs()));
       }
     });
+    hub.on(roomHub.waitTimeoutChanged, (change: WaitTimeoutChange) => {
+      setWaitTimeoutMs(change.timeoutMs);
+      setWaitTimeoutChange(change);
+      pushNotice(formatWaitTimeoutNotice(change, commandClock.serverNowMs()));
+    });
     hub.on(roomHub.roomViewers, (list: RoomViewer[]) => {
+      viewersRef.current = list;
       if (!stopped) {
         setViewers(list);
       }
     });
     hub.on(roomHub.inviteChanged, (change: InviteChange) => {
-      if (!stopped) {
-        setInviteChange(change);
-      }
+      setInviteChange(change);
+      pushNotice(formatInviteChangeNotice(change, commandClock.serverNowMs()));
     });
     hub.on(roomHub.sourceChanged, (change: SourceChange) => {
       anchorRef.current = change.anchor;
@@ -594,6 +648,7 @@ export function usePlaybackSync(
         drift.restart(false);
         void requestMerge(change.source.source === "mediaFile");
       }
+      pushNotice(formatSourceChangeNotice(change, SOURCE_LABELS, DELIVERY_MODE_LABELS, commandClock.serverNowMs()));
     });
     hub.on(roomHub.roomCapabilitiesChanged, (list: ViewerCapabilitySnapshot[]) => {
       if (!stopped) {
@@ -605,6 +660,7 @@ export function usePlaybackSync(
         setPlaybackControl(change.playbackControl);
         setPlaybackControlChange(change);
       }
+      pushNotice(formatPlaybackControlNotice(change, PLAYBACK_CONTROL_LABELS, commandClock.serverNowMs()));
     });
     hub.on(roomHub.playoutPriorityChanged, (change: PlayoutPriorityChange) => {
       sourceSpecRef.current = { ...sourceSpecRef.current, playoutPriority: change.playoutPriority };
@@ -612,12 +668,29 @@ export function usePlaybackSync(
         setSourceSpec((prev) => ({ ...prev, playoutPriority: change.playoutPriority }));
         setPlayoutPriorityChange(change);
       }
+      pushNotice(formatPlayoutPriorityNotice(change, PLAYOUT_PRIORITY_LABELS, commandClock.serverNowMs()));
     });
     hub.on(roomHub.qualityCeilingChanged, (change: QualityCeilingChange) => {
       if (!stopped) {
         setQualityCeiling(change.ceiling);
         setQualityCeilingChange(change);
       }
+      pushNotice(
+        formatQualityCeilingNotice(change, formatQualityCeilingSummary(change.ceiling), commandClock.serverNowMs()),
+      );
+    });
+    hub.on(roomHub.hostChanged, (change: HostChange) => {
+      if (!stopped) {
+        setConnection((prev) =>
+          prev.kind === "joined"
+            ? { ...prev, room: { ...prev.room, isHost: prev.room.viewerId === change.newHostViewerId } }
+            : prev,
+        );
+      }
+      pushNotice(formatHostChangeNotice(change, commandClock.serverNowMs()));
+    });
+    hub.on(roomHub.roomNotice, (notice: RoomNotice) => {
+      pushNotice(formatRoomNoticeEvent(notice));
     });
     // Mất mạng: video trên máy vẫn chạy theo mốc cũ nên không che; vào lại đi qua Joining.
     hub.onreconnecting(() => {
@@ -707,6 +780,18 @@ export function usePlaybackSync(
   );
   const changeSource = useCallback(
     (request: SetSourceRequest) => hubRef.current?.invoke(roomHub.setSource, request) ?? Promise.resolve(),
+    [],
+  );
+  const transferHost = useCallback(
+    (targetViewerId: string) => hubRef.current?.invoke(roomHub.transferHost, targetViewerId) ?? Promise.resolve(),
+    [],
+  );
+  const requestBreak = useCallback(
+    (note?: string) => hubRef.current?.invoke(roomHub.requestBreak, note ?? null) ?? Promise.resolve(),
+    [],
+  );
+  const reportServerDegrade = useCallback(
+    (detail?: string) => hubRef.current?.invoke(roomHub.reportServerDegrade, detail ?? null) ?? Promise.resolve(),
     [],
   );
   const reportViewerCapabilities = useCallback(
@@ -803,6 +888,8 @@ export function usePlaybackSync(
     playoutPriorityChange,
     qualityCeiling,
     qualityCeilingChange,
+    latestNotice: ready ? latestNotice : null,
+    notices: ready ? notices : [],
     play,
     pause,
     seek,
@@ -811,6 +898,9 @@ export function usePlaybackSync(
     changePlayoutPriority,
     changeQualityCeiling,
     changeSource,
+    transferHost,
+    requestBreak,
+    reportServerDegrade,
     reportViewerCapabilities,
     reportVariant,
     forceRun,
@@ -839,41 +929,42 @@ export function useWaitCountdown(wait: RoomWait, serverNowMs: () => number): num
   return secondsLeft;
 }
 
-const names = (ids: string[], viewers: RoomViewer[]) =>
-  ids.map((id) => viewers.find((v) => v.viewerId === id)?.displayName ?? "một người").join(", ");
-
-// Không ai bị bất ngờ: hết đợt chờ, có người rơi về Degrade then Skip, hay Host đổi thời gian chờ thì cả phòng được báo.
-export function useWaitNotices(
+// Thông báo hợp nhất trong app cho cả phòng (toast AntD, không dùng OS notification; user-journey.md mục 2).
+export function useRoomNoticeToast(
+  latestNotice: FormattedRoomNotice | null,
   wait: RoomWait,
-  timeoutChange: WaitTimeoutChange | null,
   selfViewerId: string | null,
-  viewers: RoomViewer[],
 ) {
   const { message } = App.useApp();
-  // Tên chỉ để hiện trong thông báo: đổi danh sách không được làm thông báo cũ hiện lại.
-  const viewersRef = useRef(viewers);
+  const lastNoticeIdRef = useRef<string | null>(null);
+  const selfWaitWarnedRef = useRef(false);
+
   useEffect(() => {
-    viewersRef.current = viewers;
-  }, [viewers]);
-  useEffect(() => {
-    const fallen = wait.fallenBack.filter((id) => id !== selfViewerId);
-    if (selfViewerId !== null && wait.fallenBack.includes(selfViewerId)) {
+    const isSelfFallen = selfViewerId !== null && wait.fallenBack.includes(selfViewerId);
+    if (isSelfFallen && !selfWaitWarnedRef.current) {
+      selfWaitWarnedRef.current = true;
       void message.warning("Phòng không chờ bạn nữa: máy bạn sẽ tự nhảy tới vị trí của phòng để không bị spoil.", 8);
-    } else if (fallen.length > 0) {
-      void message.info(`Phòng chạy tiếp, không chờ ${names(fallen, viewersRef.current)} nữa.`);
+      if (latestNotice) {
+        lastNoticeIdRef.current = latestNotice.id;
+      }
+      return;
     }
-    if (wait.endReason === "forced" || wait.endReason === "withdrawn") {
-      const what = wait.endReason === "forced" ? "cho phòng chạy luôn" : "bảo phòng đừng chờ mình";
-      void message.info(`${wait.endedBy ?? "Ai đó"} ${what}.`);
+
+    if (!isSelfFallen) {
+      selfWaitWarnedRef.current = false;
     }
-  }, [wait, selfViewerId, message]);
-  useEffect(() => {
-    if (timeoutChange) {
-      void message.info(
-        `${timeoutChange.changedBy} đặt thời gian chờ tối đa là ${timeoutChange.timeoutMs / 1000} giây.`,
-      );
+
+    if (!latestNotice || latestNotice.id === lastNoticeIdRef.current) {
+      return;
     }
-  }, [timeoutChange, message]);
+
+    lastNoticeIdRef.current = latestNotice.id;
+    if (latestNotice.severity === "warning") {
+      void message.warning(latestNotice.text, latestNotice.durationSec);
+    } else {
+      void message.info(latestNotice.text, latestNotice.durationSec);
+    }
+  }, [latestNotice, wait, selfViewerId, message]);
 }
 
 const syncPolicyNames: Record<SyncPolicy, string> = {
@@ -883,76 +974,6 @@ const syncPolicyNames: Record<SyncPolicy, string> = {
 };
 
 export const syncPolicyName = (policy: SyncPolicy) => syncPolicyNames[policy];
-
-// Toast cho cả phòng khi Host đổi Sync Policy (sync-policy.md, Gợi ý cho team).
-export function useSyncPolicyNotice(change: SyncPolicyChange | null) {
-  const { message } = App.useApp();
-  useEffect(() => {
-    if (change) {
-      void message.info(`${change.changedBy} đổi Sync Policy sang ${syncPolicyName(change.policy)}`);
-    }
-  }, [change, message]);
-}
-
-// Toast cho cả phòng khi Host đổi link mời mới (không ai bị bất ngờ, user-journey.md mục 2).
-export function useInviteNotice(change: InviteChange | null) {
-  const { message } = App.useApp();
-  useEffect(() => {
-    if (change) {
-      void message.info(`${change.changedBy} đã đổi link mời mới. Link cũ không còn hiệu lực.`);
-    }
-  }, [change, message]);
-}
-
-// Toast cho cả phòng khi Host đổi Source hoặc Delivery Mode giữa chừng (user-journey.md mục 2, 8).
-export function useSourceNotice(change: SourceChange | null) {
-  const { message } = App.useApp();
-  useEffect(() => {
-    if (change) {
-      const sourceLabel = SOURCE_LABELS[change.source.source];
-      const modeLabel = DELIVERY_MODE_LABELS[change.source.deliveryMode];
-      void message.info(
-        `${change.changedBy} đã đổi Source sang ${sourceLabel} (${modeLabel}). Cả phòng đang đi qua Joining.`,
-      );
-    }
-  }, [change, message]);
-}
-
-// Toast cho cả phòng khi Host đổi Playback Control giữa chừng (#37).
-export function usePlaybackControlNotice(change: PlaybackControlChange | null) {
-  const { message } = App.useApp();
-  useEffect(() => {
-    if (change) {
-      void message.info(
-        `${change.changedBy} đã đổi Playback Control sang ${PLAYBACK_CONTROL_LABELS[change.playbackControl]}.`,
-      );
-    }
-  }, [change, message]);
-}
-
-// Toast cho cả phòng khi Host đổi Playout Priority giữa chừng (#37).
-export function usePlayoutPriorityNotice(change: PlayoutPriorityChange | null) {
-  const { message } = App.useApp();
-  useEffect(() => {
-    if (change) {
-      void message.info(
-        `${change.changedBy} đã đổi Playout Priority sang ${PLAYOUT_PRIORITY_LABELS[change.playoutPriority]}.`,
-      );
-    }
-  }, [change, message]);
-}
-
-// Toast cho cả phòng khi Host đổi Quality Ceiling của Room giữa chừng (#37).
-export function useQualityCeilingNotice(change: QualityCeilingChange | null) {
-  const { message } = App.useApp();
-  useEffect(() => {
-    if (change) {
-      void message.info(
-        `${change.changedBy} đã đổi Quality Ceiling thành ${formatQualityCeilingSummary(change.ceiling)}.`,
-      );
-    }
-  }, [change, message]);
-}
 
 // Nạp thông tin instance, Skew hiện tại của Room và danh sách library đã phân tích cho dòng "Dự báo cho Room này".
 export function useRoomForecastContext(
