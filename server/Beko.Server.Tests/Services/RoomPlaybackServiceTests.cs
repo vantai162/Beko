@@ -199,6 +199,59 @@ public sealed class RoomPlaybackServiceTests
     }
 
     [Fact]
+    public void VariantChangedUpdatesViewerQualityAndNotifiesTheRoomUntilClearedOnSourceSwitch()
+    {
+        var host = _playback.Join("h1", _inviteCode, "Host", _hostToken)!;
+        var guest = _playback.Join("g1", _inviteCode, "Lan", null)!;
+
+        var first = _playback.ReportViewerEvent(
+            "g1",
+            new ViewerEventReport(
+                ViewerEventKinds.VariantChanged,
+                StartMs,
+                null,
+                "1080p SDR · 23.976 fps · Direct Play",
+                "auto"));
+        Assert.Equal(new ViewerEventOutcome(true, host.RoomId), first);
+
+        // Lặp lại đúng chất lượng cũ thì không phát lại RoomViewers.
+        var duplicate = _playback.ReportViewerEvent(
+            "g1",
+            new ViewerEventReport(
+                ViewerEventKinds.VariantChanged,
+                StartMs + 500,
+                null,
+                "1080p SDR · 23.976 fps · Direct Play",
+                "auto"));
+        Assert.Equal(new ViewerEventOutcome(true, null), duplicate);
+
+        // Khi bị hạ chất lượng kèm lý do, cả phòng thấy chất lượng mới và lý do trên RoomViewer.
+        var degraded = _playback.ReportViewerEvent(
+            "g1",
+            new ViewerEventReport(
+                ViewerEventKinds.VariantChanged,
+                StartMs + 1000,
+                null,
+                "720p SDR · 23.976 fps · Transcode hình",
+                "degrade",
+                "1080p SDR · 23.976 fps · Direct Play",
+                "Mạng/máy yếu: tạm hạ chất lượng"));
+        Assert.Equal(new ViewerEventOutcome(true, host.RoomId), degraded);
+
+        var lan = Assert.Single(_playback.Viewers(host.RoomId), v => v.ViewerId == guest.ViewerId);
+        Assert.NotNull(lan.Quality);
+        Assert.Equal("720p SDR · 23.976 fps · Transcode hình", lan.Quality.Label);
+        Assert.True(lan.Quality.Degraded);
+        Assert.Equal("1080p SDR · 23.976 fps · Direct Play", lan.Quality.DegradedFrom);
+        Assert.Equal("Mạng/máy yếu: tạm hạ chất lượng", lan.Quality.Detail);
+
+        // Host đổi Source mới -> xoá chất lượng cũ khỏi danh sách RoomViewer.
+        _playback.SetSource("h1", new SetSourceRequest(SourceKinds.ExternalUrl, null, null, "https://youtu.be/xyz"));
+        lan = Assert.Single(_playback.Viewers(host.RoomId), v => v.ViewerId == guest.ViewerId);
+        Assert.Null(lan.Quality);
+    }
+
+    [Fact]
     public void DisconnectedViewerStaysListedAsOfflineAndComesBackThroughJoining()
     {
         var first = _playback.Join("c1", _inviteCode, "An", null)!;

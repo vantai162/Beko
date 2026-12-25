@@ -17,6 +17,7 @@ import type {
   SourceChange,
   SyncPolicy,
   SyncPolicyChange,
+  VariantChangeReason,
   ViewerCapabilityReportRequest,
   ViewerCapabilitySnapshot,
   WaitTimeoutChange,
@@ -56,6 +57,7 @@ export type PlaybackSync = {
   lastCommand: LastCommand | null;
   // Vùng của chính Viewer này (Drift Correction, #9) và trạng thái của mọi người trong Room.
   zone: SyncZone;
+  isAway: boolean;
   viewers: RoomViewer[];
   syncPolicy: SyncPolicy;
   // Lần Host đổi Sync Policy gần nhất (để báo cả phòng); null khi chưa ai đổi từ lúc vào.
@@ -84,6 +86,12 @@ export type PlaybackSync = {
   changeQualityCeiling: (request: SetQualityCeilingRequest) => Promise<void>;
   changeSource: (request: SetSourceRequest) => Promise<void>;
   reportViewerCapabilities: (report: ViewerCapabilityReportRequest) => Promise<void>;
+  reportVariant: (
+    variantId: string,
+    reason: VariantChangeReason,
+    degradedFrom?: string | null,
+    detail?: string | null,
+  ) => void;
   forceRun: () => Promise<void>;
   withdrawFromWait: () => Promise<void>;
   changeWaitTimeout: (timeoutMs: number) => Promise<void>;

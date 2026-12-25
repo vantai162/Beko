@@ -152,6 +152,9 @@ public sealed partial class RoomPlaybackService(
 
         // Kết quả dò khả năng phát mới nhất theo ViewerId cho SourceSeq hiện tại (#35).
         public Dictionary<string, ViewerCapabilitySnapshot> Capabilities { get; } = new(StringComparer.Ordinal);
+
+        // Chất lượng / Variant đang phát gần nhất của từng ViewerId (quality.md mục 21).
+        public Dictionary<string, ViewerQuality> Qualities { get; } = new(StringComparer.Ordinal);
     }
 
     private sealed record RoomMember(string ViewerId, string DisplayName, bool IsHost);
@@ -373,6 +376,7 @@ public sealed partial class RoomPlaybackService(
             rooms.UpdateRoomSource(viewer.RoomId, resolved.Spec);
             room.SourceSeq++;
             room.Capabilities.Clear();
+            room.Qualities.Clear();
             room.Anchor = Playhead.Initial(nowMs);
             room.Seq++;
 
@@ -700,7 +704,8 @@ public sealed partial class RoomPlaybackService(
                     m.DisplayName,
                     m.IsHost,
                     room.States.GetValueOrDefault(m.ViewerId, ViewerStates.Joining),
-                    online.Contains(m)))
+                    online.Contains(m),
+                    room.Qualities.GetValueOrDefault(m.ViewerId)))
                 .ToList();
         }
     }
@@ -723,17 +728,41 @@ public sealed partial class RoomPlaybackService(
 
         object payload = report.Kind == ViewerEventKinds.StateChanged
             ? new { state = report.State }
-            : new { variantId = report.VariantId, reason = report.Reason };
+            : new
+            {
+                variantId = report.VariantId,
+                reason = report.Reason,
+                degradedFrom = report.DegradedFrom,
+                detail = report.Detail,
+            };
         telemetry.Record(viewer.RoomId, viewer.ViewerId, report.AtServerMs, report.Kind, payload);
-        if (report.Kind != ViewerEventKinds.StateChanged)
-        {
-            return new ViewerEventOutcome(true, null);
-        }
 
         lock (_gate)
         {
-            if (!_rooms.TryGetValue(viewer.RoomId, out var room) ||
-                room.States.GetValueOrDefault(viewer.ViewerId) == report.State)
+            if (!_rooms.TryGetValue(viewer.RoomId, out var room))
+            {
+                return new ViewerEventOutcome(true, null);
+            }
+
+            if (report.Kind == ViewerEventKinds.VariantChanged)
+            {
+                var nextQuality = new ViewerQuality(
+                    Label: report.VariantId!.Trim(),
+                    Reason: report.Reason,
+                    Degraded: string.Equals(report.Reason, "degrade", StringComparison.Ordinal) ||
+                              !string.IsNullOrWhiteSpace(report.DegradedFrom),
+                    DegradedFrom: string.IsNullOrWhiteSpace(report.DegradedFrom) ? null : report.DegradedFrom.Trim(),
+                    Detail: string.IsNullOrWhiteSpace(report.Detail) ? null : report.Detail.Trim());
+                if (Equals(room.Qualities.GetValueOrDefault(viewer.ViewerId), nextQuality))
+                {
+                    return new ViewerEventOutcome(true, null);
+                }
+
+                room.Qualities[viewer.ViewerId] = nextQuality;
+                return new ViewerEventOutcome(true, viewer.RoomId);
+            }
+
+            if (room.States.GetValueOrDefault(viewer.ViewerId) == report.State)
             {
                 return new ViewerEventOutcome(true, null);
             }

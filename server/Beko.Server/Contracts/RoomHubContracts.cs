@@ -170,9 +170,23 @@ public static class RoomHubEvents
     public const string QualityCeilingChanged = "QualityCeilingChanged";
 }
 
+// Chất lượng / Variant đang phát của từng Viewer cho cả phòng thấy (quality.md mục 21, sync-policy.md mục 18).
+public sealed record ViewerQuality(
+    string Label,
+    string? Reason = null,
+    bool Degraded = false,
+    string? DegradedFrom = null,
+    string? Detail = null);
+
 // Trạng thái của một Viewer cho cả phòng thấy (sync-policy.md mục 18). State: inSync, correcting, lagging, joining, away.
 // Online = false khi mất kết nối; vào lại bằng token giữ nguyên ViewerId.
-public sealed record RoomViewer(string ViewerId, string DisplayName, bool IsHost, string State, bool Online);
+public sealed record RoomViewer(
+    string ViewerId,
+    string DisplayName,
+    bool IsHost,
+    string State,
+    bool Online,
+    ViewerQuality? Quality = null);
 
 public sealed record CoordinatorHealth(MediaHealth? Media, double? MediaRttMs, string? MediaError);
 
@@ -181,7 +195,14 @@ public sealed record FrameTiming(double MediaTimeMs, double PresentedAtMs);
 
 // Sự kiện do Viewer báo cho timeline: StateChanged (state: inSync, correcting, lagging, joining, away) hoặc
 // VariantChanged (variantId, reason: viewer, auto, degrade).
-public sealed record ViewerEventReport(string Kind, long AtServerMs, string? State, string? VariantId, string? Reason);
+public sealed record ViewerEventReport(
+    string Kind,
+    long AtServerMs,
+    string? State,
+    string? VariantId,
+    string? Reason,
+    string? DegradedFrom = null,
+    string? Detail = null);
 
 public static class ViewerStates
 {

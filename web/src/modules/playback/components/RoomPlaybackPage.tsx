@@ -2,7 +2,9 @@ import { Alert, Button, Card, Flex, Form, Input, Layout, Spin, Tag, Typography }
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
+import { loadAwayPreferences } from "~/lib/away/awaySettings";
 import { tracksFromMediaAnalysis, tracksFromPickedFile } from "~/lib/playback/analysisTracks";
+import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
 import { DELIVERY_MODE_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
@@ -45,11 +47,16 @@ export function RoomPlaybackPage() {
   const baselineProbe = useDeviceBaselineProbe();
   const videoRef = useRef<HTMLVideoElement>(null);
   const [localMedia, setLocalMedia] = useState<{ sourceKey: string; file: File; url: string } | null>(null);
+  const [videoMeta, setVideoMeta] = useState<{ sourceKey: string; width: number; height: number } | null>(null);
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
   const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef);
 
   const currentSourceKey = `${sync.sourceSpec.source}:${sync.sourceSpec.target ?? ""}`;
   const activeLocalMedia = localMedia?.sourceKey === currentSourceKey ? localMedia : null;
+  const activeVideoDims = useMemo(
+    () => (videoMeta?.sourceKey === currentSourceKey ? { width: videoMeta.width, height: videoMeta.height } : null),
+    [currentSourceKey, videoMeta],
+  );
 
   useEffect(() => {
     const objectUrl = localMedia?.url;
@@ -134,6 +141,38 @@ export function RoomPlaybackPage() {
     sync.sourceSeq,
     sync.sourceSpec.deliveryMode,
     sync.sourceSpec.source,
+    trackCapabilities.pending,
+    trackCapabilities.tracks,
+  ]);
+
+  useEffect(() => {
+    if (sync.connection.kind !== "joined" || trackCapabilities.pending) {
+      return;
+    }
+    const awayPrefs = loadAwayPreferences();
+    const report = buildViewerQualityReport({
+      sourceSpec: sync.sourceSpec,
+      hasLocalFile: activeLocalMedia !== null,
+      videoDims: activeVideoDims,
+      trackDecisions: trackCapabilities.tracks,
+      isAway: sync.isAway,
+      awayFeatureEnabled: awayPrefs.featureEnabled,
+      awayMode: awayPrefs.mode,
+      serverBudgetMessage: forecastCtx.overview?.budgetDegrade.degrade
+        ? forecastCtx.overview.budgetDegrade.message
+        : null,
+    });
+    sync.reportVariant(report.variantId, report.reason, report.degradedFrom, report.detail);
+  }, [
+    activeLocalMedia,
+    activeVideoDims,
+    forecastCtx.overview?.budgetDegrade.degrade,
+    forecastCtx.overview?.budgetDegrade.message,
+    sync,
+    sync.connection.kind,
+    sync.isAway,
+    sync.sourceSeq,
+    sync.sourceSpec,
     trackCapabilities.pending,
     trackCapabilities.tracks,
   ]);
@@ -371,6 +410,14 @@ export function RoomPlaybackPage() {
                     preload="auto"
                     playsInline
                     style={{ width: "100%", visibility: sync.joining?.hidden ? "hidden" : "visible" }}
+                    onLoadedMetadata={(e) => {
+                      const video = e.currentTarget;
+                      setVideoMeta({
+                        sourceKey: currentSourceKey,
+                        width: video.videoWidth,
+                        height: video.videoHeight,
+                      });
+                    }}
                     onLoadedData={sync.onVideoLoaded}
                   />
                 )}
