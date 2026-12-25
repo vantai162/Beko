@@ -18,6 +18,12 @@ public sealed record StreamAllocationOperationResult(
     ApiErrorResponse? Error,
     EncodeSharingSpec? Sharing = null);
 
+public sealed record RoomCeilingUpdateResult(
+    bool Succeeded,
+    RoomQualityCeiling? Ceiling,
+    string? ErrorCode,
+    string? ErrorMessage);
+
 public sealed class InstanceCoordinatorService
 {
     private readonly Lock _gate = new();
@@ -42,13 +48,14 @@ public sealed class InstanceCoordinatorService
         public required string HostViewerId { get; set; }
         public required string HostToken { get; init; }
         public required string HostDisplayName { get; set; }
-        public required RoomQualityCeiling Ceiling { get; init; }
+        public required RoomQualityCeiling Ceiling { get; set; }
         public required long CreatedAtMs { get; init; }
-        public double ReservedUploadMbps { get; init; }
+        public double ReservedUploadMbps { get; set; }
         public double AllocatedStreamUploadMbps { get; set; }
         public int UsedEncodeSlots { get; set; }
         public long WaitTimeoutMs { get; init; }
-        public string PlaybackControl { get; init; } = PlaybackControls.Everyone;
+        public string PlaybackControl { get; set; } = PlaybackControls.Everyone;
+        public string SyncPolicy { get; set; } = SyncPolicies.WaitForAll;
         public required RoomSourceSpec SourceSpec { get; set; }
         public double TotalCommittedUploadMbps => Math.Max(ReservedUploadMbps, AllocatedStreamUploadMbps);
     }
@@ -286,6 +293,30 @@ public sealed class InstanceCoordinatorService
                         sourceResolution.ErrorMessage ?? "Lựa chọn Source / Delivery Mode không hợp lệ."));
             }
 
+            var syncPolicy = string.IsNullOrWhiteSpace(request.SyncPolicy)
+                ? RoomSourcePolicy.DefaultSyncPolicy(sourceResolution.Spec.Source)
+                : request.SyncPolicy.Trim();
+            if (!SyncPolicies.All.Contains(syncPolicy))
+            {
+                return new CreateRoomOperationResult(
+                    StatusCodes.Status400BadRequest,
+                    null,
+                    new ApiErrorResponse("invalid_sync_policy", "Sync Policy không hợp lệ."));
+            }
+
+            if (!RoomSourcePolicy.IsSyncPolicyAllowed(
+                    sourceResolution.Spec.Source,
+                    sourceResolution.Spec.PlayoutPriority,
+                    syncPolicy))
+            {
+                return new CreateRoomOperationResult(
+                    StatusCodes.Status400BadRequest,
+                    null,
+                    new ApiErrorResponse(
+                        "wait_for_all_locked_interactive",
+                        "Ở chế độ Interactive, Wait for All bị khoá vì chờ làm đơ màn hình người đang thao tác."));
+            }
+
             var usage = ComputeUsageLocked();
             var admission = InstanceQualityPolicy.CanCreateRoom(
                 effectiveCeiling,
@@ -329,6 +360,7 @@ public sealed class InstanceCoordinatorService
                 ReservedUploadMbps = ceilingResult.RoomCeiling.ReservedUploadMbps,
                 WaitTimeoutMs = waitTimeoutMs,
                 PlaybackControl = playbackControl,
+                SyncPolicy = syncPolicy,
                 SourceSpec = sourceResolution.Spec,
             };
             _rooms.Add(roomState);
@@ -524,6 +556,82 @@ public sealed class InstanceCoordinatorService
             return true;
         }
     }
+
+    public bool UpdateRoomSyncPolicy(string roomId, string syncPolicy)
+    {
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (room is null)
+            {
+                return false;
+            }
+
+            room.SyncPolicy = syncPolicy;
+            return true;
+        }
+    }
+
+    public bool UpdateRoomPlaybackControl(string roomId, string playbackControl)
+    {
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (room is null)
+            {
+                return false;
+            }
+
+            room.PlaybackControl = playbackControl;
+            return true;
+        }
+    }
+
+    public RoomCeilingUpdateResult UpdateRoomCeiling(
+        string roomId,
+        int? maxHeight,
+        int? maxFps,
+        double? reservedUploadMbps)
+    {
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (room is null)
+            {
+                return new RoomCeilingUpdateResult(false, null, "room_not_found", "Không tìm thấy Room.");
+            }
+
+            var effectiveCeiling = EffectiveCeilingLocked();
+            var resolved = InstanceQualityPolicy.ResolveRoomCeiling(
+                effectiveCeiling,
+                maxHeight ?? room.Ceiling.MaxHeight,
+                maxFps ?? room.Ceiling.MaxFps,
+                reservedUploadMbps ?? room.Ceiling.ReservedUploadMbps);
+            if (!resolved.Succeeded || resolved.RoomCeiling is null)
+            {
+                return new RoomCeilingUpdateResult(false, null, resolved.ErrorCode, resolved.ErrorMessage);
+            }
+
+            var previousCommitment = room.TotalCommittedUploadMbps;
+            var newCommitment = Math.Max(resolved.RoomCeiling.ReservedUploadMbps, room.AllocatedStreamUploadMbps);
+            var deltaUpload = Math.Max(0, newCommitment - previousCommitment);
+            var usage = ComputeUsageLocked();
+            var budgetCheck = InstanceQualityPolicy.CanAllocateStreamResources(
+                effectiveCeiling,
+                usage.UsedUploadMbps,
+                usage.UsedEncodeSlots,
+                deltaUpload,
+                additionalEncodeSlots: 0);
+            if (!budgetCheck.Allowed)
+            {
+                return new RoomCeilingUpdateResult(false, null, budgetCheck.ErrorCode, budgetCheck.ErrorMessage);
+            }
+
+            room.Ceiling = resolved.RoomCeiling;
+            room.ReservedUploadMbps = resolved.RoomCeiling.ReservedUploadMbps;
+            return new RoomCeilingUpdateResult(true, resolved.RoomCeiling, null, null);
+        }
+    }
     private double EffectiveUploadMbpsLocked() =>
         UploadBudgetPolicy.ResolveEffectiveUploadMbps(
             _instanceCeiling.TotalUploadMbps,
@@ -563,7 +671,8 @@ public sealed class InstanceCoordinatorService
             state.CreatedAtMs,
             state.WaitTimeoutMs,
             state.PlaybackControl,
-            state.SourceSpec);
+            state.SourceSpec,
+            state.SyncPolicy);
 
     private static string CreateRandomToken(int byteCount) =>
         Convert.ToBase64String(RandomNumberGenerator.GetBytes(byteCount))

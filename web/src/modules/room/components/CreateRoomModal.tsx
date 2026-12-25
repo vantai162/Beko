@@ -1,15 +1,20 @@
-import { Alert, Button, Card, Checkbox, Flex, Form, Input, InputNumber, Modal, Select, Space, Typography } from "antd";
+import { Alert, Button, Card, Checkbox, Flex, Form, Input, Modal, Space } from "antd";
 import { useMemo, useState } from "react";
 
-import { buildCeilingFpsOptions, buildCeilingHeightOptions } from "~/lib/adminAuth";
-import type { SourceMediaSummary } from "~/lib/contracts";
+import type {
+  PlaybackControl,
+  PlayoutPriority,
+  RoomQualityCeiling,
+  SourceMediaSummary,
+  SyncPolicy,
+} from "~/lib/contracts";
+import { DEFAULT_PLAYBACK_CONTROL, resolveSyncPolicyForSourceChange } from "~/lib/roomSettings";
 import { computeRoomForecast } from "~/lib/scenarios/forecast";
-import { defaultSyncPolicyForSource } from "~/lib/source/sourceRules";
-import { WaitTimeoutInput } from "~/shared/components/WaitTimeoutInput";
+import { defaultSyncPolicyForSource, isLiveSourceKind } from "~/lib/source/sourceRules";
 import { DEFAULT_WAIT_TIMEOUT_MS } from "~/lib/sync/waitForAll";
+import { RoomSettingsFields } from "~/modules/room/components/RoomSettingsFields";
 import { SourceDeliverySelector, type SourceDeliveryDraft } from "~/modules/room/components/SourceDeliverySelector";
 import type { CreateRoomFormInput, RoomLobbyState } from "~/modules/room/room.types";
-import { tabularNums } from "~/shared/theme/tokens";
 
 type CreateRoomModalProps = {
   open: boolean;
@@ -31,6 +36,8 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
   const [selectedFps, setSelectedFps] = useState<number | null>(null);
   const [reservedUploadMbps, setReservedUploadMbps] = useState<number>(0);
   const [waitTimeoutMs, setWaitTimeoutMs] = useState(DEFAULT_WAIT_TIMEOUT_MS);
+  const [playbackControl, setPlaybackControl] = useState<PlaybackControl>(DEFAULT_PLAYBACK_CONTROL);
+  const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>("waitForAll");
   const [sourceDraft, setSourceDraft] = useState<SourceDeliveryDraft>({
     source: "mediaFile",
     deliveryMode: "clientPlayback",
@@ -40,6 +47,10 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
 
   const effectiveHeight = ceiling ? Math.min(selectedHeight ?? ceiling.maxHeight, ceiling.maxHeight) : 1080;
   const effectiveFps = ceiling ? Math.min(selectedFps ?? ceiling.maxFps, ceiling.maxFps) : 60;
+  const roomCeilingDraft: RoomQualityCeiling = useMemo(
+    () => ({ maxHeight: effectiveHeight, maxFps: effectiveFps, reservedUploadMbps }),
+    [effectiveFps, effectiveHeight, reservedUploadMbps],
+  );
 
   const selectedAnalysis = useMemo((): SourceMediaSummary | null => {
     if (sourceDraft.source !== "mediaFile" || !sourceDraft.target.trim()) {
@@ -75,8 +86,26 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
     [selectedAnalysis, sourceDraft.deliveryMode, sourceDraft.playoutPriority, sourceDraft.source, state.overview],
   );
 
-  const heightOptions = useMemo(() => (ceiling ? buildCeilingHeightOptions(ceiling) : []), [ceiling]);
-  const fpsOptions = useMemo(() => (ceiling ? buildCeilingFpsOptions(ceiling) : []), [ceiling]);
+  const handleSourceDraftChange = (next: SourceDeliveryDraft) => {
+    const liveChanged = isLiveSourceKind(next.source) !== isLiveSourceKind(sourceDraft.source);
+    const nextPolicy = liveChanged
+      ? defaultSyncPolicyForSource(next.source)
+      : resolveSyncPolicyForSourceChange(next.source, next.playoutPriority, syncPolicy);
+    setSourceDraft(next);
+    setSyncPolicy(nextPolicy);
+  };
+
+  const handlePlayoutPriorityChange = (priority: PlayoutPriority) => {
+    const nextSourceDraft: SourceDeliveryDraft = { ...sourceDraft, playoutPriority: priority };
+    setSourceDraft(nextSourceDraft);
+    setSyncPolicy((prev) => resolveSyncPolicyForSourceChange(sourceDraft.source, priority, prev));
+  };
+
+  const handleCeilingChange = (next: RoomQualityCeiling) => {
+    setSelectedHeight(next.maxHeight);
+    setSelectedFps(next.maxFps);
+    setReservedUploadMbps(next.reservedUploadMbps);
+  };
 
   const handleOk = async () => {
     const passwordToSend = adminPassword;
@@ -90,6 +119,8 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
       maxFps: effectiveFps,
       reservedUploadMbps,
       waitTimeoutMs,
+      playbackControl,
+      syncPolicy,
       source: sourceDraft.source,
       deliveryMode: sourceDraft.deliveryMode,
       playoutPriority: sourceDraft.playoutPriority,
@@ -176,72 +207,36 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
           />
         </Form.Item>
 
-        <Form.Item
-          label="Wait for All: chờ người đang lag tối đa"
-          extra={`Sync Policy mặc định cho Source này: ${
-            defaultSyncPolicyForSource(sourceDraft.source) === "degradeThenSkip" ? "Degrade then Skip" : "Wait for All"
-          }. Đổi được giữa chừng trong Room.`}
-        >
-          <WaitTimeoutInput valueMs={waitTimeoutMs} onChange={setWaitTimeoutMs} />
-        </Form.Item>
+        <Flex vertical gap="middle">
+          <Card size="small" title="Chọn Source & Delivery Mode">
+            <SourceDeliverySelector
+              value={sourceDraft}
+              libraryFiles={state.libraryFiles}
+              roomForecast={roomForecast}
+              showPlayoutPriority={false}
+              onChange={handleSourceDraftChange}
+            />
+          </Card>
 
-        <Card size="small" title="Chọn Source & Delivery Mode" style={{ marginBottom: 16 }}>
-          <SourceDeliverySelector
-            value={sourceDraft}
-            libraryFiles={state.libraryFiles}
-            roomForecast={roomForecast}
-            onChange={setSourceDraft}
-          />
-        </Card>
-
-        {ceiling && (
-          <Flex vertical gap="small">
-            <Flex gap="small">
-              <Form.Item label="Trần độ phân giải Room" style={{ flex: 1, marginBottom: 8 }}>
-                <Select
-                  value={effectiveHeight}
-                  onChange={setSelectedHeight}
-                  data-testid="room-ceiling-height-select"
-                  options={heightOptions.map((opt) => ({
-                    value: opt.value,
-                    disabled: !opt.enabled,
-                    label: opt.enabled ? opt.label : `${opt.label} (Khoá: ${opt.lockedReason})`,
-                  }))}
-                />
-              </Form.Item>
-
-              <Form.Item label="Trần fps Room" style={{ flex: 1, marginBottom: 8 }}>
-                <Select
-                  value={effectiveFps}
-                  onChange={setSelectedFps}
-                  data-testid="room-ceiling-fps-select"
-                  options={fpsOptions.map((opt) => ({
-                    value: opt.value,
-                    disabled: !opt.enabled,
-                    label: opt.enabled ? opt.label : `${opt.label} (Khoá: ${opt.lockedReason})`,
-                  }))}
-                />
-              </Form.Item>
-            </Flex>
-
-            <Form.Item label={`Upload dự phòng cho Room (tối đa còn lại ${remainingUpload.toFixed(1)} Mbit/s)`}>
-              <InputNumber
-                min={0}
-                max={remainingUpload}
-                step={5}
-                value={reservedUploadMbps}
-                onChange={(val) => setReservedUploadMbps(typeof val === "number" ? val : 0)}
-                suffix="Mbit/s"
-                style={{ width: "100%" }}
-              />
-            </Form.Item>
-
-            <Typography.Text type="secondary" style={tabularNums}>
-              Các Room trên instance này dùng chung Quality Ceiling ({ceiling.maxHeight}p · {ceiling.maxFps} fps) và
-              ngân sách upload {ceiling.totalUploadMbps.toFixed(1)} Mbit/s.
-            </Typography.Text>
-          </Flex>
-        )}
+          <Card size="small" title="Room Settings (cài đặt khi tạo Room)">
+            <RoomSettingsFields
+              source={sourceDraft.source}
+              syncPolicy={syncPolicy}
+              waitTimeoutMs={waitTimeoutMs}
+              playbackControl={playbackControl}
+              playoutPriority={sourceDraft.playoutPriority}
+              ceiling={roomCeilingDraft}
+              instanceCeiling={ceiling ?? null}
+              maxUploadInput={remainingUpload}
+              canEdit
+              onSyncPolicyChange={setSyncPolicy}
+              onWaitTimeoutChange={setWaitTimeoutMs}
+              onPlaybackControlChange={setPlaybackControl}
+              onPlayoutPriorityChange={handlePlayoutPriorityChange}
+              onCeilingDraftChange={handleCeilingChange}
+            />
+          </Card>
+        </Flex>
       </Form>
     </Modal>
   );

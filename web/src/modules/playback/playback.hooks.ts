@@ -12,12 +12,18 @@ import {
   type InviteChange,
   type PlaybackCommand,
   type PlaybackControl,
+  type PlaybackControlChange,
+  type PlayoutPriority,
+  type PlayoutPriorityChange,
+  type QualityCeilingChange,
   type RoomInfo,
+  type RoomQualityCeiling,
   type RoomSkewSummary,
   type RoomSnapshot,
   type RoomSourceSpec,
   type RoomViewer,
   type RoomWait,
+  type SetQualityCeilingRequest,
   type SetSourceRequest,
   type SourceChange,
   type SyncPolicy,
@@ -40,10 +46,12 @@ import { startDriftTicker } from "~/lib/away/driftTicker";
 import { clockReport, clockSample, nextPingDelayMs, type ClockSample } from "~/lib/clock";
 import {
   DELIVERY_MODE_LABELS,
+  PLAYOUT_PRIORITY_LABELS,
   SOURCE_JOIN_LOAD_STEP_MS,
   SOURCE_JOIN_MERGE_STEP_MS,
   SOURCE_LABELS,
 } from "~/lib/source/sourceRules";
+import { PLAYBACK_CONTROL_LABELS, formatQualityCeilingSummary } from "~/lib/roomSettings";
 import type { MediaAnalysis } from "~/modules/library/library.types";
 import type { Correction } from "~/lib/sync/driftCorrection";
 import { isClockReadyToJoin, JOIN_SEEK_LEAD_MS, runJoin, type JoinPhase } from "~/lib/sync/joining";
@@ -90,6 +98,11 @@ const DEFAULT_SOURCE_SPEC: RoomSourceSpec = {
   playoutPriority: null,
   target: null,
   media: null,
+};
+const DEFAULT_ROOM_CEILING: RoomQualityCeiling = {
+  maxHeight: 1080,
+  maxFps: 60,
+  reservedUploadMbps: 0,
 };
 
 export function useRoomInviteLookup(inviteCode: string): InviteLookupState {
@@ -213,6 +226,10 @@ export function usePlaybackSync(
   const [waitTimeoutMs, setWaitTimeoutMs] = useState(DEFAULT_WAIT_TIMEOUT_MS);
   const [waitTimeoutChange, setWaitTimeoutChange] = useState<WaitTimeoutChange | null>(null);
   const [playbackControl, setPlaybackControl] = useState<PlaybackControl>("everyone");
+  const [playbackControlChange, setPlaybackControlChange] = useState<PlaybackControlChange | null>(null);
+  const [playoutPriorityChange, setPlayoutPriorityChange] = useState<PlayoutPriorityChange | null>(null);
+  const [qualityCeiling, setQualityCeiling] = useState<RoomQualityCeiling>(DEFAULT_ROOM_CEILING);
+  const [qualityCeilingChange, setQualityCeilingChange] = useState<QualityCeilingChange | null>(null);
   const hubRef = useRef<HubConnection | null>(null);
   const offsetRef = useRef(0);
   const anchorRef = useRef<Anchor | null>(null);
@@ -417,6 +434,7 @@ export function usePlaybackSync(
         setSourceSpec(room.sourceSpec);
         setSourceSeq(room.sourceSeq);
         setViewerCapabilities(room.viewerCapabilities);
+        setQualityCeiling(room.ceiling);
       }
     };
 
@@ -567,6 +585,25 @@ export function usePlaybackSync(
         setViewerCapabilities(list);
       }
     });
+    hub.on(roomHub.playbackControlChanged, (change: PlaybackControlChange) => {
+      if (!stopped) {
+        setPlaybackControl(change.playbackControl);
+        setPlaybackControlChange(change);
+      }
+    });
+    hub.on(roomHub.playoutPriorityChanged, (change: PlayoutPriorityChange) => {
+      sourceSpecRef.current = { ...sourceSpecRef.current, playoutPriority: change.playoutPriority };
+      if (!stopped) {
+        setSourceSpec((prev) => ({ ...prev, playoutPriority: change.playoutPriority }));
+        setPlayoutPriorityChange(change);
+      }
+    });
+    hub.on(roomHub.qualityCeilingChanged, (change: QualityCeilingChange) => {
+      if (!stopped) {
+        setQualityCeiling(change.ceiling);
+        setQualityCeilingChange(change);
+      }
+    });
     // Mất mạng: video trên máy vẫn chạy theo mốc cũ nên không che; vào lại đi qua Joining.
     hub.onreconnecting(() => {
       joined = false;
@@ -640,6 +677,19 @@ export function usePlaybackSync(
     (policy: SyncPolicy) => hubRef.current?.invoke(roomHub.setSyncPolicy, policy) ?? Promise.resolve(),
     [],
   );
+  const changePlaybackControl = useCallback(
+    (control: PlaybackControl) => hubRef.current?.invoke(roomHub.setPlaybackControl, control) ?? Promise.resolve(),
+    [],
+  );
+  const changePlayoutPriority = useCallback(
+    (priority: PlayoutPriority) => hubRef.current?.invoke(roomHub.setPlayoutPriority, priority) ?? Promise.resolve(),
+    [],
+  );
+  const changeQualityCeiling = useCallback(
+    (request: SetQualityCeilingRequest) =>
+      hubRef.current?.invoke(roomHub.setQualityCeiling, request) ?? Promise.resolve(),
+    [],
+  );
   const changeSource = useCallback(
     (request: SetSourceRequest) => hubRef.current?.invoke(roomHub.setSource, request) ?? Promise.resolve(),
     [],
@@ -710,10 +760,17 @@ export function usePlaybackSync(
     waitTimeoutMs,
     waitTimeoutChange,
     playbackControl,
+    playbackControlChange,
+    playoutPriorityChange,
+    qualityCeiling,
+    qualityCeilingChange,
     play,
     pause,
     seek,
     changeSyncPolicy,
+    changePlaybackControl,
+    changePlayoutPriority,
+    changeQualityCeiling,
     changeSource,
     reportViewerCapabilities,
     forceRun,
@@ -821,12 +878,49 @@ export function useSourceNotice(change: SourceChange | null) {
   }, [change, message]);
 }
 
+// Toast cho cả phòng khi Host đổi Playback Control giữa chừng (#37).
+export function usePlaybackControlNotice(change: PlaybackControlChange | null) {
+  const { message } = App.useApp();
+  useEffect(() => {
+    if (change) {
+      void message.info(
+        `${change.changedBy} đã đổi Playback Control sang ${PLAYBACK_CONTROL_LABELS[change.playbackControl]}.`,
+      );
+    }
+  }, [change, message]);
+}
+
+// Toast cho cả phòng khi Host đổi Playout Priority giữa chừng (#37).
+export function usePlayoutPriorityNotice(change: PlayoutPriorityChange | null) {
+  const { message } = App.useApp();
+  useEffect(() => {
+    if (change) {
+      void message.info(
+        `${change.changedBy} đã đổi Playout Priority sang ${PLAYOUT_PRIORITY_LABELS[change.playoutPriority]}.`,
+      );
+    }
+  }, [change, message]);
+}
+
+// Toast cho cả phòng khi Host đổi Quality Ceiling của Room giữa chừng (#37).
+export function useQualityCeilingNotice(change: QualityCeilingChange | null) {
+  const { message } = App.useApp();
+  useEffect(() => {
+    if (change) {
+      void message.info(
+        `${change.changedBy} đã đổi Quality Ceiling thành ${formatQualityCeilingSummary(change.ceiling)}.`,
+      );
+    }
+  }, [change, message]);
+}
+
 // Nạp thông tin instance, Skew hiện tại của Room và danh sách library đã phân tích cho dòng "Dự báo cho Room này".
 export function useRoomForecastContext(
   roomId: string | null,
   isHost: boolean,
   sourceSeq: number,
   viewerCount: number,
+  ceilingKey = "",
 ): {
   overview: InstanceOverview | null;
   skewSummary: RoomSkewSummary | null;
@@ -865,7 +959,7 @@ export function useRoomForecastContext(
     return () => {
       cancelled = true;
     };
-  }, [roomId, isHost, sourceSeq, viewerCount]);
+  }, [roomId, isHost, sourceSeq, viewerCount, ceilingKey]);
 
   return { overview, skewSummary, libraryFiles };
 }

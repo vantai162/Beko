@@ -469,6 +469,124 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         Assert.Contains("wait_for_all_locked_interactive", lockErr.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task HostCanUpdateAllRoomSettingsMidRoomWithImmediateEffectAndWholeRoomNoticesWhileGuestsAreBlocked()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret",
+                ["BEKO_MAX_HEIGHT"] = "1080",
+                ["BEKO_MAX_FPS"] = "60",
+                ["BEKO_SERVER_UPLOAD_MBPS"] = "50",
+            })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest(
+                "test-admin-secret",
+                "Phòng Live",
+                "Minh",
+                null,
+                false,
+                1080,
+                60,
+                10,
+                null,
+                null,
+                SourceKinds.VirtualBrowser,
+                null,
+                PlayoutPriorities.Synchronized,
+                null,
+                SyncPolicies.WaitForAll),
+            ct);
+        Assert.Equal(System.Net.HttpStatusCode.Created, created.StatusCode);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var guest = Connect(app);
+        var controlChangedTcs = new TaskCompletionSource<PlaybackControlChange>();
+        var priorityChangedTcs = new TaskCompletionSource<PlayoutPriorityChange>();
+        var policyFallbackTcs = new TaskCompletionSource<SyncPolicyChange>();
+        var ceilingChangedTcs = new TaskCompletionSource<QualityCeilingChange>();
+
+        guest.On<PlaybackControlChange>(RoomHubEvents.PlaybackControlChanged, c => controlChangedTcs.TrySetResult(c));
+        guest.On<PlayoutPriorityChange>(RoomHubEvents.PlayoutPriorityChanged, p => priorityChangedTcs.TrySetResult(p));
+        guest.On<SyncPolicyChange>(RoomHubEvents.SyncPolicyChanged, p => policyFallbackTcs.TrySetResult(p));
+        guest.On<QualityCeilingChange>(RoomHubEvents.QualityCeilingChanged, q => ceilingChangedTcs.TrySetResult(q));
+
+        await host.StartAsync(ct);
+        await guest.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", room.HostToken, ct);
+        var guestSnap = await guest.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Lan", null, ct);
+
+        // Mặc định Playback Control = Everyone; Viewer thấy Room Settings hiện tại trong RoomSnapshot.
+        Assert.Equal(PlaybackControls.Everyone, guestSnap.PlaybackControl);
+        Assert.Equal(SyncPolicies.WaitForAll, guestSnap.SyncPolicy);
+        Assert.Equal(PlayoutPriorities.Synchronized, guestSnap.SourceSpec.PlayoutPriority);
+        Assert.Equal(new RoomQualityCeiling(1080, 60, 10), guestSnap.Ceiling);
+
+        // Khách không được sửa bất kỳ nhóm Room Settings nào.
+        await Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync("SetPlaybackControl", PlaybackControls.HostOnly, ct));
+        await Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync("SetPlayoutPriority", PlayoutPriorities.Interactive, ct));
+        await Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync("SetQualityCeiling", new SetQualityCeilingRequest(720, 30, 5), ct));
+
+        // 1. Đổi Playback Control -> có hiệu lực ngay (khách bị chặn Play ngay lập tức) và cả phòng được báo kèm ai đổi.
+        await host.InvokeAsync("SetPlaybackControl", PlaybackControls.HostOnly, ct);
+        var pcChange = await controlChangedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(new PlaybackControlChange(PlaybackControls.HostOnly, "Minh"), pcChange);
+        var blockedPlay = await Assert.ThrowsAsync<HubException>(() => guest.InvokeAsync("Play", ct));
+        Assert.Contains("not_allowed", blockedPlay.Message, StringComparison.Ordinal);
+
+        // 2. Đổi Playout Priority sang Interactive -> báo cả phòng, đồng thời đẩy Sync Policy từ WaitForAll -> DegradeThenSkip.
+        await host.InvokeAsync("SetPlayoutPriority", PlayoutPriorities.Interactive, ct);
+        var ppChange = await priorityChangedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(new PlayoutPriorityChange(PlayoutPriorities.Interactive, "Minh"), ppChange);
+        var fallbackPolicy = await policyFallbackTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(new SyncPolicyChange(SyncPolicies.DegradeThenSkip, "Minh"), fallbackPolicy);
+
+        // 3. Đổi Quality Ceiling -> bị chặn nếu vượt instance ceiling (2160p > 1080p hoặc 80 > 50 Mbit/s); hợp lệ thì báo cả phòng.
+        var overInstanceErr = await Assert.ThrowsAsync<HubException>(() =>
+            host.InvokeAsync("SetQualityCeiling", new SetQualityCeilingRequest(2160, 60, 10), ct));
+        Assert.Contains("invalid_quality_ceiling", overInstanceErr.Message, StringComparison.Ordinal);
+
+        await host.InvokeAsync("SetQualityCeiling", new SetQualityCeilingRequest(720, 30, 25), ct);
+        var qcChange = await ceilingChangedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(new QualityCeilingChange(new RoomQualityCeiling(720, 30, 25), "Minh"), qcChange);
+
+        // Người vào sau thấy Room Settings đã cập nhật.
+        await using var late = Connect(app);
+        await late.StartAsync(ct);
+        var lateSnap = await late.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Chi", null, ct);
+        Assert.Equal(PlaybackControls.HostOnly, lateSnap.PlaybackControl);
+        Assert.Equal(PlayoutPriorities.Interactive, lateSnap.SourceSpec.PlayoutPriority);
+        Assert.Equal(SyncPolicies.DegradeThenSkip, lateSnap.SyncPolicy);
+        Assert.Equal(new RoomQualityCeiling(720, 30, 25), lateSnap.Ceiling);
+    }
+
+    [Fact]
+    public async Task SetPlayoutPriorityIsRejectedWhenSourceIsNotLive()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Minh", null, false, null, null, null),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await host.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", room.HostToken, ct);
+
+        var err = await Assert.ThrowsAsync<HubException>(() =>
+            host.InvokeAsync("SetPlayoutPriority", PlayoutPriorities.Interactive, ct));
+        Assert.Contains("playout_priority_only_for_live_source", err.Message, StringComparison.Ordinal);
+    }
+
     private static HubConnection Connect(WebApplicationFactory<Program> app) =>
         new HubConnectionBuilder()
             .WithUrl(new Uri(app.Server.BaseAddress, "/hubs/room"), options =>

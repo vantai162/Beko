@@ -28,6 +28,7 @@ type SourceDeliverySelectorProps = {
   lockedReason?: string | null;
   libraryFiles?: readonly MediaAnalysis[];
   roomForecast: string;
+  showPlayoutPriority?: boolean;
   catalog?: ScenariosCatalog;
   onChange: (next: SourceDeliveryDraft) => void;
 };
@@ -38,6 +39,7 @@ export function SourceDeliverySelector({
   lockedReason = null,
   libraryFiles = [],
   roomForecast,
+  showPlayoutPriority = true,
   catalog = SCENARIOS_CATALOG,
   onChange,
 }: SourceDeliverySelectorProps) {
@@ -129,34 +131,30 @@ export function SourceDeliverySelector({
         )}
       </Flex>
 
-      <Flex vertical gap={6}>
-        <Typography.Text strong>Playout Priority (Source live)</Typography.Text>
-        <Radio.Group
-          value={live ? (value.playoutPriority ?? "synchronized") : undefined}
-          disabled={disabled || !live}
-          onChange={(e) => onChange({ ...value, playoutPriority: e.target.value as PlayoutPriority })}
-          data-testid="playout-priority-group"
-        >
-          <Space wrap>
-            {(["synchronized", "interactive"] as const).map((priority) => (
-              <Radio.Button key={priority} value={priority} data-testid={`playout-priority-${priority}`}>
-                {PLAYOUT_PRIORITY_LABELS[priority]}
-              </Radio.Button>
-            ))}
-          </Space>
-        </Radio.Group>
-        {!live ? (
-          <Typography.Text type="secondary" data-testid="playout-priority-locked-reason">
-            Khoá (Không áp dụng): Playout Priority chỉ áp cho Source live (Virtual Browser, Host Screen).
-          </Typography.Text>
-        ) : (
+      {live && showPlayoutPriority && (
+        <Flex vertical gap={6} data-testid="source-playout-priority-section">
+          <Typography.Text strong>Playout Priority (Source live)</Typography.Text>
+          <Radio.Group
+            value={value.playoutPriority ?? "synchronized"}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...value, playoutPriority: e.target.value as PlayoutPriority })}
+            data-testid="playout-priority-group"
+          >
+            <Space wrap>
+              {(["synchronized", "interactive"] as const).map((priority) => (
+                <Radio.Button key={priority} value={priority} data-testid={`playout-priority-${priority}`}>
+                  {PLAYOUT_PRIORITY_LABELS[priority]}
+                </Radio.Button>
+              ))}
+            </Space>
+          </Radio.Group>
           <Typography.Text type="secondary">
             {value.playoutPriority === "interactive"
               ? "Chế độ Interactive: ưu tiên độ trễ tương tác, khoá Wait for All (Sync Policy mặc định: Degrade then Skip)."
               : `Chế độ Synchronized: ưu tiên Skew thấp trước, mở khoá Wait for All (mặc định Room: ${defaultPolicy === "degradeThenSkip" ? "Degrade then Skip" : "Wait for All"}).`}
           </Typography.Text>
-        )}
-      </Flex>
+        </Flex>
+      )}
 
       {value.source === "mediaFile" && (
         <Flex vertical gap="small">

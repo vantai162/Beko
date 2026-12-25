@@ -108,7 +108,8 @@ public sealed record CreateRoomRequest(
     string? Source = null,
     string? DeliveryMode = null,
     string? PlayoutPriority = null,
-    string? SourceTarget = null);
+    string? SourceTarget = null,
+    string? SyncPolicy = null);
 
 public sealed record RoomInfo(
     string RoomId,
@@ -122,7 +123,8 @@ public sealed record RoomInfo(
     long CreatedAtMs,
     long WaitTimeoutMs,
     string PlaybackControl = PlaybackControls.Everyone,
-    RoomSourceSpec? SourceSpec = null);
+    RoomSourceSpec? SourceSpec = null,
+    string SyncPolicy = SyncPolicies.WaitForAll);
 
 public sealed record AdminSessionTicket(
     string Token,

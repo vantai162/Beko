@@ -151,6 +151,63 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback, Me
         }
     }
 
+    public async Task SetPlaybackControl(string playbackControl)
+    {
+        var outcome = playback.SetPlaybackControl(Context.ConnectionId, playbackControl);
+        switch (outcome.Result)
+        {
+            case RoomSettingResult.Invalid:
+                throw new HubException("invalid_playback_control");
+            case RoomSettingResult.NotHost:
+                throw new HubException("not_host");
+            case RoomSettingResult.Changed:
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.PlaybackControlChanged, outcome.Change);
+                break;
+        }
+    }
+
+    public async Task SetPlayoutPriority(string playoutPriority)
+    {
+        var outcome = playback.SetPlayoutPriority(Context.ConnectionId, playoutPriority);
+        switch (outcome.Result)
+        {
+            case RoomSettingResult.Invalid:
+                throw new HubException("invalid_playout_priority");
+            case RoomSettingResult.NotHost:
+                throw new HubException("not_host");
+            case RoomSettingResult.NotLive:
+                throw new HubException("playout_priority_only_for_live_source");
+            case RoomSettingResult.Changed:
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.PlayoutPriorityChanged, outcome.Change);
+                if (outcome.SyncPolicyChange is not null)
+                {
+                    await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.SyncPolicyChanged, outcome.SyncPolicyChange);
+                }
+
+                if (outcome.WaitUpdate is not null)
+                {
+                    await Broadcast(outcome.WaitUpdate);
+                }
+
+                break;
+        }
+    }
+
+    public async Task SetQualityCeiling(SetQualityCeilingRequest request)
+    {
+        var outcome = playback.SetQualityCeiling(Context.ConnectionId, request);
+        switch (outcome.Result)
+        {
+            case RoomSettingResult.NotHost:
+                throw new HubException("not_host");
+            case RoomSettingResult.Invalid:
+                throw new HubException($"invalid_quality_ceiling:{outcome.ErrorMessage}");
+            case RoomSettingResult.Changed:
+                await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.QualityCeilingChanged, outcome.Change);
+                break;
+        }
+    }
+
     public Task Play() => BroadcastPlayback(playback.Play(Context.ConnectionId));
 
     public Task Pause() => BroadcastPlayback(playback.Pause(Context.ConnectionId));

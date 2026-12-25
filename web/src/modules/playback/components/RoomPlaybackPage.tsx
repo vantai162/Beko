@@ -17,7 +17,10 @@ import { WaitBanner } from "~/modules/playback/components/WaitBanner";
 import {
   useDeviceBaselineProbe,
   useInviteNotice,
+  usePlaybackControlNotice,
   usePlaybackSync,
+  usePlayoutPriorityNotice,
+  useQualityCeilingNotice,
   useRoomForecastContext,
   useRoomInviteLookup,
   useSourceNotice,
@@ -25,6 +28,7 @@ import {
   useWaitCountdown,
   useWaitNotices,
 } from "~/modules/playback/playback.hooks";
+import { formatQualityCeilingSummary } from "~/lib/roomSettings";
 import { useViewerCapabilities } from "~/modules/player/player.hooks";
 import { tabularNums } from "~/shared/theme/tokens";
 export function RoomPlaybackPage() {
@@ -59,7 +63,8 @@ export function RoomPlaybackPage() {
   const selfViewerId = sync.connection.kind === "joined" ? sync.connection.room.viewerId : null;
   const isHost = sync.connection.kind === "joined" && sync.connection.room.isHost;
   const roomId = sync.connection.kind === "joined" ? sync.connection.room.roomId : null;
-  const forecastCtx = useRoomForecastContext(roomId, isHost, sync.sourceSeq, sync.viewers.length);
+  const ceilingKey = formatQualityCeilingSummary(sync.qualityCeiling);
+  const forecastCtx = useRoomForecastContext(roomId, isHost, sync.sourceSeq, sync.viewers.length, ceilingKey);
 
   // Track của Source đang mở (#105): ưu tiên Media Analysis từ server; nếu chưa gắn file từ library thì suy từ file chọn trên máy.
   const sourceTracks = useMemo(() => {
@@ -136,6 +141,9 @@ export function RoomPlaybackPage() {
   useSyncPolicyNotice(sync.syncPolicyChange);
   useInviteNotice(sync.inviteChange);
   useSourceNotice(sync.sourceChange);
+  usePlaybackControlNotice(sync.playbackControlChange);
+  usePlayoutPriorityNotice(sync.playoutPriorityChange);
+  useQualityCeilingNotice(sync.qualityCeilingChange);
   useWaitNotices(sync.wait, sync.waitTimeoutChange, selfViewerId, sync.viewers);
   const secondsLeft = useWaitCountdown(sync.wait, sync.serverNowMs);
 
@@ -392,11 +400,17 @@ export function RoomPlaybackPage() {
         <RoomViewersCard viewers={sync.viewers} selfViewerId={selfViewerId} />
         <RoomSettingsCard
           syncPolicy={sync.syncPolicy}
-          sourceSpec={sync.sourceSpec}
-          isHost={isHost}
-          onChange={sync.changeSyncPolicy}
           waitTimeoutMs={sync.waitTimeoutMs}
+          playbackControl={sync.playbackControl}
+          sourceSpec={sync.sourceSpec}
+          qualityCeiling={sync.qualityCeiling}
+          instanceOverview={forecastCtx.overview}
+          isHost={isHost}
+          onChangeSyncPolicy={sync.changeSyncPolicy}
           onChangeWaitTimeout={sync.changeWaitTimeout}
+          onChangePlaybackControl={sync.changePlaybackControl}
+          onChangePlayoutPriority={sync.changePlayoutPriority}
+          onChangeQualityCeiling={sync.changeQualityCeiling}
         />
         <ClockStatusCard clock={sync.clock} lastCommand={sync.lastCommand} />
       </Flex>
