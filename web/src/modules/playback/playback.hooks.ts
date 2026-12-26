@@ -1,6 +1,6 @@
 import { HubConnectionBuilder, type HubConnection } from "@microsoft/signalr";
 import { App } from "antd";
-import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import {
   ADMIN_TOKEN_HEADER,
@@ -58,6 +58,8 @@ import {
 import { loadRememberedAdminSession, loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
 import { playOrMute, restoreSound } from "~/lib/playback/autoplay";
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
+import { createDirectPlayer, type MediaPlayer, type RoomTarget } from "~/lib/playback/mediaPlayer";
+import { createMsePlayer } from "~/lib/playback/msePlayer";
 import { browserCapabilitySource, detectDisplayHdr, probeTrack, trackMime } from "~/lib/playback/probe";
 import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/skew/frameSampler";
 import {
@@ -239,10 +241,13 @@ export function useMediaFilePlayback(
 ): MediaFilePlayback {
   const [grant, setGrant] = useState<PlaybackGrant | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ key: string; reason: string | null } | null>(null);
   const room = request?.room ?? null;
   const sourceSeq = request?.sourceSeq ?? null;
-  const method = request?.method ?? null;
+  const method = request?.playback.method ?? null;
+  const audioCodec = request?.playback.audioCodec ?? "copy";
+  const videoMime = request?.playback.videoMime ?? "";
+  const audioMime = request?.playback.audioMime ?? "";
   const ceilingKey = request?.ceilingKey ?? null;
 
   useEffect(() => {
@@ -250,7 +255,7 @@ export function useMediaFilePlayback(
       return undefined;
     }
     let cancelled = false;
-    openPlayback({ sourceSeq, method, audioTrackIndex: 0 })
+    openPlayback({ sourceSeq, method, audioTrackIndex: 0, audioCodec })
       .catch((error: unknown): PlaybackGrant => ({
         status: "unavailable",
         sourceSeq,
@@ -265,14 +270,35 @@ export function useMediaFilePlayback(
     return () => {
       cancelled = true;
     };
-  }, [attempt, ceilingKey, method, openPlayback, room, sourceSeq]);
+  }, [attempt, audioCodec, ceilingKey, method, openPlayback, room, sourceSeq]);
 
   // Trả lời cho Source cũ không được dùng cho Source mới.
   const current = grant?.sourceSeq === sourceSeq ? grant : null;
-  const playKey = current?.status === "ready" ? `${current.url}#${attempt}` : null;
-  const onError = useCallback(() => setFailedKey(playKey), [playKey]);
+  const ready = current?.status === "ready" ? current : null;
+  const playKey = ready ? `${ready.url}#${attempt}` : null;
+  const url = ready?.url ?? null;
+  // Tách thành giá trị: grant cấp lại cho cùng file là object mới, nhưng không được dựng lại player đang chạy.
+  const { durationMs = 0, timestampOffsetMs = 0, hasAudio = false } = ready?.segments ?? {};
+  const segmented = ready?.segments != null;
+  const player = useMemo(() => {
+    if (url === null || playKey === null) {
+      return null;
+    }
+    const media = segmented
+      ? createMsePlayer({ root: url, segments: { durationMs, timestampOffsetMs, hasAudio }, videoMime, audioMime })
+      : createDirectPlayer(url);
+    return { key: playKey, media };
+  }, [audioMime, durationMs, hasAudio, playKey, segmented, timestampOffsetMs, url, videoMime]);
+  const onError = useCallback(
+    (reason: string | null) => {
+      if (playKey !== null) {
+        setFailure({ key: playKey, reason });
+      }
+    },
+    [playKey],
+  );
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return { grant: current, failed: playKey !== null && failedKey === playKey, attempt, onError, retry };
+  return { grant: current, player, failure: failure?.key === playKey ? failure : null, onError, retry };
 }
 
 // Lệnh play/pause/seek hẹn giờ theo đồng hồ server (#8), Skew telemetry (#20), Joining (#13) và Drift Correction với ba
@@ -283,6 +309,7 @@ export function usePlaybackSync(
   displayName: string | null,
   enabled: boolean,
   videoRef: RefObject<HTMLVideoElement | null>,
+  playerRef: RefObject<MediaPlayer | null>,
 ): PlaybackSync {
   const [connection, setConnection] = useState<PlaybackConnection>({ kind: "connecting" });
   const [joining, setJoining] = useState<JoiningStatus | null>({ phase: "connecting", hidden: true });
@@ -323,6 +350,7 @@ export function usePlaybackSync(
   const mergingRef = useRef(false);
   const onFrameRef = useRef<((frame: RawFrame) => void) | null>(null);
   const onVisibilityChangeRef = useRef<(() => void) | null>(null);
+  const skipToRoomRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     if (!enabled || !displayName) {
@@ -480,6 +508,7 @@ export function usePlaybackSync(
           }),
         );
       }
+      playerRef.current?.prepare({ positionMs: command.anchor.positionMs, seq: command.seq });
       const video = videoRef.current;
       if (mergingRef.current || !video?.currentSrc) {
         return;
@@ -524,6 +553,10 @@ export function usePlaybackSync(
       }
       anchorRef.current = room.anchor;
       seqRef.current = room.seq;
+      playerRef.current?.prepare({
+        positionMs: positionAtMs(room.anchor, commandClock.serverNowMs()),
+        seq: room.seq,
+      });
       sourceSpecRef.current = room.sourceSpec;
       syncPolicyRef.current = room.syncPolicy;
       drift.setConfig(driftCorrectionFor(room.syncPolicy));
@@ -570,6 +603,18 @@ export function usePlaybackSync(
       drift.restart(true);
       if (joined && syncPolicyRef.current === "degradeThenSkip") {
         void hub.invoke(roomHub.reportSkip, "nhảy tới vị trí chung").catch(() => undefined);
+      }
+    };
+    skipToRoomRef.current = () => {
+      const video = videoRef.current;
+      if (!video || !anchorRef.current) {
+        return;
+      }
+      if (busy || mergingRef.current) {
+        // Đang chờ "seeked" của chỗ mà server không còn đoạn: dời đích để cú seek đó kết thúc được.
+        video.currentTime = positionAtMs(anchorRef.current, commandClock.serverNowMs() + drift.seekLeadMs()) / 1000;
+      } else {
+        void correctionSeek(video);
       }
     };
     const applyCorrection = (video: HTMLVideoElement, correction: Correction | null) => {
@@ -807,13 +852,14 @@ export function usePlaybackSync(
       hubRef.current = null;
       requestMergeRef.current = null;
       onFrameRef.current = null;
+      skipToRoomRef.current = null;
       onVisibilityChangeRef.current = null;
       ticker.stop();
       clearInterval(flushTimer);
       document.removeEventListener("visibilitychange", reportVisibility);
       void hub.stop();
     };
-  }, [inviteCode, displayName, enabled, videoRef]);
+  }, [inviteCode, displayName, enabled, playerRef, videoRef]);
 
   useEffect(() => () => stopSamplerRef.current?.(), []);
 
@@ -929,6 +975,11 @@ export function usePlaybackSync(
     return hubRef.current.invoke<string>(roomHub.rotateInvite);
   }, []);
   const serverNowMs = useCallback(() => localNowMs() + offsetRef.current, []);
+  const roomTarget = useCallback((): RoomTarget => {
+    const anchor = anchorRef.current;
+    return { positionMs: anchor ? positionAtMs(anchor, serverNowMs()) : 0, seq: seqRef.current };
+  }, [serverNowMs]);
+  const skipToRoom = useCallback(() => skipToRoomRef.current?.(), []);
 
   // Video có frame đầu: lấy mẫu cho Skew telemetry. Đổi sang file khác sau khi đã vào thì đi lại Joining.
   const onVideoLoaded = useCallback(() => {
@@ -1006,6 +1057,8 @@ export function usePlaybackSync(
     rotateInviteLink,
     serverNowMs,
     onVideoLoaded,
+    roomTarget,
+    skipToRoom,
   };
 }
 

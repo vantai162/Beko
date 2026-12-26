@@ -5,7 +5,6 @@ import type {
   PlaybackControl,
   PlaybackControlChange,
   PlaybackGrant,
-  PlaybackMethodKind,
   PlayoutPriority,
   PlayoutPriorityChange,
   QualityCeilingChange,
@@ -25,6 +24,8 @@ import type {
   ViewerCapabilitySnapshot,
   WaitTimeoutChange,
 } from "~/lib/contracts";
+import type { MediaPlayer, RoomTarget } from "~/lib/playback/mediaPlayer";
+import type { PlaybackRequest } from "~/lib/playback/playbackRequest";
 import type { FormattedRoomNotice } from "~/lib/roomNotices";
 import type { JoinPhase } from "~/lib/sync/joining";
 import type { SyncZone } from "~/lib/sync/zones";
@@ -58,17 +59,18 @@ export type JoiningStatus = { phase: JoinPhase; hidden: boolean };
 export type MediaFileRequest = {
   room: RoomSnapshot;
   sourceSeq: number;
-  method: PlaybackMethodKind;
+  playback: PlaybackRequest;
   ceilingKey: string;
 };
 
 export type MediaFilePlayback = {
   // null: chưa có trả lời cho Source hiện tại.
   grant: PlaybackGrant | null;
-  failed: boolean;
-  // Đổi mỗi lần nạp lại để dựng lại thẻ video.
-  attempt: number;
-  onError: () => void;
+  // Đổi mỗi lần nạp lại hoặc đổi file, để dựng lại thẻ video; null khi chưa được cấp quyền phát.
+  player: { key: string; media: MediaPlayer } | null;
+  // Lý do server đưa ra khi không phát được; reason null là lỗi của chính thẻ video.
+  failure: { reason: string | null } | null;
+  onError: (reason: string | null) => void;
   retry: () => void;
 };
 
@@ -129,4 +131,8 @@ export type PlaybackSync = {
   soundBlocked: boolean;
   enableSound: () => void;
   onVideoLoaded: () => void;
+  // Vị trí Room lúc này và lệnh mới nhất, cho player nạp trước.
+  roomTarget: () => RoomTarget;
+  // Viewer tụt quá xa nên không còn đoạn để tải: nhảy tới vị trí Room.
+  skipToRoom: () => void;
 };

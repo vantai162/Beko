@@ -22,6 +22,7 @@ public sealed class PlaybackControllerTests : IDisposable
     private static readonly byte[] Content = [.. Enumerable.Range(0, 1_000).Select(i => (byte)i)];
 
     private readonly BekoAppFactory _factory = new();
+    private readonly FakeMedia _media = new();
     private readonly WebApplicationFactory<Program> _app;
     private readonly HttpClient _http;
     private readonly string _dir = Path.Combine(Path.GetTempPath(), $"beko-playback-{Guid.NewGuid():N}");
@@ -30,15 +31,49 @@ public sealed class PlaybackControllerTests : IDisposable
 
     private sealed class FakeMedia : HttpMessageHandler
     {
+        public static readonly byte[] Segment = [9, 8, 7];
+        public List<string> SegmentPaths { get; } = [];
+        public bool Down { get; set; }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            Task.FromResult(
+                request.RequestUri!.AbsolutePath == "/v1/analysis" ? Analysis()
+                : request.RequestUri.AbsolutePath == "/v1/health" ? new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = JsonContent.Create(new MediaHealth("boot", "test")),
+                }
+                : request.Method != HttpMethod.Get ? new HttpResponseMessage(HttpStatusCode.NoContent)
+                : SegmentOf(request));
+
+        private HttpResponseMessage SegmentOf(HttpRequestMessage request)
+        {
+            if (Down)
             {
-                Content = JsonContent.Create(new MediaAnalyzeResponse(
+                throw new HttpRequestException("tắt");
+            }
+
+            SegmentPaths.Add(request.RequestUri!.PathAndQuery);
+            if (request.RequestUri.AbsolutePath.EndsWith("/9", StringComparison.Ordinal))
+            {
+                return new HttpResponseMessage(HttpStatusCode.Gone)
+                {
+                    Content = JsonContent.Create(new ApiErrorResponse("out_of_window", "hết")),
+                };
+            }
+
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Segment) };
+            response.Headers.Add("Beko-Run-Id", "run1");
+            return response;
+        }
+
+        private static HttpResponseMessage Analysis() => new(HttpStatusCode.OK)
+        {
+            Content = JsonContent.Create(new MediaAnalyzeResponse(
                     "a.mp4", "mov,mp4,m4a,3gp,3g2,mj2", 60_000,
                     new FpsVerdict(24, 24, "cfr", "pts", "progressive", 100, 0),
                     new VideoTrackInfo("h264", 1920, 1080, "yuv420p", "sdr", false, 0),
-                    [], [], [], 0, false, 0)),
-            });
+                    [new AudioTrackInfo("dts", 6, "eng")], [], [], 0, false, 0)),
+        };
     }
 
     public PlaybackControllerTests()
@@ -50,8 +85,10 @@ public sealed class PlaybackControllerTests : IDisposable
             host.UseSetting("BEKO_MEDIA_ROOT", _dir);
             host.UseSetting("BEKO_ADMIN_PASSWORD", AdminPassword);
             host.ConfigureTestServices(services => services
-                .AddHttpClient<MediaServerClient>(http => http.BaseAddress = new Uri("http://media.test"))
-                .ConfigurePrimaryHttpMessageHandler(() => new FakeMedia()));
+                .AddHttpClient<MediaServerClient>()
+                .ConfigurePrimaryHttpMessageHandler(() => _media)
+                .Services.AddHttpClient<MediaSegmentClient>()
+                .ConfigurePrimaryHttpMessageHandler(() => _media));
         });
         _http = _app.CreateClient();
     }
@@ -198,6 +235,33 @@ public sealed class PlaybackControllerTests : IDisposable
         }
 
         Assert.Equal(size, total);
+    }
+
+    // Remux và Transcode tiếng: byte từ media server, chỉ người có ticket đọc được, lỗi của media server giữ nguyên mã.
+    [Fact]
+    public async Task SegmentsAreForwardedFromTheMediaServerWhileTheTicketLives()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var host = await HostWithSourceAsync(ct);
+        var grant = await host.InvokeAsync<PlaybackGrant>(
+            "OpenPlayback", new OpenPlaybackRequest(2, PlaybackMethods.TranscodeAudio, AudioCodec: PlaybackAudioCodecs.Flac), ct);
+        Assert.Equal(new PlaybackSegments(60_000, 0, HasAudio: true), grant.Segments);
+
+        using var segment = await _http.GetAsync($"{grant.Url}/audio/segment?atMs=5000&seq=3", ct);
+        Assert.Equal(FakeMedia.Segment, await segment.Content.ReadAsByteArrayAsync(ct));
+        Assert.Equal("run1", Assert.Single(segment.Headers.GetValues("Beko-Run-Id")));
+        Assert.EndsWith("/audio-0-flac/segment?atMs=5000&seq=3", Assert.Single(_media.SegmentPaths), StringComparison.Ordinal);
+
+        using var gone = await _http.GetAsync($"{grant.Url}/video/run1/9", ct);
+        Assert.Equal(HttpStatusCode.Gone, gone.StatusCode);
+        Assert.Equal("out_of_window", (await gone.Content.ReadFromJsonAsync<ApiErrorResponse>(ct))!.Code);
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.GetAsync($"{grant.Url}/file", ct)).StatusCode);
+
+        _media.Down = true;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await _http.GetAsync($"{grant.Url}/video/run1/init", ct)).StatusCode);
+
+        await host.InvokeAsync("SetSource", new SetSourceRequest(SourceKinds.MediaFile, Target: "a.mp4"), ct);
+        Assert.Equal(HttpStatusCode.NotFound, (await _http.GetAsync($"{grant.Url}/video/run1/1", ct)).StatusCode);
     }
 
     [Fact]

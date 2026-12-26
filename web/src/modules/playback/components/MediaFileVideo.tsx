@@ -1,27 +1,37 @@
 import { useEffect, type RefObject } from "react";
+import type { MediaPlayer, PlayerEvents } from "~/lib/playback/mediaPlayer";
 
 type MediaFileVideoProps = {
   videoRef: RefObject<HTMLVideoElement | null>;
-  url: string;
+  playerRef: RefObject<MediaPlayer | null>;
+  player: MediaPlayer;
+  events: PlayerEvents;
   hidden: boolean;
   onDimensions: (width: number, height: number) => void;
   onLoadedData: () => void;
-  onError: () => void;
 };
 
-export function MediaFileVideo({ videoRef, url, hidden, onDimensions, onLoadedData, onError }: MediaFileVideoProps) {
-  // Gỡ src khi đổi file: đóng kết nối tải và bắn "emptied" để cú seek đang chờ không treo Joining.
+export function MediaFileVideo({
+  videoRef,
+  playerRef,
+  player,
+  events,
+  hidden,
+  onDimensions,
+  onLoadedData,
+}: MediaFileVideoProps) {
   useEffect(() => {
     const video = videoRef.current;
     if (!video) {
       return undefined;
     }
-    video.src = url;
+    player.attach(video, events);
+    playerRef.current = player;
     return () => {
-      video.removeAttribute("src");
-      video.load();
+      playerRef.current = null;
+      player.detach();
     };
-  }, [url, videoRef]);
+  }, [events, player, playerRef, videoRef]);
 
   return (
     <video
@@ -32,7 +42,7 @@ export function MediaFileVideo({ videoRef, url, hidden, onDimensions, onLoadedDa
       style={{ width: "100%", visibility: hidden ? "hidden" : "visible" }}
       onLoadedMetadata={(e) => onDimensions(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
       onLoadedData={onLoadedData}
-      onError={onError}
+      onError={() => events.onError(null)}
     />
   );
 }

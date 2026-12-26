@@ -1176,6 +1176,7 @@ public sealed partial class RoomPlaybackService(
 
         room.Anchor = anchor;
         room.Seq++;
+        NotifyMediaChanged();
         var command = new PlaybackCommand(kind, anchor, issuerId, room.Seq, leadMs);
         telemetry.Record(roomId, issuerId == PlaybackIssuers.WaitForAll ? null : issuerId, anchor.AtServerMs, TelemetryKinds.Command, command);
         return command;

@@ -92,6 +92,21 @@ public sealed class MediaServerClient(HttpClient http)
 
         return await response.Content.ReadFromJsonAsync<MediaPreEncodeStatus>(cancellationToken);
     }
+
+    public async Task PutPlaybackAsync(string roomId, MediaPlaybackState state, CancellationToken cancellationToken)
+    {
+        using var response = await http.PutAsJsonAsync(PlaybackUri(roomId), state, cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task DeletePlaybackAsync(string roomId, CancellationToken cancellationToken)
+    {
+        using var response = await http.DeleteAsync(PlaybackUri(roomId), cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
+    private static Uri PlaybackUri(string roomId) =>
+        new($"/v1/playback/{Uri.EscapeDataString(roomId)}", UriKind.Relative);
 }
 
 public sealed class MediaServerException(HttpStatusCode statusCode, string code, string message)

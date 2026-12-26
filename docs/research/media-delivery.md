@@ -41,7 +41,7 @@ làm Variant.
 | `capability.ts` | Đã chọn được Playback Method theo track | Giữ làm nơi duy nhất có luật này; sửa ba lỗi dưới đây |
 | `VariantRegistry` (Go) | Chỉ có test dùng; một khoá gộp; Variant nào cũng tốn slot | Thay bằng mô hình ở mục 6 |
 | `AllocateRoomResources` (C#) | Cộng trừ số, không biết của Viewer nào | Tính lại từ danh sách grant đang mở |
-| Media Analysis | Thiếu `start_time`, profile/level codec, tổng bitrate | Thêm trường, phân tích lại file cũ |
+| Media Analysis | Trước bước 1: thiếu `start_time`, profile/level codec, tổng bitrate | Thêm trường, phân tích lại file cũ |
 | Compose | `/media` chỉ đọc; không có chỗ ghi | Thêm volume cache |
 
 Ba lỗi có sẵn sẽ lộ ra khi phát thật (đã sửa ở bước 1):
@@ -165,6 +165,10 @@ Ba điều bước 3 phải làm theo, cũng thấy khi đo:
 
 ## 6. Dùng chung Variant: EncodeRun
 
+> Bước 3 đã làm phần Remux và Transcode tiếng theo [ADR 0003](../adr/0003-client-playback-segments-through-coordinator.md).
+> Chỗ nào mục 6 và 8 khác ADR thì theo ADR: không có grace 15 s riêng (ticket sống thêm 2 phút thay cho nó), `PUT` gửi track
+> đã gộp thay cho danh sách Viewer, `bootId` hỏi qua `GET /v1/health`.
+
 Khoá Variant giữ như đã chốt ở #56: `VideoVariantKey` và `AudioVariantKey` tách riêng. Thêm một khái niệm nội bộ của media
 server:
 
@@ -215,8 +219,9 @@ Tên là đề xuất. Mỗi thay đổi sửa cả hai phía trong cùng PR.
 
 Hub method `OpenPlayback(request)` trả `PlaybackGrant`; gọi khi vào Room, vào lại, đổi Source hoặc đổi Variant.
 
-Bước 1 chỉ có phần Direct Play cần: yêu cầu gồm `sourceSeq, method, audioTrackIndex`; grant `ready` trả thẳng `url` thay cho
-`ticket`, còn lại là `unavailable`. Chưa tính upload từng Viewer. Hình dạng đầy đủ cho các bước sau:
+Đang có trong code (bước 3): yêu cầu gồm `sourceSeq, method, audioTrackIndex, audioCodec`; grant `ready` trả `url` (có ticket
+trong đó) và `segments { durationMs, timestampOffsetMs, hasAudio }`, `null` với Direct Play; còn lại là `unavailable`. MIME do
+web tự dựng từ Media Analysis. Chưa tính upload từng Viewer. Hình dạng đầy đủ cho các bước sau:
 
 ```ts
 type OpenPlaybackRequest = {
@@ -247,7 +252,8 @@ type PlaybackGrant =
 | `GET /{video\|audio}/{runId}/{n}` | Đoạn tiếp theo; chờ tối đa 10 s nếu đang tạo |
 | `GET /{video\|audio}/{runId}/init` | `init` của run |
 
-Đoạn trả kèm header `Beko-Run-Id`, `Beko-Segment`, `Beko-Start-Ms`, `Beko-End-Ms`, `Beko-Last`.
+Đoạn trả kèm header `Beko-Run-Id`, `Beko-Segment`, `Beko-Start-Ms`, `Beko-End-Ms`, `Beko-Keyframe`; hết track thì `204`.
+Web chỉ cắt buffer tại keyframe, vì `SourceBuffer.remove` xoá luôn phần còn lại của GOP.
 
 `seq` là số thứ tự lệnh của Room. Viewer có thể xin đoạn ở vị trí mới trước khi media server biết Room đã seek; media
 server giữ yêu cầu tới khi đã nhận trạng thái có `seq` đó.
@@ -255,6 +261,8 @@ server giữ yêu cầu tới khi đã nhận trạng thái có `seq` đó.
 ### Coordinator → media server
 
 `PUT /v1/playback/{roomId}`, idempotent; `revision` cũ hơn bị bỏ qua:
+
+Bản đang chạy là `MediaPlaybackState` trong `media/internal/api/playback_contract.go`; bản phác thảo đầu tiên:
 
 ```json
 {
@@ -268,12 +276,12 @@ server giữ yêu cầu tới khi đã nhận trạng thái có `seq` đó.
 ```
 
 - `DELETE /v1/playback/{roomId}`: Room đóng hoặc đổi Source.
-- `GET /v1/playback`: `bootId`, slot đang dùng, và với mỗi run: vị trí đã tạo tới đâu, tốc độ so với realtime. Coordinator
-  hỏi mỗi 2 s; `bootId` đổi thì gửi lại mọi `PUT`. Vòng hỏi này **chưa có trong code**.
+- `GET /v1/playback`: `bootId`, slot đang dùng, và với mỗi run: vị trí đã tạo tới đâu, tốc độ so với realtime. Số liệu
+  từng run để bước 4. Coordinator hỏi `bootId` mỗi 2 s qua `GET /v1/health`; đổi thì gửi lại mọi `PUT`.
 - Các `GET` đoạn và `init` tương ứng với bảng trên.
 
 **Lệnh phát không chờ media server.** Coordinator phát `PlaybackCommand` trước, rồi gửi `PUT` ở nền qua một hàng đợi mỗi
-Room chỉ giữ trạng thái mới nhất. `MediaServerClient` hiện có timeout 2 s, nên phần tải đoạn cần một `HttpClient` riêng.
+Room chỉ giữ trạng thái mới nhất. `MediaServerClient` có timeout 2 s, nên phần tải đoạn dùng `MediaSegmentClient` riêng.
 
 ### Cache
 
@@ -371,6 +379,34 @@ docs/research/scripts/pts-gate-lab.sh <outdir> proxy
 Đo bằng FFmpeg khác bản trên máy: đặt `LAB_FFMPEG`, ví dụ `docker run --rm -i --log-driver none -v <outdir>:<outdir>:ro
 <image có ffmpeg>`.
 
+### Remux và Transcode tiếng trên app thật (bước 3)
+
+[`segment-playback-lab.sh`](scripts/segment-playback-lab.sh) dựng cả ba service rồi mở hai Viewer Chrome headless cho mỗi
+file. Số thứ tự frame in trong hình được so với `mediaTime` của chính frame đó. 2026-12-26, Apple M3 Pro, Chrome 159, FFmpeg
+9.0.2; mọi service trên cùng máy, 3–4 Room chạy song song. "Seek" tính từ lúc Host bấm tới khi cả hai Viewer đã phát qua đích
+0,3 s, **gồm cả lead 500 ms của lệnh**.
+
+| File | Seek (ms) | Lệch frame | Skew lớn nhất của trung vị 2,5 s (ms) |
+|---|---|---|---|
+| MKV H.264 + DTS 5.1 | 711 / 783 / 824 | 0 | 13,4 |
+| MKV + DTS, **55 GB**, seek qua mốc 50 GB | 712 / 816 / 835 | 0 | 50,7 |
+| MKV + TrueHD 5.1 | 745 | 0 | 9,5 |
+| MKV + AC-3 5.1 | 788 | 0 | 6,1 |
+| MKV + AAC (Remux) | 735 | 0 | 5,2 |
+| MKV + DTS, `start_time` = 5 s | 701 | 0 | 22,9 |
+| MP4 + AAC (Direct Play, đối chứng) | 711 | 0 | 14,6 |
+
+- **`kill -9` media server lúc đang phát**: hình không dừng; 1,4 s sau khi nó sống lại đã nạp tiếp, qua chỗ nối vẫn lệch 0
+  frame.
+- **Seek lúc media server tắt**: 1,2 s sau khi nó sống lại thì phát đúng vị trí Room.
+- Chrome 159 báo **không** phát được MP3, AC-3, E-AC-3, DTS, TrueHD trong fMP4 qua MSE; FLAC, Opus và AAC thì được.
+
+**Giới hạn của phép đo:** file 55 GB có lỗ thưa thay cho dữ liệu thật và nằm trên SSD, nên chưa nói gì về ổ đĩa chậm. Đây là
+Skew trong cửa sổ ngắn, **không phải p99**; p99 thuộc bước 5. Chưa thử DTS-HD MA và TrueHD Atmos thật, Windows, Edge, mạng ngoài.
+
+**Giới hạn đã biết:** track tiếng ngắn hơn hình thì phần hình còn lại có thể khựng, vì trình duyệt chờ tiếng cho tới khi cả
+hai track đã nạp hết.
+
 ## 10. Phía web và sync
 
 `web/src/lib/playback/` thêm phần logic thuần: chọn đoạn kế tiếp, giữ buffer, xử lý lỗi. Một lớp mỏng nối với
@@ -378,8 +414,8 @@ docs/research/scripts/pts-gate-lab.sh <outdir> proxy
 
 ```ts
 type MediaPlayer = {
-  attach: (video: HTMLVideoElement, startPositionMs: number) => void;
-  prepare: (positionMs: number, seq: number) => void; // nạp trước, không đổi vị trí đang phát
+  attach: (video: HTMLVideoElement, events: PlayerEvents) => void; // events.start() cho vị trí Room lúc bắt đầu nạp
+  prepare: (target: { positionMs: number; seq: number }) => void; // nạp trước, không đổi vị trí đang phát
   detach: () => void;
 };
 ```
@@ -391,13 +427,14 @@ type MediaPlayer = {
 - **Buffer**: nhắm 30 s phía trước, giữ 10 s phía sau. Chrome không công bố giới hạn cố định và khuyên xử lý
   `QuotaExceededError` **[nguồn Q]**: gặp lỗi thì xoá phần đã xem, giảm mục tiêu một nửa, thử lại.
 - **Thiếu dữ liệu**: `<video>` tự báo `waiting`, đi vào đường Lagging và Sync Policy hiện có; không có đường riêng cho MSE.
-- Player không tự đặt `currentTime` hay `playbackRate`; việc đó vẫn của `playback.hooks.ts`.
+- Player không tự chỉnh `playbackRate` hay nhảy theo Room; việc đó vẫn của `playback.hooks.ts`. Nó chỉ đặt `currentTime` khi
+  chưa có frame nào (vào giữa phim).
 
 ### Khi có lỗi
 
 | Tình huống | Xử lý |
 |---|---|
-| Viewer tụt khỏi khoảng đang giữ (`410`) | Nhảy tới vị trí Room, đúng nghĩa Skip |
+| Viewer tụt khỏi khoảng đang giữ (`410`) | Nhảy tới vị trí Room, đúng nghĩa Skip. Đang chờ một cú seek dở thì dời đích của chính nó, vì đoạn ở đích cũ không bao giờ tới |
 | Run bị thay do Room seek (`409`) | Bỏ lượt tải, xin lại bằng `atMs` với `seq` mới |
 | Media server restart | Coordinator gửi lại `PUT`; Viewer phát tiếp bằng buffer rồi xin lại. Direct Play không bị ảnh hưởng |
 | Coordinator restart | Room mất như hiện nay, tới khi có #43 |
@@ -420,7 +457,7 @@ Mỗi bước là một PR chạy được.
 |---|---|---|
 | **1. Direct Play** | Ticket, `/file`, `OpenPlayback`, bỏ ô chọn file, sửa ba lỗi mục 3, sửa lab | 5 Viewer phát MP4 từ server; p99 không kém baseline; pause 5 phút rồi chạy tiếp được |
 | **2. Cổng đo PTS** (xong) | Script và số đo ở mục 9 | Có bảng kết quả và bộ cờ đã chốt |
-| **3. Remux và Transcode tiếng** | EncodeRun, `PUT`, cache, player MSE, vòng hỏi `bootId` | MKV + DTS phát trên Chrome; seek file > 50 GB; kill media server vẫn hồi phục |
+| **3. Remux và Transcode tiếng** (xong) | EncodeRun, `PUT`, cache, player MSE, vòng hỏi `bootId` | MKV + DTS phát trên Chrome; seek file > 50 GB; kill media server vẫn hồi phục |
 | **4. Transcode hình** | Encoder, slot, `slot_exhausted`, hộp thoại | Hết slot không ai bị kẹt; hai Viewer cùng mức chỉ có một ffmpeg |
 | **5. Đo và ghi** | Lab trộn ba phương thức × Sync Policy | Số vào `docs/scenarios.md` |
 
