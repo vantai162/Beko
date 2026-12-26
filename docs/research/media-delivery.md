@@ -1,8 +1,8 @@
 # Thiết kế: phát Media File bằng Client Playback (Direct Play, Remux, Transcode)
 
-Issue: [#47](https://github.com/vantai162/Beko/issues/47). Trạng thái: **bước 1 (Direct Play) đã implement; các bước sau là
-đề xuất** (2026-12-26). Thuật
-ngữ theo [`CONTEXT.md`](../../CONTEXT.md). Nền: [playback-method](playback-method.md) (#51),
+Issue: [#47](https://github.com/vantai162/Beko/issues/47). Trạng thái: **bước 1 (Direct Play) đã implement, bước 2
+(cổng đo PTS) đã đạt; các bước sau là đề xuất** (2026-12-26). Thuật ngữ theo [`CONTEXT.md`](../../CONTEXT.md). Nền:
+[playback-method](playback-method.md) (#51),
 [transcode-variants](transcode-variants.md) (#52, #56), [client-playback-sync](client-playback-sync.md) (#4),
 [service-boundary](service-boundary.md), [ADR 0001](../adr/0001-coordinator-owns-room-state.md).
 
@@ -20,7 +20,7 @@ Quy ước: **[đã đo]** có số trong repo; **[nguồn]** có link ở mục
   Đây là điều kiện để Skew không vỡ khi có người Transcode.
 - **Cơ chế sync hiện có giữ nguyên.** Player mới vẫn đưa ra một `HTMLVideoElement`; chỉ thêm bước nạp trước lúc nhận
   lệnh seek.
-- Làm theo 5 bước (mục 11). Direct Play làm được ngay. Remux và Transcode phải qua **cổng đo PTS** trước.
+- Làm theo 5 bước (mục 11). Remux và Transcode dùng bộ cờ đã qua **cổng đo PTS** (mục 9).
 
 ## 2. Phạm vi
 
@@ -62,7 +62,7 @@ Ba lỗi có sẵn sẽ lộ ra khi phát thật (đã sửa ở bước 1):
 | C. Coordinator đọc đoạn từ volume chung | Không proxy | Hai service phụ thuộc cách đặt tên file; phải tự báo "đoạn đã xong" |
 
 Chặng C# → Go đo được p99 0,55 ms **[đã đo]** ([service-boundary](service-boundary.md)), không đáng kể so với buffer vài
-chục giây. Chi phí copy ở bitrate cao chưa đo.
+chục giây. Chi phí copy ở bitrate cao đo ở mục 9.
 
 ```mermaid
 flowchart LR
@@ -118,22 +118,50 @@ từng đoạn vào `/cache`. Dùng stdout thay cho playlist HLS vì:
 - **Không cần bảng keyframe trước.** Playlist HLS cho bản copy phải biết mọi keyframe; lập bảng đó có thể phải đọc hết
   file.
 
-Hình và tiếng là hai tiến trình riêng, nên hai Viewer khác track tiếng vẫn chung một bản hình. Lệnh dự kiến
-**[chưa kiểm]**:
+Hình và tiếng là hai tiến trình riêng, nên hai Viewer khác track tiếng vẫn chung một bản hình. Bộ cờ đã chốt
+**[đã đo]** trên FFmpeg 6.1.2 (bản trong image media server) và 9.0.2, số ở mục 9. `S` là điểm bắt đầu theo thời gian
+media:
 
 ```bash
-# Hình, copy. S = điểm bắt đầu; HEVC thêm -tag:v hvc1
-ffmpeg -ss S -copyts -i FILE -map 0:v:0 -c:v copy -avoid_negative_ts disabled \
+# Mọi run: phần chung ở đầu và cuối
+ffmpeg -nostdin -ss S -copyts -i FILE -map <track> <phần riêng> -avoid_negative_ts disabled \
   -f mp4 -movflags +frag_keyframe+delay_moov+default_base_moof+frag_discont -frag_duration 1000000 pipe:1
 
-# Hình, Transcode: thay -c:v copy bằng
-  -vf "scale=-2:720,format=yuv420p" -c:v libx264 -preset veryfast -crf 23 -bf 0 -force_key_frames "expr:gte(t,S+n_forced*1)"
+# Hình, copy (-map 0:v:0); HEVC thêm -tag:v hvc1
+  -c:v copy
 
-# Tiếng: -map 0:a:N -c:a flac   (hoặc -c:a aac -b:a 640k)
+# Hình, Transcode (-map 0:v:0)
+  -vf "scale=-2:720,format=yuv420p" -c:v libx264 -preset veryfast -crf 23 -bf 0 \
+  -fps_mode passthrough -enc_time_base 1:90000 -video_track_timescale 90000 \
+  -force_key_frames "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+1))"
+
+# Tiếng (-map 0:a:N): copy (AAC thêm -bsf:a aac_adtstoasc); FLAC; AAC
+  -c:a copy
+  -af asetnsamples=n=4096:p=0 -c:a flac
+  -af "aformat=channel_layouts=5.1|stereo|mono" -c:a aac -b:a 640k
 ```
 
-Biểu thức keyframe phải cộng `S`: `-copyts` giữ `t` theo file gốc, thiếu `S` thì sau khi seek frame nào cũng thành
-keyframe. `-bf 0` bỏ B-frame ở bản Transcode để không còn độ trễ B-frame phải bù. Giá phải trả là bitrate cao hơn một chút.
+Lần đo làm đổi năm chỗ so với lệnh dự kiến ban đầu. Mỗi chỗ là một lỗi đã thấy:
+
+| Cờ | Thiếu nó thì |
+|---|---|
+| `asetnsamples` trước FLAC | Encoder lấy block size từ frame đầu tiên. `-ss` có thể cắt frame đó còn vài mẫu: TrueHD còn 8 mẫu thì ffmpeg dừng, không có tiếng; DTS còn 72 mẫu thì mỗi block chỉ dài 1,5 ms |
+| `aformat=5.1\|stereo\|mono` trước AAC | Chrome từ chối luồng: DTS và TrueHD hay là `5.1(side)`, AAC phải ghi kèm PCE; 7.1 thành `Channel Configuration(12)`. Muốn giữ 7.1 thì dùng FLAC |
+| `prev_forced_t` thay cho `S+n_forced*1` | ffmpeg tính `t` từ đầu run dù có `-copyts`, nên cộng `S` thì `S` giây sau mới có keyframe thứ hai |
+| `-enc_time_base 1:90000` | Encoder làm tròn PTS về lưới 1/fps; file có `start_time` lẻ (MPEG-TS) lệch tới nửa frame |
+| `aac_adtstoasc` khi copy AAC | AAC trong MPEG-TS không ghi được vào MP4; nguồn khác không đổi gì |
+
+`-bf 0` bỏ B-frame ở bản Transcode để không còn độ trễ B-frame phải bù. Giá phải trả là bitrate cao hơn một chút.
+
+Ba điều bước 3 phải làm theo, cũng thấy khi đo:
+
+- **Đặt `MediaSource.duration` trước khi nạp đoạn đầu.** fMP4 từ stdout không khai thời lượng, `duration` thành
+  `Infinity`, và Chrome kẹp `currentTime` vào phần đã tải: seek tới 5,5 s ra 5,34 s, seek xa bị bỏ qua mà không có sự kiện
+  `seeking`. Thời lượng phải tính theo thời gian media: ffprobe báo `duration` của MKV từ 0, của MP4 từ `start_time`.
+- **Dừng ffmpeg bằng cách đóng pipe rồi mới gửi tín hiệu, hoặc `SIGKILL`.** ffmpeg đang bị hãm (chờ ghi vào pipe đầy) thì
+  `SIGTERM` không có tác dụng và tiến trình ở lại.
+- **MPEG-TS seek có thể rơi vào keyframe *sau* `S`.** File không có index nên media server phải so đoạn đầu với `S` (mục
+  7) và lùi thêm khi cần. Lab lùi thêm 5 s thì đạt.
 
 ## 6. Dùng chung Variant: EncodeRun
 
@@ -172,10 +200,12 @@ Luật: `thời gian media = PTS gốc − T0`, với `T0` là `format.start_tim
 1. ffmpeg giữ PTS gốc (`-copyts`). `T0` trừ ở trình duyệt bằng `SourceBuffer.timestampOffset = −T0`.
 2. `T0 ≠ 0` thì không Direct Play: không dựa vào cách trình duyệt tự xử lý `start_time`.
 3. `tfdt` phải mang thời gian thật. Chromium bỏ qua edit rỗng và chỉ dùng mục đầu của edit list **[nguồn E]**, nên điểm
-   bắt đầu run ghi bằng edit rỗng sẽ bị mất. Vì vậy có `frag_discont`.
+   bắt đầu run ghi bằng edit rỗng sẽ bị mất. Vì vậy có `frag_discont`. Trên hai bản FFmpeg đã đo, bỏ cờ này vẫn khớp; giữ
+   lại vì nó nói rõ điều ta cần và không tốn gì.
 4. Media server so PTS của đoạn đầu mỗi run với PTS của file gốc tại đó. Bản copy phải trùng một keyframe gốc. Sai thì
    không phục vụ và báo `timeline_mismatch`: thà không phát còn hơn phát lệch mà không ai biết.
-5. AAC có mẫu đệm ở đầu. Run bắt đầu sớm 1 s nên phần đệm nằm trước điểm phát, nhưng độ lệch cố định vẫn phải đo.
+5. AAC có mẫu đệm ở đầu. Run bắt đầu sớm 1 s nên phần đệm nằm trước điểm phát. Không thấy độ lệch cố định, kể cả
+   khi phát ngay từ đầu run **[đã đo]**.
 
 ## 8. Contract
 
@@ -250,21 +280,96 @@ Room chỉ giữ trạng thái mới nhất. `MediaServerClient` hiện có time
 Volume `media-cache` gắn vào `/cache` của media server, dọn sạch khi khởi động. Container chạy bằng user 65532 nên
 Dockerfile phải tạo sẵn `/cache` với đúng chủ sở hữu. *Suy ra*: bản copy 80 Mbit/s giữ 90 s chiếm khoảng 900 MB.
 
-## 9. Cổng đo trước khi viết Remux và Transcode
+## 9. Cổng đo PTS: kết quả
 
-Máy viết tài liệu này không có ffmpeg và Docker không chạy, nên các cờ ở mục 5 **chưa được thử**. Bước đầu là một script
-trong `docs/research/scripts/`, dùng lại video có số thứ tự frame của `playout-lab.sh`, phát qua **MSE**, và so frame thật
-với `mediaTime`:
+Script [`pts-gate-lab.sh`](scripts/pts-gate-lab.sh) phát luồng của đúng các lệnh ở mục 5 qua **MSE** trên Chrome thật. Hình
+có số thứ tự frame in sẵn như `playout-lab.sh`; lab đọc số đó cùng timestamp của chính frame ấy (`VideoFrame`) rồi so với
+PTS trong file gốc. Tiếng là nhiễu trắng: thu lại bằng AudioWorklet, tương quan chéo với tiếng gốc để biết đang nghe đoạn
+nào, rồi trừ độ trễ của đường thu đo ở Direct Play.
 
 | Biến | Giá trị |
 |---|---|
-| Phương thức | copy hình; Transcode hình; tiếng FLAC; tiếng AAC |
-| Nguồn | H.264 có B-frame; HEVC; GOP 10 s; `start_time` ≠ 0; MP4 và MKV |
-| Điểm bắt đầu | 0; giữa GOP; ngay keyframe; sau hai lần seek liên tiếp |
+| Hình + tiếng | copy + copy, copy + FLAC, copy + AAC, Transcode + FLAC, Transcode + AAC |
+| Nguồn (mục tiêu) | H.264 có B-frame; HEVC open GOP; GOP 10 s; `start_time` = 5 s; mỗi loại MP4 và MKV |
+| Nguồn (thêm) | DTS 5.1, TrueHD 5.1, PCM 7.1, MPEG-TS, tiếng muộn 0,5 s, hình muộn 0,5 s |
+| Điểm bắt đầu | 0; giữa GOP; ngay keyframe (không có 1 s đệm); sau hai lần seek liên tiếp |
 
-**Đạt** khi hình lệch 0 frame ở mọi tổ hợp, và tiếng lệch không quá 10 ms so với Direct Play (lựa chọn: dưới dead zone
-15 ms của Drift Correction). Không đạt với copy thì thử `negative_cts_offsets`, rồi tới muxer HLS của ffmpeg. Đo luôn thời
-gian tới đoạn đầu tiên và chi phí proxy ở 80 Mbit/s.
+**Đạt** khi hình lệch 0 frame và PTS lệch ≤ 1 ms ở mọi tổ hợp, tiếng lệch ≤ 10 ms so với Direct Play (lựa chọn: dưới dead
+zone 15 ms của Drift Correction).
+
+### Kết quả (2026-12-26, Apple M3 Pro, Chrome 159 headless)
+
+| Nguồn | 6.1.2: đạt | lệch frame | tiếng lệch (ms) | 9.0.2: đạt | lệch frame | tiếng lệch (ms) |
+|---|---|---|---|---|---|---|
+| `dts.mkv` | 16/16 | 0 | 1,1 | 16/16 | 0 | 1,1 |
+| `gop10.mkv` | 20/20 | 0 | 1,3 | 20/20 | 0 | 1,4 |
+| `gop10.mp4` | 24/24 | 0 | 1,4 | 24/24 | 0 | 1,1 |
+| `h264.mkv` | 20/20 | 0 | 1,3 | 20/20 | 0 | 1,4 |
+| `h264.mp4` | 24/24 | 0 | 1,1 | 24/24 | 0 | 1,1 |
+| `hevc.mkv` | 20/20 | 0 | 1,4 | 20/20 | 0 | 1,5 |
+| `hevc.mp4` | 24/24 | 0 | 1,4 | 24/24 | 0 | 1,1 |
+| `lateaudio.mkv` | 20/20 | 0 | 1,4 | 20/20 | 0 | 1,3 |
+| `latevideo.mkv` | 20/20 | 0 | 1,5 | 20/20 | 0 | 1,5 |
+| `latevideo.mp4` | 24/24 | 0 | 1,3 | 24/24 | 0 | 1,3 |
+| `mpegts.ts` | 20/20 | 0 | 1,3 | 20/20 | 0 | 1,4 |
+| `pcm71.mkv` | 16/16 | 0 | 1,5 | 16/16 | 0 | 1,5 |
+| `start5.mkv` | 20/20 | 0 | 1,4 | 20/20 | 0 | 1,4 |
+| `start5.mp4` | 20/20 | 0 | 1,3 | 20/20 | 0 | 1,3 |
+| `truehd.mkv` | 16/16 | 0 | 1,3 | 16/16 | 0 | 1,3 |
+
+Mỗi ô là trường hợp xấu nhất. Cả hai bản đạt **304/304**; PTS lệch nhiều nhất 0,005 ms, Direct Play tự dao động 1,3 ms, nên
+tiếng lệch ở đây ngang nhiễu của phép đo. Lượt nào video khựng giữa chừng thì lab đo lại và đếm: 2/304 ở bản 6.1.2, 0 ở
+bản 9.0.2. Chạy lại một phần (24 ô) với cửa sổ Chrome thật cũng đạt hết.
+
+Đối chứng: cùng phép đo với `empty_moov` thay `delay_moov` báo bản copy lệch −2 frame (83 ms), đúng số đã biết ở
+[client-playback-sync](client-playback-sync.md) mục 4. Vậy "0 frame" ở trên là khớp thật, không phải phép đo mù. Không cần
+tới `negative_cts_offsets` hay muxer HLS.
+
+**Chưa đo:** nguồn VFR, HDR, DTS-HD MA và TrueHD Atmos thật (mẫu thử do ffmpeg mã hoá), Edge, Chrome trên Windows, encoder
+GPU. Encoder GPU phải qua lại cổng này trước khi dùng ở bước 4.
+
+### Thời gian tới đoạn đầu tiên
+
+Từ lúc chạy ffmpeg tới khi ra đủ `moof`+`mdat` đầu tiên. Nguồn 4K HEVC 82 Mbit/s, GOP 10 s, DTS 5.1; Apple M3 Pro, FFmpeg
+9.0.2, CPU; trung vị 3 lượt, file đã nằm trong cache của hệ điều hành nên **chưa gồm độ trễ ổ đĩa**:
+
+| Track | Từ 0 | Ngay sau keyframe | Cuối GOP (9,5 s sau keyframe) |
+|---|---|---|---|
+| Hình, copy | 41 ms | 31 ms | 31 ms |
+| Hình, Transcode 720p | 1 433 ms | 886 ms | 3 025 ms |
+| Hình, Transcode 1080p | 1 575 ms | 1 095 ms | 3 327 ms |
+| Tiếng, FLAC | 39 ms | 50 ms | 47 ms |
+| Tiếng, AAC | 61 ms | 64 ms | 86 ms |
+
+Remux và Transcode tiếng ra đoạn đầu dưới 0,1 s, nằm gọn trong lead 500 ms của lệnh seek. Transcode hình thì không: ở cuối
+GOP phải giải mã cả đoạn 4K trước đó, vượt lead tối đa 3 000 ms. Bước 4 phải tính tới việc này (GPU, hoặc để Viewer vào qua
+Joining).
+
+### Chi phí proxy ở 80 Mbit/s
+
+Mỗi Viewer xin một đoạn 10 MB mỗi giây trong 20 s, tải thẳng từ nguồn giả lập media server và tải qua một endpoint ASP.NET
+Core chuyển tiếp ([`pts-gate-proxy.cs`](scripts/pts-gate-proxy.cs)); mọi thứ trên cùng máy, qua loopback:
+
+| Viewer × 80 Mbit/s | Đường | Byte đầu p50 | Đoạn 10 MB p50 / p99 | CPU của proxy |
+|---|---|---|---|---|
+| 1 | thẳng | 4,2 ms | 19,7 / 25,3 ms | – |
+| 1 | qua proxy | 8,7 ms | 21,5 / 25,2 ms | 6,5 % một nhân |
+| 5 | thẳng | 4,6 ms | 18,8 / 21,5 ms | – |
+| 5 | qua proxy | 11,5 ms | 20,3 / 24,1 ms | 17 % một nhân |
+
+Thêm khoảng 2 ms mỗi đoạn và 17 % một nhân cho 400 Mbit/s: phương án A ở mục 4 giữ nguyên.
+
+### Chạy lại
+
+```bash
+docs/research/scripts/pts-gate-lab.sh <outdir> gate       # khoảng 4 phút; thoát khác 0 khi có ô không đạt
+docs/research/scripts/pts-gate-lab.sh <outdir> controls   # đối chứng
+docs/research/scripts/pts-gate-lab.sh <outdir> latency
+docs/research/scripts/pts-gate-lab.sh <outdir> proxy
+```
+
+Đo bằng FFmpeg khác bản trên máy: đặt `LAB_FFMPEG`, ví dụ `docker run --rm -i --log-driver none -v <outdir>:<outdir>:ro
+<image có ffmpeg>`.
 
 ## 10. Phía web và sync
 
@@ -314,7 +419,7 @@ Mỗi bước là một PR chạy được.
 | Bước | Nội dung | Xong khi |
 |---|---|---|
 | **1. Direct Play** | Ticket, `/file`, `OpenPlayback`, bỏ ô chọn file, sửa ba lỗi mục 3, sửa lab | 5 Viewer phát MP4 từ server; p99 không kém baseline; pause 5 phút rồi chạy tiếp được |
-| **2. Cổng đo PTS** | Script và số đo ở mục 9 | Có bảng kết quả và bộ cờ đã chốt |
+| **2. Cổng đo PTS** (xong) | Script và số đo ở mục 9 | Có bảng kết quả và bộ cờ đã chốt |
 | **3. Remux và Transcode tiếng** | EncodeRun, `PUT`, cache, player MSE, vòng hỏi `bootId` | MKV + DTS phát trên Chrome; seek file > 50 GB; kill media server vẫn hồi phục |
 | **4. Transcode hình** | Encoder, slot, `slot_exhausted`, hộp thoại | Hết slot không ai bị kẹt; hai Viewer cùng mức chỉ có một ffmpeg |
 | **5. Đo và ghi** | Lab trộn ba phương thức × Sync Policy | Số vào `docs/scenarios.md` |
