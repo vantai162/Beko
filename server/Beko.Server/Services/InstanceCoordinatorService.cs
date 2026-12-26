@@ -24,6 +24,12 @@ public sealed record RoomCeilingUpdateResult(
     string? ErrorCode,
     string? ErrorMessage);
 
+public sealed record AdminAccessCheckResult(
+    bool Succeeded,
+    int HttpStatusCode,
+    AdminSessionTicket? AdminSession,
+    ApiErrorResponse? Error);
+
 public sealed class InstanceCoordinatorService
 {
     private readonly Lock _gate = new();
@@ -208,35 +214,15 @@ public sealed class InstanceCoordinatorService
 
         lock (_gate)
         {
-            var hasPasswordInput = !string.IsNullOrEmpty(request.AdminPassword);
-            long existingExpiryMs = 0;
-            var tokenValid = !hasPasswordInput && AdminPasswordPolicy.TryVerifyToken(
+            var auth = AuthorizeAdminLocked(
+                normalizedCaller,
+                request.AdminPassword,
                 adminTokenFromHeader,
-                _configuredAdminPassword,
-                nowMs,
-                out existingExpiryMs);
-            var passwordValid = hasPasswordInput &&
-                                AdminPasswordPolicy.VerifyPassword(request.AdminPassword, _configuredAdminPassword);
-
-            var authOutcome = _attemptTracker.EvaluateAttempt(normalizedCaller, tokenValid || passwordValid, nowMs);
-            if (!authOutcome.Succeeded)
+                request.RememberAdmin,
+                nowMs);
+            if (!auth.Succeeded)
             {
-                var statusCode = string.Equals(authOutcome.Code, "admin_rate_limited", StringComparison.Ordinal)
-                    ? StatusCodes.Status429TooManyRequests
-                    : StatusCodes.Status401Unauthorized;
-                var code = !hasPasswordInput && !string.IsNullOrWhiteSpace(adminTokenFromHeader) &&
-                           statusCode == StatusCodes.Status401Unauthorized
-                    ? "invalid_admin_token"
-                    : authOutcome.Code;
-                return new CreateRoomOperationResult(
-                    statusCode,
-                    null,
-                    new ApiErrorResponse(
-                        code,
-                        authOutcome.Message,
-                        authOutcome.RemainingAttempts,
-                        authOutcome.LockedUntilMs,
-                        authOutcome.RetryAfterMs));
+                return new CreateRoomOperationResult(auth.HttpStatusCode, null, auth.Error);
             }
 
             var effectiveCeiling = EffectiveCeilingLocked();
@@ -365,25 +351,92 @@ public sealed class InstanceCoordinatorService
             };
             _rooms.Add(roomState);
 
-            AdminSessionTicket? sessionTicket = null;
-            if (request.RememberAdmin)
-            {
-                if (tokenValid && !string.IsNullOrWhiteSpace(adminTokenFromHeader))
-                {
-                    sessionTicket = new AdminSessionTicket(adminTokenFromHeader, existingExpiryMs);
-                }
-                else
-                {
-                    var issued = AdminPasswordPolicy.IssueToken(_configuredAdminPassword, nowMs);
-                    sessionTicket = new AdminSessionTicket(issued.Token, issued.ExpiresAtMs);
-                }
-            }
-
             return new CreateRoomOperationResult(
                 StatusCodes.Status201Created,
-                new CreateRoomResponse(ToRoomInfo(roomState), hostToken, sessionTicket),
+                new CreateRoomResponse(ToRoomInfo(roomState), hostToken, auth.AdminSession),
                 null);
         }
+    }
+
+    public AdminAccessCheckResult VerifyAdminAccess(
+        string callerKey,
+        string? adminPassword,
+        string? adminToken,
+        bool rememberAdmin)
+    {
+        if (string.IsNullOrEmpty(_configuredAdminPassword))
+        {
+            return new AdminAccessCheckResult(
+                false,
+                StatusCodes.Status503ServiceUnavailable,
+                null,
+                new ApiErrorResponse(
+                    "admin_password_not_configured",
+                    "Instance chưa cấu hình BEKO_ADMIN_PASSWORD; không thể xác thực admin."));
+        }
+
+        var normalizedCaller = string.IsNullOrWhiteSpace(callerKey) ? "unknown" : callerKey;
+        var nowMs = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        lock (_gate)
+        {
+            return AuthorizeAdminLocked(normalizedCaller, adminPassword, adminToken, rememberAdmin, nowMs);
+        }
+    }
+
+    private AdminAccessCheckResult AuthorizeAdminLocked(
+        string normalizedCaller,
+        string? adminPassword,
+        string? adminToken,
+        bool rememberAdmin,
+        long nowMs)
+    {
+        var hasPasswordInput = !string.IsNullOrEmpty(adminPassword);
+        long existingExpiryMs = 0;
+        var tokenValid = !hasPasswordInput && AdminPasswordPolicy.TryVerifyToken(
+            adminToken,
+            _configuredAdminPassword,
+            nowMs,
+            out existingExpiryMs);
+        var passwordValid = hasPasswordInput &&
+                            AdminPasswordPolicy.VerifyPassword(adminPassword, _configuredAdminPassword);
+
+        var authOutcome = _attemptTracker.EvaluateAttempt(normalizedCaller, tokenValid || passwordValid, nowMs);
+        if (!authOutcome.Succeeded)
+        {
+            var statusCode = string.Equals(authOutcome.Code, "admin_rate_limited", StringComparison.Ordinal)
+                ? StatusCodes.Status429TooManyRequests
+                : StatusCodes.Status401Unauthorized;
+            var code = !hasPasswordInput && !string.IsNullOrWhiteSpace(adminToken) &&
+                       statusCode == StatusCodes.Status401Unauthorized
+                ? "invalid_admin_token"
+                : authOutcome.Code;
+            return new AdminAccessCheckResult(
+                false,
+                statusCode,
+                null,
+                new ApiErrorResponse(
+                    code,
+                    authOutcome.Message,
+                    authOutcome.RemainingAttempts,
+                    authOutcome.LockedUntilMs,
+                    authOutcome.RetryAfterMs));
+        }
+
+        AdminSessionTicket? sessionTicket = null;
+        if (rememberAdmin)
+        {
+            if (tokenValid && !string.IsNullOrWhiteSpace(adminToken))
+            {
+                sessionTicket = new AdminSessionTicket(adminToken, existingExpiryMs);
+            }
+            else
+            {
+                var issued = AdminPasswordPolicy.IssueToken(_configuredAdminPassword, nowMs);
+                sessionTicket = new AdminSessionTicket(issued.Token, issued.ExpiresAtMs);
+            }
+        }
+
+        return new AdminAccessCheckResult(true, StatusCodes.Status200OK, sessionTicket, null);
     }
 
     public StreamAllocationOperationResult AllocateRoomResources(

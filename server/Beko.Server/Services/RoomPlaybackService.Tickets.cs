@@ -170,6 +170,9 @@ public sealed partial class RoomPlaybackService
     private void RevokeRoomTicketsLocked(string roomId) =>
         RemoveTicketsLocked(t => t.RoomId == roomId);
 
+    private void RevokeViewerTicketsLocked(string roomId, string viewerId) =>
+        RemoveTicketsLocked(t => t.RoomId == roomId && t.ViewerId == viewerId);
+
     private void RemoveTicketsLocked(Func<PlaybackTicket, bool> match)
     {
         foreach (var ticket in _tickets.Where(t => match(t.Value)).Select(t => t.Key).ToList())

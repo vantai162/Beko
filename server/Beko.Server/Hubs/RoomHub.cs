@@ -19,17 +19,27 @@ public sealed class RoomHub(
 
     public async Task<RoomSnapshot> JoinRoom(string inviteCode, string? displayName, string? viewerToken)
     {
+        await BroadcastExpiredHostGraces();
         var snapshot = playback.Join(Context.ConnectionId, inviteCode, displayName, viewerToken)
                        ?? throw new HubException("room_not_found");
         await Groups.AddToGroupAsync(Context.ConnectionId, snapshot.RoomId);
         await BroadcastViewers(snapshot.RoomId);
+        if (snapshot.HostGrace is { Active: false, EndReason: HostGraceEndReasons.Returned })
+        {
+            await Clients.Group(snapshot.RoomId).SendAsync(RoomHubEvents.HostGraceChanged, snapshot.HostGrace);
+        }
+
         await Clients.Group(snapshot.RoomId).SendAsync(
             RoomHubEvents.RoomNotice,
             new RoomNotice(
                 RoomNoticeKinds.ViewerJoined,
                 snapshot.DisplayName,
                 null,
-                snapshot.Rejoined ? "rejoined" : null,
+                snapshot.HostGrace is { Active: false, EndReason: HostGraceEndReasons.Returned }
+                    ? "hostReturned"
+                    : snapshot.Rejoined
+                        ? "rejoined"
+                        : null,
                 clock.GetUtcNow().ToUnixTimeMilliseconds(),
                 IsMajor: false));
         if (snapshot.Rejoined && snapshot.Wait.Active && snapshot.Wait.Waiting.Any(w => w.ViewerId == snapshot.ViewerId))
@@ -237,7 +247,72 @@ public sealed class RoomHub(
                 throw new HubException("target_viewer_not_found");
             case TransferHostResult.Transferred:
                 await BroadcastViewers(outcome.RoomId!);
+                if (outcome.EndedHostGrace is not null)
+                {
+                    await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.HostGraceChanged, outcome.EndedHostGrace);
+                }
+
                 await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.HostChanged, outcome.Change);
+                break;
+        }
+    }
+
+    public async Task<ClaimHostResponse> ClaimHost(ClaimHostRequest request)
+    {
+        var callerIp = Context.GetHttpContext()?.Connection.RemoteIpAddress;
+        var callerKey = callerIp is null
+            ? "local"
+            : (callerIp.IsIPv4MappedToIPv6 ? callerIp.MapToIPv4() : callerIp).ToString();
+
+        var outcome = playback.ClaimHost(Context.ConnectionId, callerKey, request);
+        if (outcome.Response.Succeeded && outcome.RoomId is { } roomId)
+        {
+            await BroadcastViewers(roomId);
+            if (outcome.EndedHostGrace is not null)
+            {
+                await Clients.Group(roomId).SendAsync(RoomHubEvents.HostGraceChanged, outcome.EndedHostGrace);
+            }
+
+            if (outcome.Change is not null)
+            {
+                await Clients.Group(roomId).SendAsync(RoomHubEvents.HostChanged, outcome.Change);
+            }
+        }
+
+        return outcome.Response;
+    }
+
+    public async Task KickViewer(string targetViewerId)
+    {
+        var outcome = playback.KickViewer(Context.ConnectionId, targetViewerId);
+        switch (outcome.Result)
+        {
+            case KickViewerResult.NotHost:
+                throw new HubException("not_host");
+            case KickViewerResult.CannotKickSelf:
+                throw new HubException("cannot_kick_self");
+            case KickViewerResult.TargetNotFound:
+                throw new HubException("target_viewer_not_found");
+            case KickViewerResult.Kicked:
+                var roomId = outcome.RoomId!;
+                var notice = new KickNotice(roomId, outcome.HostDisplayName!);
+                foreach (var connId in outcome.KickedConnectionIds ?? [])
+                {
+                    await Clients.Client(connId).SendAsync(RoomHubEvents.Kicked, notice);
+                    await Groups.RemoveFromGroupAsync(connId, roomId);
+                }
+
+                await BroadcastViewers(roomId);
+                await Clients.Group(roomId).SendAsync(
+                    RoomHubEvents.RoomNotice,
+                    new RoomNotice(
+                        RoomNoticeKinds.ViewerKicked,
+                        outcome.HostDisplayName!,
+                        outcome.TargetDisplayName,
+                        null,
+                        clock.GetUtcNow().ToUnixTimeMilliseconds(),
+                        IsMajor: true));
+                await Broadcast(outcome.WaitUpdate);
                 break;
         }
     }
@@ -262,6 +337,11 @@ public sealed class RoomHub(
         if (playback.Leave(Context.ConnectionId) is { } outcome)
         {
             await BroadcastViewers(outcome.RoomId);
+            if (outcome.HostGrace is not null)
+            {
+                await Clients.Group(outcome.RoomId).SendAsync(RoomHubEvents.HostGraceChanged, outcome.HostGrace);
+            }
+
             if (!string.IsNullOrWhiteSpace(outcome.DisplayName))
             {
                 await BroadcastNotice(new RoomNoticeOutcome(
@@ -270,15 +350,26 @@ public sealed class RoomHub(
                         RoomNoticeKinds.ViewerLeft,
                         outcome.DisplayName,
                         null,
-                        null,
+                        outcome.HostGrace is { Active: true } ? "hostGrace" : null,
                         clock.GetUtcNow().ToUnixTimeMilliseconds(),
-                        IsMajor: false)));
+                        IsMajor: outcome.HostGrace is { Active: true })));
             }
 
             await Broadcast(outcome.Update);
         }
 
         await base.OnDisconnectedAsync(exception);
+    }
+
+    private async Task BroadcastExpiredHostGraces()
+    {
+        foreach (var expired in playback.ExpireHostGraces())
+        {
+            var group = Clients.Group(expired.RoomId);
+            await group.SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(expired.RoomId));
+            await group.SendAsync(RoomHubEvents.HostGraceChanged, expired.EndedHostGrace);
+            await group.SendAsync(RoomHubEvents.HostChanged, expired.Change);
+        }
     }
 
     private Task BroadcastNotice(RoomNoticeOutcome? outcome) =>

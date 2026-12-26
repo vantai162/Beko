@@ -34,7 +34,11 @@ public sealed record WaitTimeoutOutcome(
 // ChangedRoomId: Room có danh sách Viewer vừa đổi (cần gửi lại cho cả phòng).
 public sealed record ViewerEventOutcome(bool Valid, string? ChangedRoomId, RoomUpdate? Update = null);
 
-public sealed record LeaveOutcome(string RoomId, RoomUpdate? Update, string? DisplayName = null);
+public sealed record LeaveOutcome(
+    string RoomId,
+    RoomUpdate? Update,
+    string? DisplayName = null,
+    HostGrace? HostGrace = null);
 
 public enum TransferHostResult
 {
@@ -47,7 +51,35 @@ public enum TransferHostResult
 public sealed record TransferHostOutcome(
     TransferHostResult Result,
     string? RoomId = null,
-    HostChange? Change = null);
+    HostChange? Change = null,
+    HostGrace? EndedHostGrace = null);
+
+public sealed record HostGraceExpirationOutcome(
+    string RoomId,
+    HostChange Change,
+    HostGrace EndedHostGrace);
+
+public sealed record ClaimHostOutcome(
+    ClaimHostResponse Response,
+    string? RoomId = null,
+    HostChange? Change = null,
+    HostGrace? EndedHostGrace = null);
+
+public enum KickViewerResult
+{
+    Kicked,
+    NotHost,
+    TargetNotFound,
+    CannotKickSelf,
+}
+
+public sealed record KickViewerOutcome(
+    KickViewerResult Result,
+    string? RoomId = null,
+    IReadOnlyList<string>? KickedConnectionIds = null,
+    string? HostDisplayName = null,
+    string? TargetDisplayName = null,
+    RoomUpdate? WaitUpdate = null);
 
 public sealed record RoomNoticeOutcome(string RoomId, RoomNotice Notice);
 
@@ -170,9 +202,19 @@ public sealed partial class RoomPlaybackService(
 
         // Chất lượng / Variant đang phát gần nhất của từng ViewerId (quality.md mục 21).
         public Dictionary<string, ViewerQuality> Qualities { get; } = new(StringComparer.Ordinal);
+
+        public long MemberJoinSeq { get; set; }
+
+        // Mốc hết grace khi Host thoát trước khi quyền Host tự chuyển (sync-policy.md mục 17).
+        public long? HostGraceDeadlineMs { get; set; }
     }
 
-    private sealed record RoomMember(string ViewerId, string DisplayName, bool IsHost);
+    private sealed record RoomMember(
+        string ViewerId,
+        string DisplayName,
+        bool IsHost,
+        long JoinedAtMs,
+        long JoinSeq);
 
     private sealed class ViewerConnection
     {
@@ -198,6 +240,7 @@ public sealed partial class RoomPlaybackService(
             : Convert.ToHexString(RandomNumberGenerator.GetBytes(RoomIdentity.ViewerTokenRandomBytes)).ToLowerInvariant();
         var isHost = rooms.IsHostToken(room.RoomId, token);
 
+        var nowMs = NowMs();
         lock (_gate)
         {
             if (!_rooms.TryGetValue(room.RoomId, out var state))
@@ -205,7 +248,7 @@ public sealed partial class RoomPlaybackService(
                 var sourceSpec = room.SourceSpec ?? new RoomSourceSpec(SourceKinds.MediaFile, DeliveryModes.ClientPlayback);
                 state = new RoomState
                 {
-                    Anchor = Playhead.Initial(NowMs()),
+                    Anchor = Playhead.Initial(nowMs),
                     WaitTimeoutMs = room.WaitTimeoutMs,
                     PlaybackControl = room.PlaybackControl,
                     Ceiling = room.Ceiling,
@@ -214,15 +257,20 @@ public sealed partial class RoomPlaybackService(
                 };
                 _rooms[room.RoomId] = state;
                 // Timeline ghi policy từ đầu để báo cáo tách được nhóm đối chứng Free (sync-policy.md mục 3).
-                telemetry.Record(room.RoomId, null, NowMs(), TelemetryKinds.SyncPolicy, new { policy = state.SyncPolicy, changedBy = (string?)null });
+                telemetry.Record(room.RoomId, null, nowMs, TelemetryKinds.SyncPolicy, new { policy = state.SyncPolicy, changedBy = (string?)null });
+            }
+            else
+            {
+                ExpireHostGraceLocked(room.RoomId, state, nowMs);
             }
 
             var rejoined = state.Members.TryGetValue(token, out var member);
             if (member is null)
             {
+                var joinSeq = ++state.MemberJoinSeq;
                 if (isHost)
                 {
-                    member = new RoomMember(room.HostViewerId, room.HostDisplayName, IsHost: true);
+                    member = new RoomMember(room.HostViewerId, room.HostDisplayName, IsHost: true, nowMs, joinSeq);
                 }
                 else
                 {
@@ -233,7 +281,9 @@ public sealed partial class RoomPlaybackService(
                     member = new RoomMember(
                         $"v-{Convert.ToHexString(RandomNumberGenerator.GetBytes(4)).ToLowerInvariant()}",
                         uniqueName,
-                        IsHost: false);
+                        IsHost: false,
+                        nowMs,
+                        joinSeq);
                 }
 
                 state.Members[token] = member;
@@ -248,10 +298,34 @@ public sealed partial class RoomPlaybackService(
             _viewers[connectionId] = new ViewerConnection { RoomId = room.RoomId, Member = member };
             MarkTicketLocked(_viewers[connectionId], leftAtMs: null);
             state.States[member.ViewerId] = ViewerStates.Joining;
+
+            HostGrace? snapshotGrace = null;
+            if (member.IsHost && state.HostGraceDeadlineMs is not null)
+            {
+                // Host quay lại trong grace: giữ quyền và báo cả phòng hết đợt grace (sync-policy.md mục 17).
+                state.HostGraceDeadlineMs = null;
+                telemetry.Record(
+                    room.RoomId,
+                    member.ViewerId,
+                    nowMs,
+                    TelemetryKinds.HostGraceCancelled,
+                    new { endReason = HostGraceEndReasons.Returned });
+                snapshotGrace = new HostGrace(false, null, member.ViewerId, member.DisplayName, HostGraceEndReasons.Returned);
+            }
+            else if (state.HostGraceDeadlineMs is { } activeDeadline)
+            {
+                var currentHost = state.Members.Values.FirstOrDefault(m => m.IsHost);
+                snapshotGrace = new HostGrace(
+                    true,
+                    activeDeadline,
+                    currentHost?.ViewerId ?? room.HostViewerId,
+                    currentHost?.DisplayName ?? room.HostDisplayName);
+            }
+
             telemetry.Record(
                 room.RoomId,
                 member.ViewerId,
-                NowMs(),
+                nowMs,
                 TelemetryKinds.ViewerJoined,
                 new { displayName = member.DisplayName, isHost = member.IsHost, rejoined });
             return new RoomSnapshot(
@@ -271,7 +345,8 @@ public sealed partial class RoomPlaybackService(
                 state.SourceSpec,
                 state.SourceSeq,
                 CapabilitiesViewLocked(state),
-                state.Ceiling);
+                state.Ceiling,
+                snapshotGrace);
         }
     }
 
@@ -685,9 +760,33 @@ public sealed partial class RoomPlaybackService(
             MarkTicketLocked(viewer, nowMs);
             telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.ViewerLeft, new { });
             RoomUpdate? update = null;
+            HostGrace? hostGrace = null;
             if (_rooms.TryGetValue(viewer.RoomId, out var room))
             {
-                if (room.Wait.Active && room.Wait.Waiting.Contains(viewer.ViewerId))
+                if (viewer.Member.IsHost)
+                {
+                    // Host thoát: phòng vẫn phát (sync-policy.md mục 17). Nếu đang Wait for All vì chính Host thì bỏ chờ.
+                    if (room.Wait.Active && room.Wait.Waiting.Contains(viewer.ViewerId))
+                    {
+                        var step = room.Wait.Withdraw(viewer.ViewerId, nowMs);
+                        update = ApplyWaitLocked(
+                            viewer.RoomId, room, step, resume: true, PlaybackIssuers.WaitForAll, viewer.Member.DisplayName);
+                    }
+
+                    room.HostGraceDeadlineMs = nowMs + HostGraceRules.DefaultGraceMs;
+                    telemetry.Record(
+                        viewer.RoomId,
+                        viewer.ViewerId,
+                        nowMs,
+                        TelemetryKinds.HostGraceStarted,
+                        new { deadlineAtServerMs = room.HostGraceDeadlineMs });
+                    hostGrace = new HostGrace(
+                        true,
+                        room.HostGraceDeadlineMs,
+                        viewer.ViewerId,
+                        viewer.Member.DisplayName);
+                }
+                else if (room.Wait.Active && room.Wait.Waiting.Contains(viewer.ViewerId))
                 {
                     // Đang được chờ sẵn: giữ nguyên deadline, phát lại RoomWaitChanged để hiện (mất kết nối).
                     update = ApplyWaitLocked(
@@ -702,7 +801,7 @@ public sealed partial class RoomPlaybackService(
                 }
             }
 
-            return new LeaveOutcome(viewer.RoomId, update, viewer.Member.DisplayName);
+            return new LeaveOutcome(viewer.RoomId, update, viewer.Member.DisplayName, hostGrace);
         }
     }
 
@@ -733,51 +832,286 @@ public sealed partial class RoomPlaybackService(
                 return new TransferHostOutcome(TransferHostResult.TargetNotFound, viewer.RoomId);
             }
 
-            var updatedOld = oldEntry.Value with { IsHost = false };
-            var updatedTarget = targetEntry.Value with { IsHost = true };
-            room.Members[oldEntry.Key] = updatedOld;
-            room.Members[targetEntry.Key] = updatedTarget;
-
-            foreach (var conn in _viewers.Values.Where(v => string.Equals(v.RoomId, viewer.RoomId, StringComparison.Ordinal)))
-            {
-                if (string.Equals(conn.ViewerId, updatedOld.ViewerId, StringComparison.Ordinal))
-                {
-                    conn.Member = updatedOld;
-                }
-                else if (string.Equals(conn.ViewerId, updatedTarget.ViewerId, StringComparison.Ordinal))
-                {
-                    conn.Member = updatedTarget;
-                }
-            }
-
-            if (room.Capabilities.TryGetValue(updatedOld.ViewerId, out var oldCap))
-            {
-                room.Capabilities[updatedOld.ViewerId] = oldCap with { IsHost = false };
-            }
-
-            if (room.Capabilities.TryGetValue(updatedTarget.ViewerId, out var targetCap))
-            {
-                room.Capabilities[updatedTarget.ViewerId] = targetCap with { IsHost = true };
-            }
-
-            rooms.TransferRoomHost(viewer.RoomId, updatedTarget.ViewerId, updatedTarget.DisplayName, targetEntry.Key);
             var nowMs = NowMs();
+            var hadGrace = room.HostGraceDeadlineMs is not null;
+            room.HostGraceDeadlineMs = null;
+            var change = PromoteHostLocked(viewer.RoomId, room, oldEntry, targetEntry, oldEntry.Value.DisplayName, "manual", nowMs);
+            var endedGrace = hadGrace
+                ? new HostGrace(false, null, change.NewHostViewerId, change.NewHostDisplayName, HostGraceEndReasons.Transferred)
+                : null;
+            return new TransferHostOutcome(TransferHostResult.Transferred, viewer.RoomId, change, endedGrace);
+        }
+    }
+
+    public ClaimHostOutcome ClaimHost(string connectionId, string callerKey, ClaimHostRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (FindViewer(connectionId) is null)
+        {
+            return new ClaimHostOutcome(new ClaimHostResponse(false, "not_in_room", "Bạn chưa vào Room."));
+        }
+
+        var auth = rooms.VerifyAdminAccess(callerKey, request.AdminPassword, request.AdminToken, request.RememberAdmin);
+        if (!auth.Succeeded || auth.Error is not null)
+        {
+            var err = auth.Error!;
+            return new ClaimHostOutcome(
+                new ClaimHostResponse(false, err.Code, err.Message, err.RemainingAttempts, err.LockedUntilMs, err.RetryAfterMs));
+        }
+
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return new ClaimHostOutcome(new ClaimHostResponse(false, "not_in_room", "Bạn chưa vào Room."));
+            }
+
+            var callerEntry = room.Members.FirstOrDefault(kv => string.Equals(kv.Value.ViewerId, viewer.ViewerId, StringComparison.Ordinal));
+            if (callerEntry.Key is null)
+            {
+                return new ClaimHostOutcome(new ClaimHostResponse(false, "not_in_room", "Bạn chưa vào Room."));
+            }
+
+            var nowMs = NowMs();
+            var hadGrace = room.HostGraceDeadlineMs is not null;
+            room.HostGraceDeadlineMs = null;
+
+            if (viewer.Member.IsHost)
+            {
+                var clearedGrace = hadGrace
+                    ? new HostGrace(false, null, viewer.ViewerId, viewer.Member.DisplayName, HostGraceEndReasons.Claimed)
+                    : null;
+                return new ClaimHostOutcome(
+                    new ClaimHostResponse(true, "already_host", "Bạn đang là Host.", AdminSession: auth.AdminSession),
+                    viewer.RoomId,
+                    EndedHostGrace: clearedGrace);
+            }
+
+            var currentHostEntry = room.Members.FirstOrDefault(kv => kv.Value.IsHost);
+            var change = PromoteHostLocked(
+                viewer.RoomId,
+                room,
+                currentHostEntry,
+                callerEntry,
+                callerEntry.Value.DisplayName,
+                "adminReclaim",
+                nowMs);
+            var endedGrace = hadGrace
+                ? new HostGrace(false, null, change.NewHostViewerId, change.NewHostDisplayName, HostGraceEndReasons.Claimed)
+                : null;
+            return new ClaimHostOutcome(
+                new ClaimHostResponse(
+                    true,
+                    "ok",
+                    "Đã lấy lại quyền Host.",
+                    AdminSession: auth.AdminSession,
+                    HostChange: change),
+                viewer.RoomId,
+                change,
+                endedGrace);
+        }
+    }
+
+    // Host mời một Viewer ra khỏi Room; không có danh sách cấm nên người đó vẫn vào lại được nếu link chưa đổi (user-journey.md mục 14).
+    public KickViewerOutcome KickViewer(string connectionId, string targetViewerId)
+    {
+        if (string.IsNullOrWhiteSpace(targetViewerId))
+        {
+            return new KickViewerOutcome(KickViewerResult.TargetNotFound);
+        }
+
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room) || !viewer.Member.IsHost)
+            {
+                return new KickViewerOutcome(KickViewerResult.NotHost);
+            }
+
+            if (string.Equals(viewer.ViewerId, targetViewerId, StringComparison.Ordinal))
+            {
+                return new KickViewerOutcome(KickViewerResult.CannotKickSelf, viewer.RoomId);
+            }
+
+            var targetEntry = room.Members.FirstOrDefault(kv => string.Equals(kv.Value.ViewerId, targetViewerId, StringComparison.Ordinal));
+            if (targetEntry.Key is null)
+            {
+                return new KickViewerOutcome(KickViewerResult.TargetNotFound, viewer.RoomId);
+            }
+
+            var nowMs = NowMs();
+            var kickedConnections = _viewers
+                .Where(kv => string.Equals(kv.Value.RoomId, viewer.RoomId, StringComparison.Ordinal) &&
+                             string.Equals(kv.Value.ViewerId, targetViewerId, StringComparison.Ordinal))
+                .Select(kv => kv.Key)
+                .ToList();
+            foreach (var connId in kickedConnections)
+            {
+                _viewers.Remove(connId);
+            }
+
+            RevokeViewerTicketsLocked(viewer.RoomId, targetViewerId);
+            room.Members.Remove(targetEntry.Key);
+            room.States.Remove(targetViewerId);
+            room.Capabilities.Remove(targetViewerId);
+            room.Qualities.Remove(targetViewerId);
+
+            RoomUpdate? waitUpdate = null;
+            if (room.Wait.Active && room.Wait.Waiting.Contains(targetViewerId))
+            {
+                var step = room.Wait.Withdraw(targetViewerId, nowMs);
+                waitUpdate = ApplyWaitLocked(
+                    viewer.RoomId,
+                    room,
+                    step,
+                    resume: true,
+                    PlaybackIssuers.WaitForAll,
+                    viewer.Member.DisplayName);
+            }
+
             telemetry.Record(
                 viewer.RoomId,
                 viewer.ViewerId,
                 nowMs,
-                TelemetryKinds.HostChanged,
-                new { fromViewerId = updatedOld.ViewerId, toViewerId = updatedTarget.ViewerId });
+                TelemetryKinds.ViewerKicked,
+                new { targetViewerId, targetDisplayName = targetEntry.Value.DisplayName });
 
-            return new TransferHostOutcome(
-                TransferHostResult.Transferred,
+            return new KickViewerOutcome(
+                KickViewerResult.Kicked,
                 viewer.RoomId,
-                new HostChange(
-                    updatedTarget.ViewerId,
-                    updatedTarget.DisplayName,
-                    updatedOld.DisplayName,
-                    "manual"));
+                kickedConnections,
+                viewer.Member.DisplayName,
+                targetEntry.Value.DisplayName,
+                waitUpdate);
         }
+    }
+
+    // Kiểm tra các Room có Host hết hạn grace -> tự chuyển quyền Host cho Viewer online ở trong Room lâu nhất (sync-policy.md mục 17).
+    public IReadOnlyList<HostGraceExpirationOutcome> ExpireHostGraces()
+    {
+        var outcomes = new List<HostGraceExpirationOutcome>();
+        lock (_gate)
+        {
+            var nowMs = NowMs();
+            foreach (var (roomId, room) in _rooms)
+            {
+                if (ExpireHostGraceLocked(roomId, room, nowMs) is { } expired)
+                {
+                    outcomes.Add(expired);
+                }
+            }
+        }
+
+        return outcomes;
+    }
+
+    private HostGraceExpirationOutcome? ExpireHostGraceLocked(string roomId, RoomState room, long nowMs)
+    {
+        if (room.HostGraceDeadlineMs is not { } deadline || nowMs < deadline)
+        {
+            return null;
+        }
+
+        room.HostGraceDeadlineMs = null;
+        var currentHostEntry = room.Members.FirstOrDefault(kv => kv.Value.IsHost);
+        var onlineIds = _viewers.Values
+            .Where(v => string.Equals(v.RoomId, roomId, StringComparison.Ordinal))
+            .Select(v => v.ViewerId)
+            .ToHashSet(StringComparer.Ordinal);
+        var nextHostEntry = room.Members
+            .Where(kv => !kv.Value.IsHost && onlineIds.Contains(kv.Value.ViewerId))
+            .OrderBy(kv => kv.Value.JoinedAtMs)
+            .ThenBy(kv => kv.Value.JoinSeq)
+            .ThenBy(kv => kv.Value.ViewerId, StringComparer.Ordinal)
+            .FirstOrDefault();
+
+        if (nextHostEntry.Key is null)
+        {
+            telemetry.Record(
+                roomId,
+                currentHostEntry.Key is not null ? currentHostEntry.Value.ViewerId : null,
+                nowMs,
+                TelemetryKinds.HostGraceCancelled,
+                new { endReason = HostGraceEndReasons.Expired, transferred = false });
+            return null;
+        }
+
+        var previousHostName = currentHostEntry.Key is not null ? currentHostEntry.Value.DisplayName : "Host";
+        var change = PromoteHostLocked(
+            roomId,
+            room,
+            currentHostEntry,
+            nextHostEntry,
+            previousHostName,
+            "graceExpired",
+            nowMs);
+        var endedGrace = new HostGrace(
+            false,
+            null,
+            change.NewHostViewerId,
+            change.NewHostDisplayName,
+            HostGraceEndReasons.Expired);
+        return new HostGraceExpirationOutcome(roomId, change, endedGrace);
+    }
+
+    private HostChange PromoteHostLocked(
+        string roomId,
+        RoomState room,
+        KeyValuePair<string, RoomMember> previousHostEntry,
+        KeyValuePair<string, RoomMember> targetEntry,
+        string changedBy,
+        string reason,
+        long nowMs)
+    {
+        RoomMember? updatedOld = null;
+        if (previousHostEntry.Key is { } previousKey &&
+            !string.Equals(previousKey, targetEntry.Key, StringComparison.Ordinal))
+        {
+            updatedOld = previousHostEntry.Value with { IsHost = false };
+            room.Members[previousKey] = updatedOld;
+            if (room.Capabilities.TryGetValue(updatedOld.ViewerId, out var oldCap))
+            {
+                room.Capabilities[updatedOld.ViewerId] = oldCap with { IsHost = false };
+            }
+        }
+
+        var updatedTarget = targetEntry.Value with { IsHost = true };
+        room.Members[targetEntry.Key] = updatedTarget;
+
+        foreach (var conn in _viewers.Values.Where(v => string.Equals(v.RoomId, roomId, StringComparison.Ordinal)))
+        {
+            if (updatedOld is not null && string.Equals(conn.ViewerId, updatedOld.ViewerId, StringComparison.Ordinal))
+            {
+                conn.Member = updatedOld;
+            }
+            else if (string.Equals(conn.ViewerId, updatedTarget.ViewerId, StringComparison.Ordinal))
+            {
+                conn.Member = updatedTarget;
+            }
+        }
+
+        if (room.Capabilities.TryGetValue(updatedTarget.ViewerId, out var targetCap))
+        {
+            room.Capabilities[updatedTarget.ViewerId] = targetCap with { IsHost = true };
+        }
+
+        rooms.TransferRoomHost(roomId, updatedTarget.ViewerId, updatedTarget.DisplayName, targetEntry.Key);
+        telemetry.Record(
+            roomId,
+            updatedTarget.ViewerId,
+            nowMs,
+            TelemetryKinds.HostChanged,
+            new
+            {
+                fromViewerId = updatedOld?.ViewerId,
+                toViewerId = updatedTarget.ViewerId,
+                reason,
+            });
+
+        return new HostChange(
+            updatedTarget.ViewerId,
+            updatedTarget.DisplayName,
+            changedBy,
+            reason);
     }
 
     public RoomNoticeOutcome? CreateNotice(string connectionId, string kind, string? detail, bool isMajor)

@@ -52,6 +52,10 @@ export const roomHub = {
   qualityCeilingChanged: "QualityCeilingChanged",
   transferHost: "TransferHost",
   hostChanged: "HostChanged",
+  hostGraceChanged: "HostGraceChanged",
+  claimHost: "ClaimHost",
+  kickViewer: "KickViewer",
+  kicked: "Kicked",
   requestBreak: "RequestBreak",
   reportSkip: "ReportSkip",
   reportServerDegrade: "ReportServerDegrade",
@@ -266,6 +270,7 @@ export type RoomSnapshot = {
   sourceSeq: number;
   viewerCapabilities: ViewerCapabilitySnapshot[];
   ceiling: RoomQualityCeiling;
+  hostGrace?: HostGrace | null;
 };
 
 // Playback Control (CONTEXT.md); chọn được ở #37, tới lúc đó luôn everyone.
@@ -295,7 +300,40 @@ export type HostChange = {
   reason: string;
 };
 
-export type RoomNoticeKind = "viewerJoined" | "viewerLeft" | "viewerSkipped" | "serverDegraded" | "breakRequested";
+export type HostGraceEndReason = "returned" | "expired" | "transferred" | "claimed";
+
+export type HostGrace = {
+  active: boolean;
+  deadlineAtServerMs: number | null;
+  hostViewerId: string | null;
+  hostDisplayName: string | null;
+  endReason?: HostGraceEndReason | null;
+};
+
+export type KickNotice = {
+  roomId: string;
+  kickedByDisplayName: string;
+};
+
+export type ClaimHostRequest = {
+  adminPassword: string | null;
+  adminToken?: string | null;
+  rememberAdmin?: boolean;
+};
+
+export type ClaimHostResponse = {
+  succeeded: boolean;
+  code: string;
+  message: string;
+  remainingAttempts?: number | null;
+  lockedUntilMs?: number | null;
+  retryAfterMs?: number | null;
+  adminSession?: AdminSessionTicket | null;
+  hostChange?: HostChange | null;
+};
+
+export type RoomNoticeKind =
+  "viewerJoined" | "viewerLeft" | "viewerKicked" | "viewerSkipped" | "serverDegraded" | "breakRequested";
 
 export type RoomNotice = {
   kind: RoomNoticeKind;
