@@ -1,9 +1,12 @@
 # Blocker đã gặp và cách giải quyết
 
-Các vấn đề làm chậm hoặc chặn việc phát Media File ([#47](https://github.com/vantai162/Beko/issues/47), PR
+Những điều đã làm chậm hoặc chặn việc trong Beko, để dùng khi báo cáo và để người sau không vấp lại. Mỗi mục: thấy gì,
+vì sao, đã làm gì. Khi nào phải ghi và ghi thế nào: mục "Ghi lại blocker" trong [`AGENTS.md`](../AGENTS.md).
+
+Tới nay file mới có blocker của việc phát Media File ([#47](https://github.com/vantai162/Beko/issues/47), PR
 [#141](https://github.com/vantai162/Beko/pull/141)–[#143](https://github.com/vantai162/Beko/pull/143) và
-[#147](https://github.com/vantai162/Beko/pull/147)). Mỗi mục: thấy gì, vì sao, đã làm gì. Gặp blocker mới thì thêm vào đúng nhóm.
-Số đo và thiết kế đầy đủ ở [media-delivery](research/media-delivery.md).
+[#147](https://github.com/vantai162/Beko/pull/147)); số đo và thiết kế đầy đủ ở
+[media-delivery](research/media-delivery.md).
 
 ## Còn mở
 
