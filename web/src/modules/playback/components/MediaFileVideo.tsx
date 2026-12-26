@@ -9,6 +9,7 @@ type MediaFileVideoProps = {
   hidden: boolean;
   onDimensions: (width: number, height: number) => void;
   onLoadedData: () => void;
+  onEnded?: () => void;
 };
 
 export function MediaFileVideo({
@@ -19,6 +20,7 @@ export function MediaFileVideo({
   hidden,
   onDimensions,
   onLoadedData,
+  onEnded,
 }: MediaFileVideoProps) {
   useEffect(() => {
     const video = videoRef.current;
@@ -42,6 +44,7 @@ export function MediaFileVideo({
       style={{ width: "100%", visibility: hidden ? "hidden" : "visible" }}
       onLoadedMetadata={(e) => onDimensions(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
       onLoadedData={onLoadedData}
+      onEnded={onEnded}
       onError={() => events.onError(null)}
     />
   );

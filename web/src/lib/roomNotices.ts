@@ -247,6 +247,17 @@ export function formatRoomNoticeEvent(notice: RoomNotice): FormattedRoomNotice {
         atServerMs: notice.atServerMs,
       };
     }
+    case "mediaEnded":
+      return {
+        id: `notice-${notice.kind}-${notice.atServerMs}`,
+        category: "playbackCommand",
+        severity: "info",
+        text: "Phim đã dừng ở cuối. Đang chờ Host chọn Source tiếp theo.",
+        actorName: actor,
+        durationSec: MAJOR_EVENT_NOTICE_DURATION_SEC,
+        isMajor: true,
+        atServerMs: notice.atServerMs,
+      };
   }
 }
 

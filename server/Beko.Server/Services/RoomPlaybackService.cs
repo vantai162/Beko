@@ -12,7 +12,8 @@ public sealed record PlaybackActionOutcome(
     bool Allowed,
     RoomUpdate? Update,
     RoomBreakState? BreakState = null,
-    RoomNotice? Notice = null);
+    RoomNotice? Notice = null,
+    MediaEndedState? MediaEnded = null);
 
 public enum WaitActionResult
 {
@@ -236,6 +237,10 @@ public sealed partial class RoomPlaybackService(
 
         // Mốc hết grace khi Host thoát trước khi quyền Host tự chuyển (sync-policy.md mục 17).
         public long? HostGraceDeadlineMs { get; set; }
+
+        public bool MediaEnded { get; set; }
+
+        public long LastOccupiedAtMs { get; set; }
     }
 
     private sealed record RoomMember(
@@ -267,6 +272,7 @@ public sealed partial class RoomPlaybackService(
         var token = viewerToken?.Trim() is { Length: >= MinViewerTokenLength and <= MaxViewerTokenLength } given
             ? given
             : Convert.ToHexString(RandomNumberGenerator.GetBytes(RoomIdentity.ViewerTokenRandomBytes)).ToLowerInvariant();
+        var tokenHash = RoomIdentity.HashViewerToken(token);
         var isHost = rooms.IsHostToken(room.RoomId, token);
 
         var nowMs = NowMs();
@@ -283,6 +289,7 @@ public sealed partial class RoomPlaybackService(
                     Ceiling = room.Ceiling,
                     SourceSpec = sourceSpec,
                     SyncPolicy = room.SyncPolicy,
+                    LastOccupiedAtMs = nowMs,
                 };
                 _rooms[room.RoomId] = state;
                 // Timeline ghi policy từ đầu để báo cáo tách được nhóm đối chứng Free (sync-policy.md mục 3).
@@ -290,11 +297,12 @@ public sealed partial class RoomPlaybackService(
             }
             else
             {
+                state.LastOccupiedAtMs = nowMs;
                 ExpireHostGraceLocked(room.RoomId, state, nowMs);
                 state.Break.ExpireCountdown(nowMs);
             }
 
-            var rejoined = state.Members.TryGetValue(token, out var member);
+            var rejoined = state.Members.TryGetValue(tokenHash, out var member);
             if (member is null)
             {
                 var joinSeq = ++state.MemberJoinSeq;
@@ -316,7 +324,7 @@ public sealed partial class RoomPlaybackService(
                         joinSeq);
                 }
 
-                state.Members[token] = member;
+                state.Members[tokenHash] = member;
             }
 
             // Kết nối cũ của cùng Viewer (mạng rớt, server chưa thấy) nhường cho kết nối mới.
@@ -358,6 +366,7 @@ public sealed partial class RoomPlaybackService(
                 nowMs,
                 TelemetryKinds.ViewerJoined,
                 new { displayName = member.DisplayName, isHost = member.IsHost, rejoined });
+            MarkDirtyLocked(room.RoomId);
             return new RoomSnapshot(
                 room.RoomId,
                 room.Name,
@@ -377,7 +386,8 @@ public sealed partial class RoomPlaybackService(
                 CapabilitiesViewLocked(state),
                 state.Ceiling,
                 snapshotGrace,
-                BreakViewLocked(state));
+                BreakViewLocked(state),
+                state.MediaEnded);
         }
     }
 
@@ -437,6 +447,7 @@ public sealed partial class RoomPlaybackService(
                     null);
             }
 
+            MarkDirtyLocked(viewer.RoomId);
             return new SyncPolicyOutcome(SyncPolicyResult.Changed, viewer.RoomId, change, update);
         }
     }
@@ -458,6 +469,7 @@ public sealed partial class RoomPlaybackService(
             }
 
             telemetry.Record(viewer.RoomId, viewer.ViewerId, NowMs(), TelemetryKinds.InviteRotated, new { changedBy = viewer.ViewerId });
+            MarkDirtyLocked(viewer.RoomId);
             return new RotateInviteOutcome(
                 RotateInviteResult.Changed,
                 viewer.RoomId,
@@ -497,6 +509,7 @@ public sealed partial class RoomPlaybackService(
             room.SourceSpec = resolved.Spec;
             rooms.UpdateRoomSource(viewer.RoomId, resolved.Spec);
             room.SourceSeq++;
+            room.MediaEnded = false;
             RevokeRoomTicketsLocked(viewer.RoomId);
             room.Capabilities.Clear();
             room.Qualities.Clear();
@@ -556,6 +569,7 @@ public sealed partial class RoomPlaybackService(
                     changedBy = viewer.ViewerId,
                 });
 
+            MarkDirtyLocked(viewer.RoomId);
             return new SetSourceOutcome(
                 SetSourceResult.Changed,
                 null,
@@ -625,6 +639,7 @@ public sealed partial class RoomPlaybackService(
                 NowMs(),
                 TelemetryKinds.PlaybackControl,
                 new { playbackControl, changedBy = viewer.ViewerId });
+            MarkDirtyLocked(viewer.RoomId);
             return new PlaybackControlOutcome(
                 RoomSettingResult.Changed,
                 viewer.RoomId,
@@ -692,6 +707,7 @@ public sealed partial class RoomPlaybackService(
                 }
             }
 
+            MarkDirtyLocked(viewer.RoomId);
             return new PlayoutPriorityOutcome(
                 RoomSettingResult.Changed,
                 viewer.RoomId,
@@ -740,6 +756,7 @@ public sealed partial class RoomPlaybackService(
                     reservedUploadMbps = updated.Ceiling.ReservedUploadMbps,
                     changedBy = viewer.ViewerId,
                 });
+            MarkDirtyLocked(viewer.RoomId);
             return new QualityCeilingOutcome(
                 RoomSettingResult.Changed,
                 null,
@@ -802,7 +819,29 @@ public sealed partial class RoomPlaybackService(
             HostGrace? hostGrace = null;
             if (_rooms.TryGetValue(viewer.RoomId, out var room))
             {
-                if (viewer.Member.IsHost)
+                room.LastOccupiedAtMs = nowMs;
+                var remainingOnline = _viewers.Values.Count(v => string.Equals(v.RoomId, viewer.RoomId, StringComparison.Ordinal));
+                if (remainingOnline == 0)
+                {
+                    // Room trống tự pause tại vị trí hiện tại (user-journey.md mục 16).
+                    ApplyEmptyRoomPauseLocked(viewer.RoomId, room, nowMs);
+                    if (viewer.Member.IsHost)
+                    {
+                        room.HostGraceDeadlineMs = nowMs + HostGraceRules.DefaultGraceMs;
+                        telemetry.Record(
+                            viewer.RoomId,
+                            viewer.ViewerId,
+                            nowMs,
+                            TelemetryKinds.HostGraceStarted,
+                            new { deadlineAtServerMs = room.HostGraceDeadlineMs });
+                        hostGrace = new HostGrace(
+                            true,
+                            room.HostGraceDeadlineMs,
+                            viewer.ViewerId,
+                            viewer.Member.DisplayName);
+                    }
+                }
+                else if (viewer.Member.IsHost)
                 {
                     // Host thoát: phòng vẫn phát (sync-policy.md mục 17). Nếu đang Wait for All vì chính Host thì bỏ chờ.
                     if (room.Wait.Active && room.Wait.Waiting.Contains(viewer.ViewerId))
@@ -838,6 +877,8 @@ public sealed partial class RoomPlaybackService(
                     var step = room.Wait.Report(viewer.ViewerId, ViewerStates.Lagging, nowMs, room.WaitTimeoutMs, room.Anchor.Playing);
                     update = ApplyWaitLocked(viewer.RoomId, room, step, resume: true, PlaybackIssuers.WaitForAll, null);
                 }
+
+                MarkDirtyLocked(viewer.RoomId);
             }
 
             return new LeaveOutcome(viewer.RoomId, update, viewer.Member.DisplayName, hostGrace);
@@ -1017,6 +1058,7 @@ public sealed partial class RoomPlaybackService(
                 nowMs,
                 TelemetryKinds.ViewerKicked,
                 new { targetViewerId, targetDisplayName = targetEntry.Value.DisplayName });
+            MarkDirtyLocked(viewer.RoomId);
 
             return new KickViewerOutcome(
                 KickViewerResult.Kicked,
@@ -1139,6 +1181,7 @@ public sealed partial class RoomPlaybackService(
         }
 
         rooms.TransferRoomHost(roomId, updatedTarget.ViewerId, updatedTarget.DisplayName, targetEntry.Key);
+        MarkDirtyLocked(roomId);
         telemetry.Record(
             roomId,
             updatedTarget.ViewerId,
@@ -1581,6 +1624,7 @@ public sealed partial class RoomPlaybackService(
                 update = ApplyWaitLocked(viewer.RoomId, room, step, resume: true, PlaybackIssuers.WaitForAll, null);
             }
 
+            MarkDirtyLocked(viewer.RoomId);
             return new WaitTimeoutOutcome(
                 WaitTimeoutResult.Changed, viewer.RoomId, new WaitTimeoutChange(timeoutMs, viewer.Member.DisplayName), update);
         }
@@ -1654,6 +1698,11 @@ public sealed partial class RoomPlaybackService(
 
             var nowMs = NowMs();
             room.Break.ExpireCountdown(nowMs);
+            if (room.MediaEnded)
+            {
+                return new PlaybackActionOutcome(true, null);
+            }
+
             if (room.Wait.Active)
             {
                 return new PlaybackActionOutcome(true, ForceRunLocked(viewer, room).Update);
@@ -1727,18 +1776,34 @@ public sealed partial class RoomPlaybackService(
                 return new PlaybackActionOutcome(false, null);
             }
 
+            var durationMs = room.SourceSpec.Media?.DurationMs;
+            var targetPos = durationMs is { } dur && dur > 0
+                ? Math.Clamp(positionMs, 0L, dur)
+                : Math.Max(0L, positionMs);
+            var wasMediaEnded = room.MediaEnded;
+            MediaEndedState? clearedEnd = null;
+            if (room.MediaEnded && (durationMs is null || durationMs <= 0 || targetPos < durationMs.Value))
+            {
+                room.MediaEnded = false;
+                MarkDirtyLocked(viewer.RoomId);
+            }
+
             var resume = room.Wait.Active;
             var wait = resume
                 ? ApplyWaitLocked(viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, NowMs()), resume: false, viewer.ViewerId, viewer.Member.DisplayName)
                 : null;
-            return new PlaybackActionOutcome(
-                true,
-                Command(
-                    viewer,
-                    room,
-                    PlaybackCommandKind.Seek,
-                    (anchor, atMs) => Playhead.Seek(resume ? anchor with { Playing = true } : anchor, atMs, positionMs),
-                    wait?.Wait));
+            var update = Command(
+                viewer,
+                room,
+                PlaybackCommandKind.Seek,
+                (anchor, atMs) => Playhead.Seek(resume ? anchor with { Playing = true } : anchor, atMs, targetPos),
+                wait?.Wait);
+            if (wasMediaEnded && !room.MediaEnded && update?.Command is { } seekCmd)
+            {
+                clearedEnd = new MediaEndedState(Ended: false, seekCmd.Anchor.PositionMs, seekCmd.Anchor, seekCmd.Seq);
+            }
+
+            return new PlaybackActionOutcome(true, update, MediaEnded: clearedEnd);
         }
     }
 
@@ -1865,6 +1930,7 @@ public sealed partial class RoomPlaybackService(
         room.Anchor = anchor;
         room.Seq++;
         NotifyMediaChanged();
+        MarkDirtyLocked(roomId);
         var command = new PlaybackCommand(kind, anchor, issuerId, room.Seq, leadMs);
         telemetry.Record(roomId, issuerId == PlaybackIssuers.WaitForAll ? null : issuerId, anchor.AtServerMs, TelemetryKinds.Command, command);
         return command;

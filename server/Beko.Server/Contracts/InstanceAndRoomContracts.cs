@@ -88,7 +88,8 @@ public sealed record InstanceOverview(
     AdminAuthPolicySpec AuthPolicy,
     IReadOnlyList<ActiveRoomSummary> Rooms,
     string EncodeBackend = "libx264",
-    bool HasGpu = false);
+    bool HasGpu = false,
+    long RoomExpiryMs = 86_400_000);
 
 public sealed record AdminSessionStatus(
     bool Valid,

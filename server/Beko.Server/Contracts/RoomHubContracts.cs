@@ -22,6 +22,7 @@ public sealed record PlaybackCommand(string Kind, Anchor Anchor, string IssuedBy
 public static class PlaybackIssuers
 {
     public const string WaitForAll = "waitForAll";
+    public const string System = "system";
 }
 
 // Playback Control của Room (CONTEXT.md). Chọn trong Room Settings thuộc #37; tới lúc đó mọi Room là Everyone
@@ -124,7 +125,8 @@ public sealed record RoomSnapshot(
     IReadOnlyList<ViewerCapabilitySnapshot> ViewerCapabilities,
     RoomQualityCeiling Ceiling,
     HostGrace? HostGrace = null,
-    RoomBreakState? BreakState = null);
+    RoomBreakState? BreakState = null,
+    bool MediaEnded = false);
 
 // Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
 public static class SyncPolicies
@@ -180,7 +182,15 @@ public static class RoomHubEvents
     public const string BreakStateChanged = "BreakStateChanged";
 
     public const string RoomNotice = "RoomNotice";
+
+    public const string MediaEndedChanged = "MediaEndedChanged";
 }
+
+public sealed record MediaEndedState(
+    bool Ended,
+    long PositionMs,
+    Anchor Anchor,
+    long Seq);
 
 public sealed record BreakAcknowledgeViewer(string ViewerId, string DisplayName);
 
@@ -256,6 +266,7 @@ public static class RoomNoticeKinds
     public const string BreakResumedEarly = "breakResumedEarly";
     public const string BreakSteppedAway = "breakSteppedAway";
     public const string BreakReturned = "breakReturned";
+    public const string MediaEnded = "mediaEnded";
 }
 
 // Thông báo sự kiện cấp Room (kèm người gây ra) cho breadcrumb/toast (user-journey.md mục 2, 3).

@@ -12,6 +12,7 @@ import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
 import { BreakRequestBanner } from "~/modules/playback/components/BreakRequestBanner";
 import { ClaimHostModal } from "~/modules/playback/components/ClaimHostModal";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
+import { FilmEndedBanner } from "~/modules/playback/components/FilmEndedBanner";
 import { HostGraceBanner } from "~/modules/playback/components/HostGraceBanner";
 import { InviteLinkCard } from "~/modules/playback/components/InviteLinkCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
@@ -55,6 +56,7 @@ export function RoomPlaybackPage() {
   const baselineProbe = useDeviceBaselineProbe();
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<MediaPlayer>(null);
+  const sourceCardRef = useRef<HTMLDivElement>(null);
   const [videoMeta, setVideoMeta] = useState<{ sourceKey: string; width: number; height: number } | null>(null);
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
   const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef, playerRef);
@@ -237,6 +239,25 @@ export function RoomPlaybackPage() {
         <Card size="small" title="Kiểm tra Room">
           <LoadingStageNote stage="inviteLookup" />
         </Card>
+      </Layout.Content>
+    );
+  }
+
+  if (inviteLookup.kind === "expired") {
+    return (
+      <Layout.Content style={{ padding: 24, maxWidth: 640, margin: "0 auto", width: "100%" }}>
+        <Flex vertical gap="middle">
+          <Alert
+            type="warning"
+            showIcon
+            data-testid="expired-room-alert"
+            title="Room đã hết hạn"
+            description="Room không có người vào trong thời gian quy định nên đã hết hạn."
+          />
+          <Link to="/">
+            <Button>Về trang chủ</Button>
+          </Link>
+        </Flex>
       </Layout.Content>
     );
   }
@@ -431,19 +452,21 @@ export function RoomPlaybackPage() {
           onRequestBreak={sync.requestBreak}
         />
 
-        <RoomSourceCard
-          key={sync.sourceSeq}
-          roomSource={sync.sourceSpec}
-          sourceSeq={sync.sourceSeq}
-          isHost={isHost}
-          joined={joined}
-          overview={forecastCtx.overview}
-          skewSummary={forecastCtx.skewSummary}
-          libraryFiles={forecastCtx.libraryFiles}
-          viewers={sync.viewers}
-          viewerCapabilities={sync.viewerCapabilities}
-          onChangeSource={sync.changeSource}
-        />
+        <div ref={sourceCardRef}>
+          <RoomSourceCard
+            key={sync.sourceSeq}
+            roomSource={sync.sourceSpec}
+            sourceSeq={sync.sourceSeq}
+            isHost={isHost}
+            joined={joined}
+            overview={forecastCtx.overview}
+            skewSummary={forecastCtx.skewSummary}
+            libraryFiles={forecastCtx.libraryFiles}
+            viewers={sync.viewers}
+            viewerCapabilities={sync.viewerCapabilities}
+            onChangeSource={sync.changeSource}
+          />
+        </div>
 
         <Card
           size="small"
@@ -480,6 +503,11 @@ export function RoomPlaybackPage() {
                   />
                 )}
                 {mediaUrl && sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
+                <FilmEndedBanner
+                  mediaEnded={sync.mediaEnded}
+                  isHost={isHost}
+                  onPickNextSource={() => sourceCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                />
                 {playback.player && (
                   <MediaFileVideo
                     key={playback.player.key}
@@ -490,6 +518,7 @@ export function RoomPlaybackPage() {
                     hidden={sync.joining?.hidden ?? false}
                     onDimensions={(width, height) => setVideoMeta({ sourceKey: currentSourceKey, width, height })}
                     onLoadedData={sync.onVideoLoaded}
+                    onEnded={sync.reportMediaEnded}
                   />
                 )}
               </>

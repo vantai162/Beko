@@ -15,6 +15,7 @@ import {
   type InstanceOverview,
   type InviteChange,
   type KickNotice,
+  type MediaEndedState,
   type OpenPlaybackRequest,
   type PlaybackCommand,
   type PlaybackControl,
@@ -166,9 +167,16 @@ export function useRoomInviteLookup(inviteCode: string): InviteLookupState {
       }
       try {
         const res = await fetch(api.roomByInvite(inviteCode));
-        if (res.status === 404) {
+        if (res.status === 410) {
           if (!cancelled) {
-            setLookup({ kind: "notFound" });
+            setLookup({ kind: "expired" });
+          }
+          return;
+        }
+        if (res.status === 404) {
+          const payload = (await res.json().catch(() => null)) as { code?: string } | null;
+          if (!cancelled) {
+            setLookup(payload?.code === "room_expired" ? { kind: "expired" } : { kind: "notFound" });
           }
           return;
         }
@@ -333,6 +341,7 @@ export function usePlaybackSync(
   const [soundBlocked, setSoundBlocked] = useState(false);
   const [awayState, setAwayState] = useState<boolean>(() => (typeof document !== "undefined" ? isAway() : false));
   const [roomPlaying, setRoomPlaying] = useState(false);
+  const [mediaEnded, setMediaEnded] = useState(false);
   const [breakSteppedAway, setBreakSteppedAway] = useState(false);
   const [missedBreakBannerMs, setMissedBreakBannerMs] = useState<number | null>(null);
   const [viewers, setViewers] = useState<RoomViewer[]>([]);
@@ -589,6 +598,7 @@ export function usePlaybackSync(
       if (!stopped) {
         setConnection({ kind: "joined", room });
         setRoomPlaying(room.anchor.playing);
+        setMediaEnded(Boolean(room.mediaEnded));
         setSyncPolicy(room.syncPolicy);
         setWait(room.wait);
         setWaitTimeoutMs(room.waitTimeoutMs);
@@ -786,6 +796,7 @@ export function usePlaybackSync(
       lastVariantKeyRef.current = null;
       if (!stopped) {
         setRoomPlaying(change.anchor.playing);
+        setMediaEnded(false);
         setSourceSpec(change.source);
         setSourceSeq(change.sourceSeq);
         setSourceChange(change);
@@ -858,6 +869,15 @@ export function usePlaybackSync(
       }
       void hub.stop();
     });
+    hub.on(roomHub.mediaEndedChanged, (next: MediaEndedState) => {
+      anchorRef.current = next.anchor;
+      seqRef.current = next.seq;
+      if (!stopped) {
+        setRoomPlaying(next.anchor.playing);
+        setMediaEnded(next.ended);
+      }
+      drift.restart(next.anchor.playing);
+    });
     hub.on(roomHub.roomNotice, (notice: RoomNotice) => {
       pushNotice(formatRoomNoticeEvent(notice));
     });
@@ -901,7 +921,9 @@ export function usePlaybackSync(
       } catch (error) {
         if (!stopped && !kickedByHost) {
           setJoining(null);
-          setConnection({ kind: "error", message: error instanceof Error ? error.message : String(error) });
+          const raw = error instanceof Error ? error.message : String(error);
+          const message = raw.includes("room_expired") ? "Room đã hết hạn." : raw;
+          setConnection({ kind: "error", message });
         }
       }
     })();
@@ -953,6 +975,9 @@ export function usePlaybackSync(
   }, []);
   const seek = useCallback((positionMs: number) => {
     void hubRef.current?.invoke(roomHub.seek, positionMs).catch(() => undefined);
+  }, []);
+  const reportMediaEnded = useCallback(() => {
+    void hubRef.current?.invoke(roomHub.reportMediaEnded).catch(() => undefined);
   }, []);
   const changeSyncPolicy = useCallback(
     (policy: SyncPolicy) => hubRef.current?.invoke(roomHub.setSyncPolicy, policy) ?? Promise.resolve(),
@@ -1125,6 +1150,7 @@ export function usePlaybackSync(
     zone,
     isAway: awayState,
     roomPlaying,
+    mediaEnded: ready ? mediaEnded : false,
     breakSteppedAway: ready ? breakSteppedAway : false,
     missedBreakBannerMs: ready ? missedBreakBannerMs : null,
     viewers,
@@ -1150,6 +1176,7 @@ export function usePlaybackSync(
     play,
     pause,
     seek,
+    reportMediaEnded,
     changeSyncPolicy,
     changePlaybackControl,
     changePlayoutPriority,

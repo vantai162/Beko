@@ -1,3 +1,6 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace Beko.Server.Domain;
 
 // Quy ước danh tính Viewer và mã mời không đoán được (user-journey.md mục 9, 10; sync-policy.md mục 16).
@@ -13,6 +16,26 @@ public static class RoomIdentity
     public const int MaxDisplayNameLength = 40;
 
     public const string DefaultGuestDisplayName = "Viewer";
+
+    // ADR 0002 / state-persistence.md: chỉ lưu SHA-256 hex thường của token Viewer xuống SQLite, không lưu raw token.
+    public static string HashViewerToken(string token)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(token);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(token));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    public static bool FixedTimeHashEquals(string expectedHash, string candidateHash)
+    {
+        if (string.IsNullOrEmpty(expectedHash) || string.IsNullOrEmpty(candidateHash))
+        {
+            return false;
+        }
+
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(expectedHash),
+            Encoding.UTF8.GetBytes(candidateHash));
+    }
 
     // Gợi ý user-journey.md: tên trùng trong cùng Room được thêm hậu tố "Lan (2)", "Lan (3)"...
     public static string ResolveUniqueDisplayName(string? requestedDisplayName, IEnumerable<string> existingNames)

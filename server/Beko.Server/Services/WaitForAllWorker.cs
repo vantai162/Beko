@@ -20,7 +20,7 @@ public sealed class WaitForAllWorker(
         {
             foreach (var update in playback.ExpireWaits())
             {
-                await RoomBroadcast.SendAsync(hub.Clients, update);
+                await RoomBroadcast.SendAsync(hub.Clients, update, stoppingToken);
             }
 
             foreach (var expired in playback.ExpireHostGraces())
@@ -37,6 +37,11 @@ public sealed class WaitForAllWorker(
                     RoomHubEvents.BreakStateChanged,
                     endedBreak.BreakState,
                     stoppingToken);
+            }
+
+            foreach (var endedMedia in playback.CompleteEndedMedia())
+            {
+                await RoomBroadcast.SendMediaEndedAsync(hub.Clients, endedMedia, stoppingToken);
             }
         }
     }

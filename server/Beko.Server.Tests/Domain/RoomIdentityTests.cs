@@ -13,4 +13,19 @@ public sealed class RoomIdentityTests
         Assert.Equal("Viewer", RoomIdentity.ResolveUniqueDisplayName("   ", []));
         Assert.Equal("Viewer (2)", RoomIdentity.ResolveUniqueDisplayName(null, ["Viewer"]));
     }
+
+    [Fact]
+    public void HashesViewerTokenToLowercaseSha256Hex()
+    {
+        var hash1 = RoomIdentity.HashViewerToken("secret-viewer-token");
+        var hash2 = RoomIdentity.HashViewerToken("secret-viewer-token");
+        var other = RoomIdentity.HashViewerToken("other-viewer-token");
+
+        Assert.Equal(64, hash1.Length);
+        Assert.Equal(hash1, hash1.ToLowerInvariant());
+        Assert.Equal(hash1, hash2);
+        Assert.NotEqual(hash1, other);
+        Assert.True(RoomIdentity.FixedTimeHashEquals(hash1, hash2));
+        Assert.False(RoomIdentity.FixedTimeHashEquals(hash1, other));
+    }
 }

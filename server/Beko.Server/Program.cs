@@ -15,6 +15,9 @@ builder.Services.AddSingleton<RoomPlaybackService>();
 builder.Services.AddSingleton<TelemetryService>();
 builder.Services.AddSingleton<TelemetryRepository>();
 builder.Services.AddSingleton<TelemetryWriter>();
+builder.Services.AddSingleton<RoomStateRepository>();
+builder.Services.AddSingleton<RoomPersistenceService>();
+builder.Services.AddHostedService<RoomPersistenceWorker>();
 builder.Services.AddSingleton<MediaAnalysisRepository>();
 builder.Services.AddSingleton<MediaAnalysisService>();
 builder.Services.AddSingleton<PreEncodeService>();
@@ -48,6 +51,7 @@ builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 var app = builder.Build();
 
 await app.Services.GetRequiredService<TelemetryRepository>().MigrateAsync(CancellationToken.None);
+await app.Services.GetRequiredService<RoomPersistenceService>().RestoreAsync(CancellationToken.None);
 
 app.MapControllers();
 app.MapHub<RoomHub>("/hubs/room");

@@ -20,8 +20,11 @@ public sealed class RoomHub(
     public async Task<RoomSnapshot> JoinRoom(string inviteCode, string? displayName, string? viewerToken)
     {
         await BroadcastExpiredHostGraces();
-        var snapshot = playback.Join(Context.ConnectionId, inviteCode, displayName, viewerToken)
-                       ?? throw new HubException("room_not_found");
+        var snapshot = playback.Join(Context.ConnectionId, inviteCode, displayName, viewerToken);
+        if (snapshot is null)
+        {
+            throw new HubException(playback.IsExpiredInviteCode(inviteCode) ? "room_expired" : "room_not_found");
+        }
         await Groups.AddToGroupAsync(Context.ConnectionId, snapshot.RoomId);
         await BroadcastViewers(snapshot.RoomId);
         if (snapshot.HostGrace is { Active: false, EndReason: HostGraceEndReasons.Returned })
@@ -449,6 +452,14 @@ public sealed class RoomHub(
 
     public Task Seek(long positionMs) => BroadcastPlayback(playback.Seek(Context.ConnectionId, positionMs));
 
+    public async Task ReportMediaEnded()
+    {
+        if (playback.ReportMediaEnded(Context.ConnectionId) is { } ended)
+        {
+            await RoomBroadcast.SendMediaEndedAsync(Clients, ended);
+        }
+    }
+
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
         if (playback.Leave(Context.ConnectionId) is { } outcome)
@@ -516,6 +527,11 @@ public sealed class RoomHub(
             {
                 await BroadcastNotice(new RoomNoticeOutcome(roomId, outcome.Notice));
             }
+
+            if (outcome.MediaEnded is { } mediaEnded)
+            {
+                await Clients.Group(roomId).SendAsync(RoomHubEvents.MediaEndedChanged, mediaEnded);
+            }
         }
     }
 
@@ -526,7 +542,7 @@ public sealed class RoomHub(
 public static class RoomBroadcast
 {
     // Lệnh trước, trạng thái đợt chờ sau: client thấy "đã hết chờ" khi lệnh chạy lại đã tới.
-    public static async Task SendAsync(IHubClients<IClientProxy> clients, RoomUpdate? update)
+    public static async Task SendAsync(IHubClients<IClientProxy> clients, RoomUpdate? update, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(clients);
         if (update is null)
@@ -537,12 +553,32 @@ public static class RoomBroadcast
         var group = clients.Group(update.RoomId);
         if (update.Command is { } command)
         {
-            await group.SendAsync(RoomHubEvents.PlaybackCommand, command);
+            await group.SendAsync(RoomHubEvents.PlaybackCommand, command, ct);
         }
 
         if (update.Wait is { } wait)
         {
-            await group.SendAsync(RoomHubEvents.RoomWaitChanged, wait);
+            await group.SendAsync(RoomHubEvents.RoomWaitChanged, wait, ct);
         }
+    }
+
+    public static async Task SendMediaEndedAsync(
+        IHubClients<IClientProxy> clients,
+        MediaEndedOutcome outcome,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        ArgumentNullException.ThrowIfNull(outcome);
+
+        var group = clients.Group(outcome.RoomId);
+        await group.SendAsync(RoomHubEvents.PlaybackCommand, outcome.Command, ct);
+        await group.SendAsync(RoomHubEvents.MediaEndedChanged, outcome.State, ct);
+        await SendAsync(clients, outcome.WaitUpdate, ct);
+        if (outcome.BreakState is not null)
+        {
+            await group.SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState, ct);
+        }
+
+        await group.SendAsync(RoomHubEvents.RoomNotice, outcome.Notice, ct);
     }
 }
