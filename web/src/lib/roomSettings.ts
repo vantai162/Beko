@@ -43,8 +43,43 @@ export const ROOM_SETTINGS_NON_HOST_REASON = "Chỉ Host chỉnh được Room S
 export const WAIT_FOR_ALL_INTERACTIVE_LOCK_REASON =
   "Khoá ở chế độ Interactive: chờ làm đơ màn hình người đang thao tác (sync-policy.md mục 4).";
 
+export const JUMP_TO_LIVE_NON_HOST_REASON = "Chỉ Host đưa được cả phòng về gần live.";
+export const JUMP_TO_LIVE_INTERACTIVE_REASON =
+  "Khoá ở chế độ Interactive: phòng tự giữ độ trễ thấp và Wait for All bị khoá.";
+export const JUMP_TO_LIVE_REQUIRES_WAIT_FOR_ALL_REASON =
+  "Chỉ dùng khi Sync Policy là Wait for All (các policy khác không chờ làm trễ live).";
+
 export function isWaitForAllLocked(source: SourceKind, playoutPriority: PlayoutPriority | null): boolean {
   return isLiveSourceKind(source) && playoutPriority === "interactive";
+}
+
+export function jumpToLiveAccess(params: {
+  source: SourceKind;
+  syncPolicy: SyncPolicy;
+  playoutPriority: PlayoutPriority | null;
+  isHost: boolean;
+  joined: boolean;
+}): { visible: boolean; enabled: boolean; disabledReason: string | null } {
+  if (!isLiveSourceKind(params.source)) {
+    return { visible: false, enabled: false, disabledReason: null };
+  }
+  if (!params.joined) {
+    return { visible: true, enabled: false, disabledReason: "Chưa vào Room" };
+  }
+  if (!params.isHost) {
+    return { visible: true, enabled: false, disabledReason: JUMP_TO_LIVE_NON_HOST_REASON };
+  }
+  if (params.syncPolicy !== "waitForAll") {
+    return {
+      visible: true,
+      enabled: false,
+      disabledReason:
+        params.playoutPriority === "interactive"
+          ? JUMP_TO_LIVE_INTERACTIVE_REASON
+          : JUMP_TO_LIVE_REQUIRES_WAIT_FOR_ALL_REASON,
+    };
+  }
+  return { visible: true, enabled: true, disabledReason: null };
 }
 
 export function resolveSyncPolicyForSourceChange(

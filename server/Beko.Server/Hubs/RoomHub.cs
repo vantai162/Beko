@@ -117,6 +117,28 @@ public sealed class RoomHub(
         }
     }
 
+    public async Task JumpToLive()
+    {
+        var outcome = playback.JumpToLive(Context.ConnectionId);
+        switch (outcome.Result)
+        {
+            case JumpToLiveResult.NotHost:
+                throw new HubException("not_host");
+            case JumpToLiveResult.NotLive:
+                throw new HubException("jump_to_live_only_for_live_source");
+            case JumpToLiveResult.RequiresWaitForAll:
+                throw new HubException("jump_to_live_requires_wait_for_all");
+            case JumpToLiveResult.Jumped:
+                await Broadcast(outcome.Update);
+                if (outcome.Notice is not null)
+                {
+                    await BroadcastNotice(new RoomNoticeOutcome(outcome.RoomId!, outcome.Notice));
+                }
+
+                break;
+        }
+    }
+
     public async Task<string> RotateInvite()
     {
         var outcome = playback.RotateInvite(Context.ConnectionId);
@@ -164,6 +186,11 @@ public sealed class RoomHub(
                 if (outcome.BreakState is not null)
                 {
                     await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState);
+                }
+
+                if (outcome.LiveState is not null)
+                {
+                    await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.LiveStateChanged, outcome.LiveState);
                 }
 
                 break;
@@ -218,6 +245,11 @@ public sealed class RoomHub(
                 if (outcome.WaitUpdate is not null)
                 {
                     await Broadcast(outcome.WaitUpdate);
+                }
+
+                if (outcome.LiveState is not null)
+                {
+                    await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.LiveStateChanged, outcome.LiveState);
                 }
 
                 break;
@@ -543,6 +575,11 @@ public static class RoomBroadcast
         if (update.Wait is { } wait)
         {
             await group.SendAsync(RoomHubEvents.RoomWaitChanged, wait);
+        }
+
+        if (update.LiveState is { } liveState)
+        {
+            await group.SendAsync(RoomHubEvents.LiveStateChanged, liveState);
         }
     }
 }

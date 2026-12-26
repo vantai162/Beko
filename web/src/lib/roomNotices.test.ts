@@ -80,6 +80,14 @@ describe("roomNotices", () => {
         seq: 3,
         atServerMs: 3000,
       }),
+      formatRoomNoticeEvent({
+        kind: "returnedToLive",
+        actorName: "Minh",
+        targetName: null,
+        detail: "5000",
+        atServerMs: 3500,
+        isMajor: true,
+      }),
       // 2. đổi Source
       formatSourceChangeNotice(
         {

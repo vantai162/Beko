@@ -1,11 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  IDLE_LIVE_STATE,
   IDLE_WAIT,
   canControlPlayback,
   canForceRun,
   formatWaitSummary,
   isWaitingFor,
+  liveDelayMsAt,
+  liveDelaySeconds,
   waitSecondsLeft,
   waitedViewerReason,
 } from "~/lib/sync/waitForAll";
@@ -59,5 +62,17 @@ describe("wait for all", () => {
     expect(summary.waitingNames).toBe("An, Bình");
     expect(summary.reasons).toContain("An: Lagging");
     expect(summary.reasons).toContain("Bình: mất kết nối");
+  });
+
+  it("computes live accumulated delay cleanly while playing and while paused for a wait", () => {
+    expect(liveDelayMsAt(IDLE_LIVE_STATE, 10_000)).toBe(0);
+    expect(liveDelaySeconds(IDLE_LIVE_STATE, 10_000)).toBe(0);
+
+    expect(
+      liveDelaySeconds({ isLive: true, accumulatedDelayMs: 4_000, paused: false, pausedAtServerMs: null }, 20_000),
+    ).toBe(4);
+    expect(
+      liveDelaySeconds({ isLive: true, accumulatedDelayMs: 4_000, paused: true, pausedAtServerMs: 17_000 }, 20_200),
+    ).toBe(7);
   });
 });

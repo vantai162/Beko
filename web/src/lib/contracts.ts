@@ -65,6 +65,8 @@ export const roomHub = {
   reportSkip: "ReportSkip",
   reportServerDegrade: "ReportServerDegrade",
   roomNotice: "RoomNotice",
+  jumpToLive: "JumpToLive",
+  liveStateChanged: "LiveStateChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -255,6 +257,13 @@ export type QualityCeilingChange = {
   changedBy: string;
 };
 
+export type RoomLiveState = {
+  isLive: boolean;
+  accumulatedDelayMs: number;
+  paused: boolean;
+  pausedAtServerMs: number | null;
+};
+
 // JoinRoom(inviteCode, displayName, viewerToken). viewerToken: danh tính của trình duyệt, gửi lại khi vào lại để giữ tên và
 // vai trò (sync-policy.md mục 16); rejoined: Viewer này đã ở trong Room trước đó, không phải người mới.
 export type RoomSnapshot = {
@@ -277,6 +286,7 @@ export type RoomSnapshot = {
   ceiling: RoomQualityCeiling;
   hostGrace?: HostGrace | null;
   breakState?: RoomBreakState | null;
+  liveState?: RoomLiveState | null;
 };
 
 // Playback Control (CONTEXT.md); chọn được ở #37, tới lúc đó luôn everyone.
@@ -379,7 +389,8 @@ export type RoomNoticeKind =
   | "breakCancelled"
   | "breakResumedEarly"
   | "breakSteppedAway"
-  | "breakReturned";
+  | "breakReturned"
+  | "returnedToLive";
 
 export type RoomNotice = {
   kind: RoomNoticeKind;

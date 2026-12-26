@@ -14,6 +14,7 @@ import type {
   ReturnFromBreakResult,
   RoomBreakState,
   RoomInfo,
+  RoomLiveState,
   RoomQualityCeiling,
   RoomSnapshot,
   RoomSourceSpec,
@@ -107,6 +108,7 @@ export type PlaybackSync = {
   waitTimeoutChange: WaitTimeoutChange | null;
   hostGrace: HostGrace;
   breakState: RoomBreakState;
+  liveState: RoomLiveState;
   playbackControl: PlaybackControl;
   playbackControlChange: PlaybackControlChange | null;
   playoutPriorityChange: PlayoutPriorityChange | null;
@@ -117,6 +119,7 @@ export type PlaybackSync = {
   play: () => void;
   pause: () => void;
   seek: (positionMs: number) => void;
+  jumpToLive: () => Promise<void>;
   changeSyncPolicy: (policy: SyncPolicy) => Promise<void>;
   changePlaybackControl: (control: PlaybackControl) => Promise<void>;
   changePlayoutPriority: (priority: PlayoutPriority) => Promise<void>;

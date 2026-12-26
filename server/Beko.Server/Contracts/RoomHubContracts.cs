@@ -124,7 +124,8 @@ public sealed record RoomSnapshot(
     IReadOnlyList<ViewerCapabilitySnapshot> ViewerCapabilities,
     RoomQualityCeiling Ceiling,
     HostGrace? HostGrace = null,
-    RoomBreakState? BreakState = null);
+    RoomBreakState? BreakState = null,
+    RoomLiveState? LiveState = null);
 
 // Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
 public static class SyncPolicies
@@ -180,6 +181,19 @@ public static class RoomHubEvents
     public const string BreakStateChanged = "BreakStateChanged";
 
     public const string RoomNotice = "RoomNotice";
+
+    public const string LiveStateChanged = "LiveStateChanged";
+}
+
+// Trạng thái trễ live cộng dồn cho Source live (Virtual Browser / Host Screen) khi Synchronized + Wait for All
+// (sync-policy.md mục 4).
+public sealed record RoomLiveState(
+    bool IsLive,
+    long AccumulatedDelayMs,
+    bool Paused,
+    long? PausedAtServerMs)
+{
+    public static readonly RoomLiveState Inactive = new(false, 0, false, null);
 }
 
 public sealed record BreakAcknowledgeViewer(string ViewerId, string DisplayName);
@@ -256,6 +270,7 @@ public static class RoomNoticeKinds
     public const string BreakResumedEarly = "breakResumedEarly";
     public const string BreakSteppedAway = "breakSteppedAway";
     public const string BreakReturned = "breakReturned";
+    public const string ReturnedToLive = "returnedToLive";
 }
 
 // Thông báo sự kiện cấp Room (kèm người gây ra) cho breadcrumb/toast (user-journey.md mục 2, 3).

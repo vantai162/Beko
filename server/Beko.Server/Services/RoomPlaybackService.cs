@@ -5,8 +5,12 @@ using Beko.Server.Domain;
 
 namespace Beko.Server.Services;
 
-// Thứ cần gửi cho cả Room sau một thao tác: lệnh phát (nếu có) và trạng thái đợt chờ (nếu đổi).
-public sealed record RoomUpdate(string RoomId, PlaybackCommand? Command, RoomWait? Wait);
+// Thứ cần gửi cho cả Room sau một thao tác: lệnh phát (nếu có), trạng thái đợt chờ (nếu đổi) và độ trễ live (nếu là Source live).
+public sealed record RoomUpdate(
+    string RoomId,
+    PlaybackCommand? Command,
+    RoomWait? Wait,
+    RoomLiveState? LiveState = null);
 
 public sealed record PlaybackActionOutcome(
     bool Allowed,
@@ -120,6 +124,21 @@ public enum SyncPolicyResult
 
 public sealed record SyncPolicyOutcome(SyncPolicyResult Result, string? RoomId, SyncPolicyChange? Change, RoomUpdate? Update = null);
 
+public enum JumpToLiveResult
+{
+    Jumped,
+    NotHost,
+    NotLive,
+    RequiresWaitForAll,
+}
+
+public sealed record JumpToLiveOutcome(
+    JumpToLiveResult Result,
+    string? RoomId = null,
+    long SkippedDelayMs = 0,
+    RoomUpdate? Update = null,
+    RoomNotice? Notice = null);
+
 public enum SetSourceResult
 {
     Changed,
@@ -135,7 +154,8 @@ public sealed record SetSourceOutcome(
     RoomUpdate? WaitUpdate = null,
     SyncPolicyChange? SyncPolicyChange = null,
     IReadOnlyList<ViewerCapabilitySnapshot>? Capabilities = null,
-    RoomBreakState? BreakState = null);
+    RoomBreakState? BreakState = null,
+    RoomLiveState? LiveState = null);
 
 public sealed record CapabilitiesOutcome(
     bool Accepted,
@@ -161,7 +181,8 @@ public sealed record PlayoutPriorityOutcome(
     string? RoomId = null,
     PlayoutPriorityChange? Change = null,
     SyncPolicyChange? SyncPolicyChange = null,
-    RoomUpdate? WaitUpdate = null);
+    RoomUpdate? WaitUpdate = null,
+    RoomLiveState? LiveState = null);
 
 public sealed record QualityCeilingOutcome(
     RoomSettingResult Result,
@@ -217,6 +238,8 @@ public sealed partial class RoomPlaybackService(
         public int SourceSeq { get; set; } = 1;
 
         public WaitForAll Wait { get; } = new();
+
+        public LiveDelayTracker LiveDelay { get; } = new();
 
         public RoomBreakTracker Break { get; } = new();
 
@@ -377,7 +400,8 @@ public sealed partial class RoomPlaybackService(
                 CapabilitiesViewLocked(state),
                 state.Ceiling,
                 snapshotGrace,
-                BreakViewLocked(state));
+                BreakViewLocked(state),
+                LiveStateViewLocked(state));
         }
     }
 
@@ -428,16 +452,84 @@ public sealed partial class RoomPlaybackService(
             }
             else
             {
+                var ended = room.Wait.End(WaitEndReason.Cancelled, nowMs);
+                room.Wait.ResetForPolicySwitch();
                 update = ApplyWaitLocked(
                     viewer.RoomId,
                     room,
-                    room.Wait.End(WaitEndReason.Cancelled, nowMs),
+                    ended,
                     resume: true,
                     PlaybackIssuers.WaitForAll,
-                    null);
+                    viewer.Member.DisplayName);
             }
 
             return new SyncPolicyOutcome(SyncPolicyResult.Changed, viewer.RoomId, change, update);
+        }
+    }
+
+    // Source live + Wait for All: Host đưa cả phòng nhảy cóc về gần live, xoá độ trễ đã cộng dồn khi chờ (sync-policy.md mục 4).
+    public JumpToLiveOutcome JumpToLive(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room) || !viewer.Member.IsHost)
+            {
+                return new JumpToLiveOutcome(JumpToLiveResult.NotHost);
+            }
+
+            if (!RoomSourcePolicy.IsLive(room.SourceSpec.Source))
+            {
+                return new JumpToLiveOutcome(JumpToLiveResult.NotLive, viewer.RoomId);
+            }
+
+            if (room.SyncPolicy != SyncPolicies.WaitForAll)
+            {
+                return new JumpToLiveOutcome(JumpToLiveResult.RequiresWaitForAll, viewer.RoomId);
+            }
+
+            var nowMs = NowMs();
+            room.Break.ExpireCountdown(nowMs);
+            RoomWait? waitView = null;
+            if (room.Wait.Active)
+            {
+                var step = room.Wait.End(WaitEndReason.Cancelled, nowMs);
+                waitView = WaitViewLocked(viewer.RoomId, room, step, viewer.Member.DisplayName);
+                telemetry.Record(viewer.RoomId, null, nowMs, TelemetryKinds.Wait, waitView);
+            }
+
+            var leadMs = CommandLead.LeadMs(_viewers.Values
+                .Where(v => v.RoomId == viewer.RoomId && v.MaxRttMs is not null)
+                .Select(v => v.MaxRttMs!.Value));
+            var atMs = Math.Max(nowMs + leadMs, room.Anchor.AtServerMs);
+            var (nextAnchor, skippedDelayMs) = room.LiveDelay.JumpToLive(room.Anchor, atMs);
+
+            room.Anchor = nextAnchor;
+            room.Seq++;
+            NotifyMediaChanged();
+
+            var command = new PlaybackCommand(PlaybackCommandKind.Seek, nextAnchor, viewer.ViewerId, room.Seq, leadMs);
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, nextAnchor.AtServerMs, TelemetryKinds.Command, command);
+            telemetry.Record(
+                viewer.RoomId,
+                viewer.ViewerId,
+                nowMs,
+                TelemetryKinds.JumpedToLive,
+                new { skippedDelayMs, jumpedBy = viewer.ViewerId });
+
+            var notice = new RoomNotice(
+                RoomNoticeKinds.ReturnedToLive,
+                viewer.Member.DisplayName,
+                null,
+                skippedDelayMs > 0 ? skippedDelayMs.ToString(CultureInfo.InvariantCulture) : null,
+                nowMs,
+                IsMajor: true);
+
+            return new JumpToLiveOutcome(
+                JumpToLiveResult.Jumped,
+                viewer.RoomId,
+                skippedDelayMs,
+                new RoomUpdate(viewer.RoomId, command, waitView, LiveStateViewLocked(room)),
+                notice);
         }
     }
 
@@ -501,6 +593,7 @@ public sealed partial class RoomPlaybackService(
             room.Capabilities.Clear();
             room.Qualities.Clear();
             room.Anchor = Playhead.Initial(nowMs);
+            room.LiveDelay.Reset();
             room.Seq++;
 
             RoomUpdate? waitUpdate = null;
@@ -528,6 +621,7 @@ public sealed partial class RoomPlaybackService(
             {
                 room.SyncPolicy = SyncPolicies.DegradeThenSkip;
                 rooms.UpdateRoomSyncPolicy(viewer.RoomId, room.SyncPolicy);
+                room.Wait.ResetForPolicySwitch();
                 policyChange = new SyncPolicyChange(room.SyncPolicy, viewer.Member.DisplayName);
                 telemetry.Record(
                     viewer.RoomId,
@@ -564,7 +658,8 @@ public sealed partial class RoomPlaybackService(
                 waitUpdate,
                 policyChange,
                 [],
-                clearedBreak);
+                clearedBreak,
+                LiveStateViewLocked(room));
         }
     }
 
@@ -669,6 +764,11 @@ public sealed partial class RoomPlaybackService(
 
             RoomUpdate? waitUpdate = null;
             SyncPolicyChange? policyChange = null;
+            if (priority == PlayoutPriorities.Interactive)
+            {
+                room.LiveDelay.ClearDelay(room.Anchor.Playing, nowMs);
+            }
+
             if (!RoomSourcePolicy.IsSyncPolicyAllowed(room.SourceSpec.Source, priority, room.SyncPolicy))
             {
                 room.SyncPolicy = SyncPolicies.DegradeThenSkip;
@@ -682,14 +782,17 @@ public sealed partial class RoomPlaybackService(
                     new { policy = room.SyncPolicy, changedBy = viewer.ViewerId });
                 if (room.Wait.Active)
                 {
+                    var ended = room.Wait.End(WaitEndReason.Cancelled, nowMs);
                     waitUpdate = ApplyWaitLocked(
                         viewer.RoomId,
                         room,
-                        room.Wait.End(WaitEndReason.Cancelled, nowMs),
+                        ended,
                         resume: true,
                         PlaybackIssuers.WaitForAll,
-                        null);
+                        viewer.Member.DisplayName);
                 }
+
+                room.Wait.ResetForPolicySwitch();
             }
 
             return new PlayoutPriorityOutcome(
@@ -697,7 +800,8 @@ public sealed partial class RoomPlaybackService(
                 viewer.RoomId,
                 new PlayoutPriorityChange(priority, viewer.Member.DisplayName),
                 policyChange,
-                waitUpdate);
+                waitUpdate,
+                LiveStateIfLiveLocked(room));
         }
     }
 
@@ -1324,7 +1428,7 @@ public sealed partial class RoomPlaybackService(
                     new ReturnFromBreakResult(true, "countdown", ResumeAtServerMs: command.Anchor.AtServerMs),
                     viewer.RoomId,
                     breakView,
-                    new RoomUpdate(viewer.RoomId, command, null),
+                    new RoomUpdate(viewer.RoomId, command, null, LiveStateIfLiveLocked(room)),
                     new RoomNotice(RoomNoticeKinds.BreakReturned, viewer.Member.DisplayName, null, "countdown", nowMs, IsMajor: true));
             }
 
@@ -1676,7 +1780,7 @@ public sealed partial class RoomPlaybackService(
                     : IssueLocked(viewer.RoomId, room, viewer.ViewerId, PlaybackCommandKind.Play, Playhead.Play);
                 return new PlaybackActionOutcome(
                     true,
-                    cmd is null ? null : new RoomUpdate(viewer.RoomId, cmd, null),
+                    cmd is null ? null : new RoomUpdate(viewer.RoomId, cmd, null, LiveStateIfLiveLocked(room)),
                     breakView,
                     notice);
             }
@@ -1745,7 +1849,8 @@ public sealed partial class RoomPlaybackService(
     private RoomUpdate? Command(ViewerConnection viewer, RoomState room, string kind, Func<Anchor, long, Anchor?> next, RoomWait? wait)
     {
         var command = IssueLocked(viewer.RoomId, room, viewer.ViewerId, kind, next);
-        return command is null && wait is null ? null : new RoomUpdate(viewer.RoomId, command, wait);
+        var live = command is null ? null : LiveStateIfLiveLocked(room);
+        return command is null && wait is null ? null : new RoomUpdate(viewer.RoomId, command, wait, live);
     }
 
     private WaitActionOutcome ForceRunLocked(ViewerConnection viewer, RoomState room)
@@ -1786,8 +1891,14 @@ public sealed partial class RoomPlaybackService(
             telemetry.Record(roomId, null, NowMs(), TelemetryKinds.Wait, view);
         }
 
-        return new RoomUpdate(roomId, command, view);
+        return new RoomUpdate(roomId, command, view, command is null ? null : LiveStateIfLiveLocked(room));
     }
+
+    private static RoomLiveState LiveStateViewLocked(RoomState room) =>
+        room.LiveDelay.ToView(RoomSourcePolicy.IsLive(room.SourceSpec.Source), room.Anchor.Playing);
+
+    private static RoomLiveState? LiveStateIfLiveLocked(RoomState room) =>
+        RoomSourcePolicy.IsLive(room.SourceSpec.Source) ? LiveStateViewLocked(room) : null;
 
     private static List<ViewerCapabilitySnapshot> CapabilitiesViewLocked(RoomState room) =>
         room.Members.Values
@@ -1863,6 +1974,18 @@ public sealed partial class RoomPlaybackService(
         }
 
         room.Anchor = anchor;
+        if (RoomSourcePolicy.IsLive(room.SourceSpec.Source))
+        {
+            if (anchor.Playing)
+            {
+                room.LiveDelay.OnResumed(anchor.AtServerMs);
+            }
+            else
+            {
+                room.LiveDelay.OnPaused(anchor.AtServerMs);
+            }
+        }
+
         room.Seq++;
         NotifyMediaChanged();
         var command = new PlaybackCommand(kind, anchor, issuerId, room.Seq, leadMs);

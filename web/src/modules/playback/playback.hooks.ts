@@ -26,6 +26,7 @@ import {
   type ReturnFromBreakResult,
   type RoomBreakState,
   type RoomInfo,
+  type RoomLiveState,
   type RoomNotice,
   type RoomQualityCeiling,
   type RoomSkewSummary,
@@ -92,13 +93,20 @@ import {
   SOURCE_JOIN_LOAD_STEP_MS,
   SOURCE_JOIN_MERGE_STEP_MS,
   SOURCE_LABELS,
+  isLiveSourceKind,
 } from "~/lib/source/sourceRules";
 import { PLAYBACK_CONTROL_LABELS, formatQualityCeilingSummary } from "~/lib/roomSettings";
 import type { MediaAnalysis } from "~/modules/library/library.types";
 import type { Correction } from "~/lib/sync/driftCorrection";
 import { isClockReadyToJoin, JOIN_SEEK_LEAD_MS, runJoin, type JoinPhase } from "~/lib/sync/joining";
 import { nextReconnectDelayMs } from "~/lib/sync/reconnect";
-import { DEFAULT_WAIT_TIMEOUT_MS, IDLE_WAIT, waitSecondsLeft } from "~/lib/sync/waitForAll";
+import {
+  DEFAULT_WAIT_TIMEOUT_MS,
+  IDLE_LIVE_STATE,
+  IDLE_WAIT,
+  liveDelaySeconds,
+  waitSecondsLeft,
+} from "~/lib/sync/waitForAll";
 import { IDLE_BREAK_STATE, breakCountdownSecondsLeft } from "~/lib/sync/breakRequest";
 import { CLIENT_PLAYBACK_ZONES, ZONE_TICK_MS, type SyncZone } from "~/lib/sync/zones";
 import type {
@@ -348,6 +356,7 @@ export function usePlaybackSync(
   const [waitTimeoutChange, setWaitTimeoutChange] = useState<WaitTimeoutChange | null>(null);
   const [hostGrace, setHostGrace] = useState<HostGrace>(IDLE_HOST_GRACE);
   const [breakState, setBreakState] = useState<RoomBreakState>(IDLE_BREAK_STATE);
+  const [liveState, setLiveState] = useState<RoomLiveState>(IDLE_LIVE_STATE);
   const [playbackControl, setPlaybackControl] = useState<PlaybackControl>("everyone");
   const [playbackControlChange, setPlaybackControlChange] = useState<PlaybackControlChange | null>(null);
   const [playoutPriorityChange, setPlayoutPriorityChange] = useState<PlayoutPriorityChange | null>(null);
@@ -522,7 +531,10 @@ export function usePlaybackSync(
       if (!stopped) {
         setRoomPlaying(command.anchor.playing);
       }
-      if (command.issuedBy !== WAIT_FOR_ALL_ISSUER) {
+      if (
+        command.issuedBy !== WAIT_FOR_ALL_ISSUER &&
+        !(command.kind === "seek" && isLiveSourceKind(sourceSpecRef.current.source))
+      ) {
         pushNotice(
           formatPlaybackCommandNotice({
             kind: command.kind,
@@ -594,6 +606,7 @@ export function usePlaybackSync(
         setWaitTimeoutMs(room.waitTimeoutMs);
         setHostGrace(room.hostGrace ?? IDLE_HOST_GRACE);
         setBreakState(room.breakState ?? IDLE_BREAK_STATE);
+        setLiveState(room.liveState ?? IDLE_LIVE_STATE);
         setPlaybackControl(room.playbackControl);
         setSourceSpec(room.sourceSpec);
         setSourceSeq(room.sourceSeq);
@@ -746,12 +759,26 @@ export function usePlaybackSync(
     // Đổi giữa chừng áp dụng ngay và cả phòng được báo (sync-policy.md mục 5). Free: Drift Correction tắt, Skew vẫn đo.
     hub.on(roomHub.syncPolicyChanged, (change: SyncPolicyChange) => {
       syncPolicyRef.current = change.policy;
-      drift.setConfig(driftCorrectionFor(change.policy));
+      const nextConfig = driftCorrectionFor(change.policy);
+      drift.setConfig(nextConfig);
+      if (nextConfig.method === "off" && videoRef.current && videoRef.current.playbackRate !== 1) {
+        videoRef.current.playbackRate = 1;
+      }
+      currentZone = drift.currentZone();
       if (!stopped) {
         setSyncPolicy(change.policy);
         setSyncPolicyChange(change);
+        setZone(currentZone);
+      }
+      if (!mergingRef.current) {
+        reportState(settledState());
       }
       pushNotice(formatSyncPolicyNotice(change, syncPolicyNames, commandClock.serverNowMs()));
+    });
+    hub.on(roomHub.liveStateChanged, (nextLive: RoomLiveState) => {
+      if (!stopped) {
+        setLiveState(nextLive);
+      }
     });
     hub.on(roomHub.roomWaitChanged, (next: RoomWait) => {
       if (!stopped) {
@@ -853,6 +880,7 @@ export function usePlaybackSync(
         setJoining(null);
         setHostGrace(IDLE_HOST_GRACE);
         setBreakState(IDLE_BREAK_STATE);
+        setLiveState(IDLE_LIVE_STATE);
         setBreakSteppedAway(false);
         setConnection({ kind: "kicked", kickedBy: notice.kickedByDisplayName });
       }
@@ -954,6 +982,7 @@ export function usePlaybackSync(
   const seek = useCallback((positionMs: number) => {
     void hubRef.current?.invoke(roomHub.seek, positionMs).catch(() => undefined);
   }, []);
+  const jumpToLive = useCallback(() => hubRef.current?.invoke(roomHub.jumpToLive) ?? Promise.resolve(), []);
   const changeSyncPolicy = useCallback(
     (policy: SyncPolicy) => hubRef.current?.invoke(roomHub.setSyncPolicy, policy) ?? Promise.resolve(),
     [],
@@ -1026,6 +1055,7 @@ export function usePlaybackSync(
     setBreakSteppedAway(false);
     setMissedBreakBannerMs(null);
     setBreakState(IDLE_BREAK_STATE);
+    setLiveState(IDLE_LIVE_STATE);
     setConnection({ kind: "connecting" });
     setHostGrace(IDLE_HOST_GRACE);
     setJoining({ phase: "connecting", hidden: true });
@@ -1140,6 +1170,7 @@ export function usePlaybackSync(
     waitTimeoutChange,
     hostGrace: ready ? hostGrace : IDLE_HOST_GRACE,
     breakState: ready ? breakState : IDLE_BREAK_STATE,
+    liveState: ready ? liveState : IDLE_LIVE_STATE,
     playbackControl,
     playbackControlChange,
     playoutPriorityChange,
@@ -1150,6 +1181,7 @@ export function usePlaybackSync(
     play,
     pause,
     seek,
+    jumpToLive,
     changeSyncPolicy,
     changePlaybackControl,
     changePlayoutPriority,
@@ -1212,6 +1244,11 @@ export function useHostGraceCountdown(hostGrace: HostGrace, serverNowMs: () => n
 export function useBreakCountdown(breakState: RoomBreakState, serverNowMs: () => number): number {
   const sample = useCallback(() => breakCountdownSecondsLeft(breakState, serverNowMs()), [breakState, serverNowMs]);
   return useCountdown(breakState.active && breakState.phase === "resuming", sample);
+}
+
+export function useLiveDelaySeconds(liveState: RoomLiveState, serverNowMs: () => number): number {
+  const sample = useCallback(() => liveDelaySeconds(liveState, serverNowMs()), [liveState, serverNowMs]);
+  return useCountdown(liveState.isLive && liveState.paused, sample);
 }
 
 // Thông báo hợp nhất trong app cho cả phòng (toast AntD, không dùng OS notification; user-journey.md mục 2).

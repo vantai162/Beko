@@ -144,4 +144,16 @@ public sealed class WaitForAllTests
     {
         Assert.Equal(allowed, WaitForAllRules.CanForceRun(playbackControl, isHost));
     }
+
+    [Fact]
+    public void ResetForPolicySwitchClearsPriorFallbackAndRewaitRecords()
+    {
+        Report("an", ViewerStates.Lagging, 0);
+        _wait.Expire(TimeoutMs);
+        Assert.Equal(WaitStepKind.None, Report("an", ViewerStates.Lagging, TimeoutMs + 5_000).Kind);
+
+        _wait.ResetForPolicySwitch();
+
+        Assert.Equal(WaitStepKind.Started, Report("an", ViewerStates.Lagging, TimeoutMs + 6_000).Kind);
+    }
 }

@@ -163,6 +163,17 @@ public sealed class WaitForAll
         }
     }
 
+    // Rời khỏi Wait for All khi đổi policy giữa chừng: xoá lịch sử timeout/rewait cũ để nếu Host bật lại Wait for All
+    // sau đó, Viewer đang lag được đánh giá lại theo policy mới thay vì giữ cờ fallback cũ (sync-policy.md mục 5).
+    public void ResetForPolicySwitch()
+    {
+        StartedAtMs = null;
+        DeadlineMs = null;
+        _waiting.Clear();
+        _withdrawn.Clear();
+        _records.Clear();
+    }
+
     private WaitStep Lagging(string viewerId, ViewerRecord record, long nowMs, long timeoutMs, bool roomPlaying)
     {
         if (record.FallenBack)

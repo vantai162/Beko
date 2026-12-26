@@ -971,6 +971,210 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         Assert.Equal(151_000, backResult.MissedMs);
     }
 
+    [Fact]
+    public async Task MidRoomSyncPolicySwitchAppliesImmediatelyAcrossConnectedClients()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
+            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phòng Policy", "Minh", null, false, null, null, null),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var lan = Connect(app);
+        await using var chi = Connect(app);
+
+        var waitStarted = new TaskCompletionSource<RoomWait>();
+        var waitEnded = new TaskCompletionSource<RoomWait>();
+        var resumedFromSwitch = new TaskCompletionSource<PlaybackCommand>();
+        var switchedToDegrade = new TaskCompletionSource<SyncPolicyChange>();
+        var switchedToFree = new TaskCompletionSource<SyncPolicyChange>();
+        var switchedBackToWait = new TaskCompletionSource<SyncPolicyChange>();
+        var waitPausedForChi = new TaskCompletionSource<RoomWait>();
+
+        chi.On<RoomWait>(RoomHubEvents.RoomWaitChanged, w =>
+        {
+            if (w.Active && w.Waiting.Any(v => v.DisplayName == "Lan"))
+            {
+                waitStarted.TrySetResult(w);
+            }
+            else if (!w.Active && w.EndReason == WaitEndReasons.Cancelled)
+            {
+                waitEnded.TrySetResult(w);
+            }
+            else if (w.Active && w.Waiting.Any(v => v.DisplayName == "Chi"))
+            {
+                waitPausedForChi.TrySetResult(w);
+            }
+        });
+        chi.On<SyncPolicyChange>(RoomHubEvents.SyncPolicyChanged, p =>
+        {
+            if (p.Policy == SyncPolicies.DegradeThenSkip)
+            {
+                switchedToDegrade.TrySetResult(p);
+            }
+            else if (p.Policy == SyncPolicies.Free)
+            {
+                switchedToFree.TrySetResult(p);
+            }
+            else if (p.Policy == SyncPolicies.WaitForAll)
+            {
+                switchedBackToWait.TrySetResult(p);
+            }
+        });
+        lan.On<PlaybackCommand>(RoomHubEvents.PlaybackCommand, c =>
+        {
+            if (waitStarted.Task.IsCompleted && c.Kind == PlaybackCommandKind.Play)
+            {
+                resumedFromSwitch.TrySetResult(c);
+            }
+        });
+
+        await host.StartAsync(ct);
+        await lan.StartAsync(ct);
+        await chi.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", room.HostToken, ct);
+        await lan.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Lan", null, ct);
+        await chi.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Chi", null, ct);
+        await host.InvokeAsync("Play", ct);
+
+        var ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        await lan.InvokeAsync("ReportViewerEvent", new ViewerEventReport(ViewerEventKinds.StateChanged, ts, ViewerStates.Lagging, null, null), ct);
+        await waitStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Đổi sang Degrade then Skip khi đang chờ Lan -> đợt chờ kết thúc, phòng chạy tiếp, cả phòng được báo.
+        await host.InvokeAsync("SetSyncPolicy", SyncPolicies.DegradeThenSkip, ct);
+        var degradeNotice = await switchedToDegrade.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Minh", degradeNotice.ChangedBy);
+        var closedWait = await waitEnded.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.False(closedWait.Active);
+        await resumedFromSwitch.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        // Chi đang Lagging ở Free -> đổi sang Wait for All -> phòng chờ Chi ngay lập tức.
+        await host.InvokeAsync("SetSyncPolicy", SyncPolicies.Free, ct);
+        await switchedToFree.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        await lan.InvokeAsync("ReportViewerEvent", new ViewerEventReport(ViewerEventKinds.StateChanged, ts + 100, ViewerStates.InSync, null, null), ct);
+        await chi.InvokeAsync("ReportViewerEvent", new ViewerEventReport(ViewerEventKinds.StateChanged, ts + 100, ViewerStates.Lagging, null, null), ct);
+
+        await host.InvokeAsync("SetSyncPolicy", SyncPolicies.WaitForAll, ct);
+        var backNotice = await switchedBackToWait.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Minh", backNotice.ChangedBy);
+        var rewaited = await waitPausedForChi.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Single(rewaited.Waiting, w => w.DisplayName == "Chi");
+    }
+
+    [Fact]
+    public async Task LiveWaitForAllAccumulatesDelayAndHostCanJumpAllClientsToLive()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var fakeClock = new FakeTimeProvider(DateTimeOffset.FromUnixTimeMilliseconds(1_765_000_000_000));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+            host.ConfigureServices(services => services.AddSingleton<TimeProvider>(fakeClock));
+        });
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest(
+                "test-admin-secret",
+                "Phòng Live",
+                "Minh",
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                null,
+                SourceKinds.HostScreen,
+                null,
+                PlayoutPriorities.Synchronized,
+                null,
+                SyncPolicies.WaitForAll),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var lan = Connect(app);
+        var livePaused = new TaskCompletionSource<RoomLiveState>();
+        var liveResumedWithDelay = new TaskCompletionSource<RoomLiveState>();
+        var liveCleared = new TaskCompletionSource<RoomLiveState>();
+        var lanSeekToLive = new TaskCompletionSource<PlaybackCommand>();
+        var liveNotice = new TaskCompletionSource<RoomNotice>();
+
+        lan.On<RoomLiveState>(RoomHubEvents.LiveStateChanged, ls =>
+        {
+            if (ls.IsLive && ls.Paused)
+            {
+                livePaused.TrySetResult(ls);
+            }
+            else if (ls.IsLive && !ls.Paused && ls.AccumulatedDelayMs > 0)
+            {
+                liveResumedWithDelay.TrySetResult(ls);
+            }
+            else if (ls.IsLive && !ls.Paused && ls.AccumulatedDelayMs == 0 && liveResumedWithDelay.Task.IsCompleted)
+            {
+                liveCleared.TrySetResult(ls);
+            }
+        });
+        lan.On<PlaybackCommand>(RoomHubEvents.PlaybackCommand, c =>
+        {
+            if (c.Kind == PlaybackCommandKind.Seek)
+            {
+                lanSeekToLive.TrySetResult(c);
+            }
+        });
+        lan.On<RoomNotice>(RoomHubEvents.RoomNotice, n =>
+        {
+            if (n.Kind == RoomNoticeKinds.ReturnedToLive)
+            {
+                liveNotice.TrySetResult(n);
+            }
+        });
+
+        await host.StartAsync(ct);
+        await lan.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", room.HostToken, ct);
+        var lanSnap = await lan.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Lan", null, ct);
+        Assert.True(lanSnap.LiveState!.IsLive);
+
+        await host.InvokeAsync("Play", ct);
+        fakeClock.Advance(TimeSpan.FromSeconds(5));
+        await lan.InvokeAsync(
+            "ReportViewerEvent",
+            new ViewerEventReport(ViewerEventKinds.StateChanged, fakeClock.GetUtcNow().ToUnixTimeMilliseconds(), ViewerStates.Lagging, null, null),
+            ct);
+        await livePaused.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        fakeClock.Advance(TimeSpan.FromSeconds(4));
+        await lan.InvokeAsync(
+            "ReportViewerEvent",
+            new ViewerEventReport(ViewerEventKinds.StateChanged, fakeClock.GetUtcNow().ToUnixTimeMilliseconds(), ViewerStates.InSync, null, null),
+            ct);
+        var delayed = await liveResumedWithDelay.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(4_000, delayed.AccumulatedDelayMs);
+
+        // Khách không được gọi JumpToLive.
+        var notHost = await Assert.ThrowsAsync<HubException>(() => lan.InvokeAsync("JumpToLive", ct));
+        Assert.Contains("not_host", notHost.Message, StringComparison.Ordinal);
+
+        // Host đưa cả phòng về gần live -> cả phòng nhảy cóc, xoá độ trễ cộng dồn và nhận thông báo.
+        fakeClock.Advance(TimeSpan.FromSeconds(5));
+        await host.InvokeAsync("JumpToLive", ct);
+        await lanSeekToLive.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var cleared = await liveCleared.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(0, cleared.AccumulatedDelayMs);
+        var notice = await liveNotice.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Minh", notice.ActorName);
+        Assert.Equal("4000", notice.Detail);
+    }
+
     private static HubConnection Connect(WebApplicationFactory<Program> app) =>
         new HubConnectionBuilder()
             .WithUrl(new Uri(app.Server.BaseAddress, "/hubs/room"), options =>
