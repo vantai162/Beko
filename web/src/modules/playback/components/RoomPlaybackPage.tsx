@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
 import { loadAwayPreferences } from "~/lib/away/awaySettings";
 import { isPlayedTrack, tracksFromMediaAnalysis } from "~/lib/playback/analysisTracks";
+import { isSameStep } from "~/lib/playback/degradeSteps";
 import type { MediaPlayer } from "~/lib/playback/mediaPlayer";
 import { playbackRequestFor, type PlayedTrack } from "~/lib/playback/playbackRequest";
 import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
@@ -12,10 +13,12 @@ import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
 import { BreakRequestBanner } from "~/modules/playback/components/BreakRequestBanner";
 import { ClaimHostModal } from "~/modules/playback/components/ClaimHostModal";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
+import { DegradeSetting } from "~/modules/playback/components/DegradeSetting";
 import { FilmEndedBanner } from "~/modules/playback/components/FilmEndedBanner";
 import { HostGraceBanner } from "~/modules/playback/components/HostGraceBanner";
 import { InviteLinkCard } from "~/modules/playback/components/InviteLinkCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
+import { LagNotice } from "~/modules/playback/components/LagNotice";
 import { MediaFileVideo } from "~/modules/playback/components/MediaFileVideo";
 import { OverloadedNotice } from "~/modules/playback/components/OverloadedNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
@@ -39,6 +42,7 @@ import {
   useServerOverloadReport,
   useWaitCountdown,
 } from "~/modules/playback/playback.hooks";
+import type { DegradeHandle } from "~/modules/playback/playback.types";
 import { formatQualityCeilingSummary } from "~/lib/roomSettings";
 import { useViewerCapabilities } from "~/modules/player/player.hooks";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
@@ -59,10 +63,11 @@ export function RoomPlaybackPage() {
   const baselineProbe = useDeviceBaselineProbe();
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<MediaPlayer>(null);
+  const degradeRef = useRef<DegradeHandle>(null);
   const sourceCardRef = useRef<HTMLDivElement>(null);
   const [videoMeta, setVideoMeta] = useState<{ sourceKey: string; width: number; height: number } | null>(null);
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
-  const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef, playerRef);
+  const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef, playerRef, degradeRef);
 
   const currentSourceKey = `${sync.sourceSpec.source}:${sync.sourceSpec.target ?? ""}`;
   const activeVideoDims = useMemo(
@@ -104,11 +109,13 @@ export function RoomPlaybackPage() {
       ? playbackRequestFor(sync.sourceSpec.media, video, played("audio-0"))
       : null;
   }, [playedTracks, probed, sourceTracks, sync.sourceSpec.media]);
+  const sourceHeight = sync.sourceSpec.media?.video?.height ?? 0;
   const playback = useMediaFilePlayback(
     sync.openPlayback,
     joinedSnapshot && isMediaFile && sync.sourceSpec.target && playbackRequest
-      ? { room: joinedSnapshot, sourceSeq: sync.sourceSeq, playback: playbackRequest, ceilingKey }
+      ? { room: joinedSnapshot, sourceSeq: sync.sourceSeq, playback: playbackRequest, ceilingKey, sourceHeight }
       : null,
+    degradeRef,
   );
   const playerEvents = useMemo(
     () => ({
@@ -121,24 +128,33 @@ export function RoomPlaybackPage() {
   );
   const granted = playback.grant && playback.grant.status !== "unavailable" ? playback.grant : null;
   const mediaUrl = granted?.url ?? null;
+  const lagDetail = playback.degraded?.detail ?? null;
+  const lagFromLabel = playback.degraded?.fromLabel ?? null;
   const playing = useMemo(
     () =>
       granted?.url
         ? {
             method: granted.method,
-            label: granted.options.find((o) => o.height === granted.videoHeight)?.label ?? null,
+            label:
+              granted.videoHeight === null
+                ? null
+                : (granted.options.find((o) =>
+                    isSameStep(o, { height: granted.videoHeight!, maxFps: granted.videoMaxFps ?? 0 }),
+                  )?.label ?? `${granted.videoHeight}p`),
             chosen: playback.choice.kind === "variant" && granted.status === "ready",
-            detail: playback.choice.kind === "fallback" ? playback.choice.reason : granted.reason,
+            detail: lagDetail ?? (playback.choice.kind === "fallback" ? playback.choice.reason : granted.reason),
+            laggedFrom: lagDetail === null ? null : { label: lagFromLabel },
           }
         : null,
-    [granted, playback.choice],
+    [granted, lagDetail, lagFromLabel, playback.choice],
   );
   const hasAudio = (sync.sourceSpec.media?.audio.length ?? 0) > 0;
   // Lý do cố định cho mỗi loại, để số Mbit/s thay đổi không thành một thông báo mới.
+  const shortage = granted?.code ?? granted?.status;
   const overloadDetail =
-    granted?.status === "slot_exhausted"
+    shortage === "slot_exhausted"
       ? "hết Encode Slot"
-      : granted?.status === "upload_exhausted"
+      : shortage === "upload_exhausted"
         ? "hết ngân sách upload"
         : playback.slow
           ? "mã hoá hình chậm hơn thời gian thực"
@@ -536,6 +552,16 @@ export function RoomPlaybackPage() {
                     description="Video có thể khựng. Chọn mức thấp hơn, hoặc Chỉ âm thanh, để theo kịp phòng."
                   />
                 )}
+                <LagNotice
+                  allowDegrade={playback.allowDegrade}
+                  choose={playback.choose}
+                  degraded={playback.degraded}
+                  dismissSkipped={playback.dismissSkipped}
+                  restoreChosen={playback.restoreChosen}
+                  skipped={playback.skipped}
+                  sourceHeight={sourceHeight}
+                  hasAudio={hasAudio}
+                />
                 {granted?.method === "audioOnly" && (
                   <Alert
                     type="info"
@@ -573,6 +599,13 @@ export function RoomPlaybackPage() {
                     onRefresh={playback.refresh}
                   />
                 )}
+                {playback.grant && (
+                  <DegradeSetting
+                    allow={playback.allowDegrade}
+                    lockedReason={playback.noLowerLevel}
+                    onChange={playback.setAllowDegrade}
+                  />
+                )}
               </>
             ) : (
               <Alert
@@ -584,6 +617,13 @@ export function RoomPlaybackPage() {
                     ? `Mục tiêu: ${sync.sourceSpec.target}. Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo.`
                     : "Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo."
                 }
+              />
+            )}
+            {sync.sourceSpec.source === "externalUrl" && (
+              <DegradeSetting
+                allow={playback.allowDegrade}
+                lockedReason="Beko không đổi được chất lượng của link ngoài, nên khi lag bạn được nhảy tới vị trí của phòng."
+                onChange={playback.setAllowDegrade}
               />
             )}
             <PlaybackControls

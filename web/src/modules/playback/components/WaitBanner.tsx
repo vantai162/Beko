@@ -39,7 +39,8 @@ export function WaitBanner({ wait, secondsLeft, selfViewerId, canForce, onForceR
         }
         description={
           <span data-testid="wait-reason">
-            Vì sao: {reasons}. Hết thời gian thì phòng chạy tiếp và máy bạn tự nhảy tới vị trí của phòng.
+            Vì sao: {reasons}. Hết thời gian thì phòng chạy tiếp, còn hình của bạn tạm hạ chất lượng; hạ hết mức vẫn lag
+            thì nhảy tới vị trí của phòng.
           </span>
         }
         action={<Button onClick={onWithdraw}>Đừng chờ tôi</Button>}

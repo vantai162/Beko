@@ -1491,7 +1491,8 @@ public sealed partial class RoomPlaybackService(
                     m.IsHost,
                     room.States.GetValueOrDefault(m.ViewerId, ViewerStates.Joining),
                     online.Contains(m),
-                    room.Qualities.GetValueOrDefault(m.ViewerId)))
+                    room.Qualities.GetValueOrDefault(m.ViewerId),
+                    room.SyncPolicy == SyncPolicies.WaitForAll && room.Wait.IsFallenBack(m.ViewerId)))
                 .ToList();
         }
     }
@@ -1539,6 +1540,8 @@ public sealed partial class RoomPlaybackService(
                               !string.IsNullOrWhiteSpace(report.DegradedFrom),
                     DegradedFrom: string.IsNullOrWhiteSpace(report.DegradedFrom) ? null : report.DegradedFrom.Trim(),
                     Detail: string.IsNullOrWhiteSpace(report.Detail) ? null : report.Detail.Trim());
+                room.Wait.ReportQuality(
+                    viewer.ViewerId, nextQuality is { Reason: "degrade", DegradedFrom: not null }, NowMs());
                 if (Equals(room.Qualities.GetValueOrDefault(viewer.ViewerId), nextQuality))
                 {
                     return new ViewerEventOutcome(true, null);

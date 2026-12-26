@@ -31,6 +31,8 @@ export type PlayingMedia = {
   label: string | null;
   chosen: boolean;
   detail: string | null;
+  // Đang bị tạm hạ vì lag: mức Viewer chọn, label null là bản gốc; null: không bị hạ.
+  laggedFrom?: { label: string | null } | null;
 };
 
 export type ViewerQualityInput = {
@@ -150,6 +152,17 @@ export function buildViewerQualityReport(input: ViewerQualityInput): ActiveViewe
         detail: "Tab ẩn (Away): Client Playback không ép transcode, trình duyệt tự tiết kiệm giải mã hình.",
       };
     }
+  }
+
+  const { playing } = input;
+  if (playing?.laggedFrom) {
+    const chosen = { ...playing, method: "directPlay", label: playing.laggedFrom.label } as const;
+    return {
+      variantId: base.label,
+      reason: "degrade",
+      degradedFrom: resolveBaseMediaQuality({ ...input, playing: chosen }).label,
+      detail: playing.detail,
+    };
   }
 
   return {

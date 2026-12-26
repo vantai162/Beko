@@ -263,8 +263,8 @@ Không cập nhật `docs/scenarios.md`: đây không phải cơ chế cho một
 2. **Correcting 2,4–3,1 s sau mỗi lần play** ở mọi Viewer: lệch ngay sau `play()` vượt 45 ms tới khi lead của preroll học
    xong. Mặc định: báo đúng như vậy (cả phòng thấy Correcting một lúc sau play). #9 thử hạ `INITIAL_SEEK_LEAD_MS` về ~100 ms
    (client-playback-sync câu hỏi mở 7) và đo lại chuỗi vùng.
-3. **Mức Variant cụ thể khi hạ** (bao nhiêu mức, bước nào) thuộc [quality](../product/quality.md) và #11. Mặc định
-   `levels` = số Variant thấp hơn mức Viewer chọn, cộng một.
+3. **Mức Variant cụ thể khi hạ**: đã trả lời ở [#11](https://github.com/vantai162/Beko/issues/11), xem
+   [degrade-then-skip](degrade-then-skip.md). `levels` = số mức server còn cấp được thấp hơn mức Viewer chọn, cộng một.
 4. **Lag mãn tính do CPU** (decode không kịp, rớt frame) chưa giả lập; lab chỉ có lag do mạng. Ngưỡng rớt frame thuộc
    [#68](https://github.com/vantai162/Beko/issues/68). Mặc định: rớt frame làm lệch tăng nên vẫn đi qua Correcting rồi
    Lagging theo hết giờ sửa.
@@ -279,8 +279,8 @@ Không cập nhật `docs/scenarios.md`: đây không phải cơ chế cho một
 
 - [#9](https://github.com/vantai162/Beko/issues/9) Drift Correction và ba vùng: dùng `nextZoneState` và
   `CLIENT_PLAYBACK_ZONES` (đề xuất 1–4); bỏ gợi ý "Correcting khi rate ≠ 1" của client-playback-sync.
-- [#11](https://github.com/vantai162/Beko/issues/11) Degrade then Skip: dùng `nextDegrade` và `*_DEGRADE`; đo lại bằng
-  `playout-lab.sh zones` khi đổi Variant thật.
+- [#11](https://github.com/vantai162/Beko/issues/11) Degrade then Skip: dùng `nextDegrade` và `*_DEGRADE`; đo với
+  Variant thật ở [degrade-then-skip](degrade-then-skip.md).
 - [#10](https://github.com/vantai162/Beko/issues/10) Wait for All: "người đang lag" là vùng Lagging; hết hạn thì rơi về
   `nextDegrade`.
 - [#5](https://github.com/vantai162/Beko/issues/5) / [#70](https://github.com/vantai162/Beko/issues/70): đo ngưỡng Server

@@ -234,14 +234,16 @@ type OpenPlaybackRequest = {
   audioTrackIndex: number;
   audioCodec: "copy" | "flac" | "aac";
   videoHeight: number | null; // mức Viewer chọn; null: cao nhất server cho phép
+  videoMaxFps: number | null; // bậc fps ở chiều cao đó; null: fps cao nhất
+  automatic: boolean; // Degrade then Skip tự xin (#11): không bao giờ nhận slot_exhausted khi còn thứ để phát
 };
 
 type PlaybackGrant =
   // Hết slot hoặc hết upload: url là bản đang chạy để xem tạm, null là không có bản nào.
   | { status: "ready" | "slot_exhausted" | "upload_exhausted"; sourceSeq: number; url: string | null; method: string;
       segments: { durationMs: number; timestampOffsetMs: number; hasVideo: boolean; audioCodec: string | null } | null;
-      videoHeight: number | null; reason: string | null;
-      options: { height: number; label: string; available: boolean; running: boolean; lockedReason: string | null }[] }
+      videoHeight: number | null; videoMaxFps: number | null; code: string | null; reason: string | null;
+      options: { height: number; maxFps: number; label: string; available: boolean; running: boolean; lockedReason: string | null }[] }
   | { status: "unavailable"; sourceSeq: number; code: string; reason: string };
 ```
 

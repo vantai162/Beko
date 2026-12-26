@@ -1,5 +1,6 @@
 import { Alert, Button, Flex, Typography } from "antd";
 import type { VariantOption } from "~/lib/contracts";
+import { stepKey } from "~/lib/playback/degradeSteps";
 import type { PlaybackChoice } from "~/lib/playback/playbackRequest";
 
 type OverloadedNoticeProps = {
@@ -34,11 +35,11 @@ export function OverloadedNotice({ reason, options, choice, previewing, hasAudio
             </Flex>
           )}
           {options.map((option) => (
-            <Flex key={option.height} align="center" gap="small" wrap>
+            <Flex key={stepKey(option)} align="center" gap="small" wrap>
               <Button
                 disabled={!option.available}
-                data-testid={`overloaded-variant-${option.height}`}
-                onClick={() => onChoose({ kind: "variant", height: option.height })}
+                data-testid={`overloaded-variant-${stepKey(option)}`}
+                onClick={() => onChoose({ kind: "variant", height: option.height, maxFps: option.maxFps })}
               >
                 {option.label}
               </Button>

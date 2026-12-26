@@ -1,5 +1,6 @@
 import type { PlaybackAudioCodec, PlaybackMethodKind, SourceMediaSummary } from "~/lib/contracts";
 import { LOSSLESS_MAX_CHANNELS, type PlaybackMethod, type TrackProbe } from "~/lib/playback/capability";
+import type { VariantStep } from "~/lib/playback/degradeSteps";
 import { trackMime } from "~/lib/playback/probe";
 
 // Gộp quyết định từng track thành một yêu cầu phát cho cả file. Hàm thuần.
@@ -16,7 +17,7 @@ export type PlaybackRequest = {
 
 // Viewer chọn trong hộp thoại, hoặc Beko chọn sau khi trình duyệt không giải mã được.
 export type PlaybackChoice =
-  { kind: "auto" } | { kind: "variant"; height: number } | { kind: "audioOnly" } | { kind: "fallback"; reason: string };
+  { kind: "auto" } | ({ kind: "variant" } & VariantStep) | { kind: "audioOnly" } | { kind: "fallback"; reason: string };
 
 // Bản Transcode hình: H.264 High, level 4.2 đủ cho 1080p60 là mức cao nhất server tạo.
 export const TRANSCODED_VIDEO_MIME = 'video/mp4; codecs="avc1.64002a"';
@@ -77,18 +78,18 @@ export function playbackRequestFor(
 export function applyChoice(
   request: PlaybackRequest,
   choice: PlaybackChoice,
-): Pick<PlaybackRequest, "method" | "audioCodec"> & { videoHeight: number | null } {
+): Pick<PlaybackRequest, "method" | "audioCodec"> & { video: VariantStep | null } {
   const { method, audioCodec } = request;
   const mseAudio = method === "directPlay" ? "aac" : audioCodec;
   switch (choice.kind) {
     case "auto":
-      return { method, audioCodec, videoHeight: null };
+      return { method, audioCodec, video: null };
     case "variant":
-      return { method: "transcodeVideo", audioCodec: mseAudio, videoHeight: choice.height };
+      return { method: "transcodeVideo", audioCodec: mseAudio, video: choice };
     case "audioOnly":
-      return { method: "audioOnly", audioCodec: mseAudio, videoHeight: null };
+      return { method: "audioOnly", audioCodec: mseAudio, video: null };
     case "fallback":
       // Không biết track nào hỏng, nên không chép nguyên track nào.
-      return { method: "transcodeVideo", audioCodec: audioCodec === "copy" ? "aac" : audioCodec, videoHeight: null };
+      return { method: "transcodeVideo", audioCodec: audioCodec === "copy" ? "aac" : audioCodec, video: null };
   }
 }

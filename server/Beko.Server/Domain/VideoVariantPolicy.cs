@@ -29,6 +29,10 @@ public static class VideoVariantPolicy
 
     private const double HighFps = 30;
 
+    // Hạ fps là bỏ một nửa số frame, để nhịp vẫn đều. Không xuống dưới nhịp phim 24000/1001: phim 24–30 fps không có bậc này.
+    // Lựa chọn UX.
+    private const double MinReducedFps = 24_000.0 / 1_001;
+
     private static readonly int[] StandardHeights = [1440, 1080, 720, 480, 360];
 
     // Bitrate SDR YouTube khuyên cho 24–30 fps và 48–60 fps (support.google.com/youtube/answer/1722171).
@@ -38,7 +42,7 @@ public static class VideoVariantPolicy
     public static bool ExceedsCeiling(SourceMediaSummary media, RoomQualityCeiling ceiling) =>
         media.Video is { } video && (video.Height > ceiling.MaxHeight || ExceedsFps(media, ceiling));
 
-    // Cao nhất trước.
+    // Cao nhất trước, đúng thứ tự hạ của Degrade then Skip (quality.md mục 17): hết bậc độ phân giải mới tới bậc fps.
     public static IReadOnlyList<VideoVariant> Ladder(SourceMediaSummary media, RoomQualityCeiling ceiling)
     {
         if (media.Video is not { } video)
@@ -50,18 +54,22 @@ public static class VideoVariantPolicy
         var top = Math.Min(Math.Min(video.Height, ceiling.MaxHeight), LiveTranscodeMaxHeight) / 2 * 2;
         var maxFps = ExceedsFps(media, ceiling) ? ceiling.MaxFps : 0;
         var fps = maxFps > 0 ? maxFps : media.Fps.TrueFps;
-        return
-        [
-            .. StandardHeights.Where(h => h < top).Prepend(top).Select(height =>
-            {
-                var rate = Bitrates.FirstOrDefault(b => b.Height >= height, Bitrates[^1]);
-                return new VideoVariant(
-                    height,
-                    maxFps,
-                    fps > HighFps + FpsTolerance ? rate.HighFpsKbps : rate.Kbps,
-                    string.Create(CultureInfo.InvariantCulture, $"{height}p · {fps:0.###} fps · H.264"));
-            }),
-        ];
+        var heights = StandardHeights.Where(h => h < top).Prepend(top).ToArray();
+        var ladder = heights.Select(height => Variant(height, maxFps, fps));
+        var halfFps = (int)Math.Round(fps / 2);
+        return fps / 2 >= MinReducedFps - FpsTolerance
+            ? [.. ladder, Variant(heights[^1], halfFps, halfFps)]
+            : [.. ladder];
+    }
+
+    private static VideoVariant Variant(int height, int maxFps, double fps)
+    {
+        var rate = Bitrates.FirstOrDefault(b => b.Height >= height, Bitrates[^1]);
+        return new VideoVariant(
+            height,
+            maxFps,
+            fps > HighFps + FpsTolerance ? rate.HighFpsKbps : rate.Kbps,
+            string.Create(CultureInfo.InvariantCulture, $"{height}p · {fps:0.###} fps · H.264"));
     }
 
     private static bool ExceedsFps(SourceMediaSummary media, RoomQualityCeiling ceiling) =>

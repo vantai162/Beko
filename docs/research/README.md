@@ -21,6 +21,7 @@ tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](sc
   | [variant-switching.md](variant-switching.md) | Đổi Variant giữa chừng mượt: đứng hình và lệch mốc thời gian khi đổi chất lượng/track, cho Client Playback và Server Stream |
 | [hidden-tab-away.md](hidden-tab-away.md) | Tab bị ẩn trên Chrome/Edge (occlusion, pause/track video, WebRTC, timer throttling) và thiết kế Away |
 | [client-playback-sync.md](client-playback-sync.md) | Clock sync, lệnh hẹn giờ và Drift Correction cho Client Playback; `playbackRate` trên Chrome; mục tiêu Skew (Client Playback, Media File) |
+| [degrade-then-skip.md](degrade-then-skip.md) | Degrade then Skip trong app: ai quyết định gì, các mức, số đo lab khi hạ, nhảy và lên lại |
 | [sync-zones.md](sync-zones.md) | Ngưỡng ba vùng In sync / Correcting / Lagging, ngưỡng Degrade then Skip, 11 điểm cần đo của drift-and-resync |
 | [recovery-baseline.md](recovery-baseline.md) | Baseline thời gian hồi phục sau seek, resume, late join, reconnect; ngưỡng regression của lab |
 | [media-delivery.md](media-delivery.md) | Thiết kế #47: Direct Play, Remux, Transcode từ server, dùng chung Variant, trục thời gian PTS; cổng đo PTS và bộ cờ ffmpeg đã chốt |

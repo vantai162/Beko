@@ -287,14 +287,16 @@ public sealed record ViewerQuality(
     string? Detail = null);
 
 // Trạng thái của một Viewer cho cả phòng thấy (sync-policy.md mục 18). State: inSync, correcting, lagging, joining, away.
-// Online = false khi mất kết nối; vào lại bằng token giữ nguyên ViewerId.
+// Online = false khi mất kết nối; vào lại bằng token giữ nguyên ViewerId. FallenBack: Room là Wait for All nhưng thôi chờ
+// người này, họ theo Degrade then Skip (sync-policy.md mục 7).
 public sealed record RoomViewer(
     string ViewerId,
     string DisplayName,
     bool IsHost,
     string State,
     bool Online,
-    ViewerQuality? Quality = null);
+    ViewerQuality? Quality = null,
+    bool FallenBack = false);
 
 public sealed record CoordinatorHealth(MediaHealth? Media, double? MediaRttMs, string? MediaError);
 

@@ -61,12 +61,12 @@ describe("yêu cầu phát của cả file", () => {
     expect(applyChoice(plain, { kind: "auto" })).toEqual({
       method: "directPlay",
       audioCodec: "copy",
-      videoHeight: null,
+      video: null,
     });
-    expect(applyChoice(plain, { kind: "variant", height: 720 })).toEqual({
+    expect(applyChoice(plain, { kind: "variant", height: 720, maxFps: 0 })).toMatchObject({
       method: "transcodeVideo",
       audioCodec: "aac",
-      videoHeight: 720,
+      video: { height: 720, maxFps: 0 },
     });
     expect(applyChoice(remuxed, { kind: "audioOnly" })).toMatchObject({ method: "audioOnly", audioCodec: "copy" });
     expect(applyChoice(remuxed, { kind: "fallback", reason: "" })).toMatchObject({

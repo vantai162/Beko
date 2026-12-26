@@ -30,12 +30,14 @@ public sealed record PlaybackCapacity(
     IReadOnlySet<string> RunningTrackIds,
     PlaybackOffer? Held = null);
 
-// Granted khác Wanted chỉ khi Status là hết slot hoặc hết upload: đó là bản xem tạm; null là không có gì để xem tạm.
+// Granted khác Wanted khi hết slot hoặc hết upload: bản xem tạm (null là không có gì để xem tạm), hoặc thứ thay thế cho một
+// yêu cầu tự động, khi đó Status là Ready và Shortage nói vì sao.
 public sealed record PlaybackAdmission(
     string Status,
     PlaybackOffer? Granted,
     string? Reason,
-    IReadOnlyList<VariantOption> Options);
+    IReadOnlyList<VariantOption> Options,
+    string? Shortage = null);
 
 // Hết Encode Slot hoặc hết upload thì không chặn cả phòng và không bắt chờ (quality.md mục 18, 21, 24): cho xem tạm bản đang
 // chạy và để Viewer chọn. Hàm thuần.
@@ -43,7 +45,10 @@ public static class PlaybackAdmissionPolicy
 {
     private const double Epsilon = 1e-9;
 
-    public static PlaybackAdmission Decide(PlaybackOffer wanted, IReadOnlyList<PlaybackOffer> variants, PlaybackCapacity capacity)
+    // variants xếp từ cao xuống thấp. automatic: Degrade then Skip xin, không phải Viewer chọn, nên không bao giờ lấy mất hình
+    // đang phát và không hiện hộp thoại chọn (quality.md mục 24).
+    public static PlaybackAdmission Decide(
+        PlaybackOffer wanted, IReadOnlyList<PlaybackOffer> variants, PlaybackCapacity capacity, bool automatic = false)
     {
         var options = variants.Select(v => Option(v, capacity)).ToArray();
         var problem = Problem(wanted, capacity);
@@ -52,11 +57,18 @@ public static class PlaybackAdmissionPolicy
             return new PlaybackAdmission(PlaybackGrantStatuses.Ready, wanted, null, options);
         }
 
-        var running = variants
-            .Where(v => IsRunning(v, capacity) && Problem(v, capacity) is null)
-            .Where(v => v.Variant!.Height <= (wanted.Variant?.Height ?? int.MaxValue))
-            .MaxBy(v => v.Variant!.Height);
-        return new PlaybackAdmission(problem.Code, Better(StillAllowed(capacity.Held, variants), running), problem.Reason, options);
+        var held = StillAllowed(capacity.Held, variants);
+        var fitting = variants
+            .SkipWhile(v => wanted.Variant is not null && v.Variant != wanted.Variant)
+            .Where(v => Problem(v, capacity) is null)
+            .ToList();
+        if (automatic && (fitting.FirstOrDefault() ?? held) is { } substitute)
+        {
+            return new PlaybackAdmission(PlaybackGrantStatuses.Ready, substitute, problem.Reason, options, problem.Code);
+        }
+
+        var running = fitting.FirstOrDefault(v => IsRunning(v, capacity));
+        return new PlaybackAdmission(problem.Code, Better(held, running), problem.Reason, options);
     }
 
     // Trần của Room vừa hạ thì mức cũ không còn trong danh sách. Bản gốc thì nơi gọi đã xét.
@@ -73,7 +85,7 @@ public static class PlaybackAdmissionPolicy
     {
         var problem = Problem(offer, capacity);
         return new VariantOption(
-            offer.Variant!.Height, offer.Variant.Label, problem is null, IsRunning(offer, capacity), problem?.Reason);
+            offer.Variant!.Height, offer.Variant.MaxFps, offer.Variant.Label, problem is null, IsRunning(offer, capacity), problem?.Reason);
     }
 
     private static PlaybackRefusal? Problem(PlaybackOffer offer, PlaybackCapacity capacity)

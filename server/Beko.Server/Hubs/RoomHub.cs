@@ -456,7 +456,7 @@ public sealed class RoomHub(
     {
         if (playback.ReportMediaEnded(Context.ConnectionId) is { } ended)
         {
-            await RoomBroadcast.SendMediaEndedAsync(Clients, ended);
+            await RoomBroadcast.SendMediaEndedAsync(Clients, playback, ended);
         }
     }
 
@@ -536,15 +536,17 @@ public sealed class RoomHub(
     }
 
     // Người bấm cũng nhận lệnh qua cùng đường hẹn giờ với mọi người: Host không đi trước.
-    private Task Broadcast(RoomUpdate? update) => RoomBroadcast.SendAsync(Clients, update);
+    private Task Broadcast(RoomUpdate? update) => RoomBroadcast.SendAsync(Clients, playback, update);
 }
 
 public static class RoomBroadcast
 {
     // Lệnh trước, trạng thái đợt chờ sau: client thấy "đã hết chờ" khi lệnh chạy lại đã tới.
-    public static async Task SendAsync(IHubClients<IClientProxy> clients, RoomUpdate? update, CancellationToken ct = default)
+    public static async Task SendAsync(
+        IHubClients<IClientProxy> clients, RoomPlaybackService playback, RoomUpdate? update, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(clients);
+        ArgumentNullException.ThrowIfNull(playback);
         if (update is null)
         {
             return;
@@ -559,11 +561,17 @@ public static class RoomBroadcast
         if (update.Wait is { } wait)
         {
             await group.SendAsync(RoomHubEvents.RoomWaitChanged, wait, ct);
+            // Người vừa rơi về Degrade then Skip biết mình phải tự hạ qua RoomViewer.FallenBack.
+            if (wait.FallenBack.Count > 0)
+            {
+                await SendViewersAsync(clients, playback, update.RoomId, ct);
+            }
         }
     }
 
     public static async Task SendMediaEndedAsync(
         IHubClients<IClientProxy> clients,
+        RoomPlaybackService playback,
         MediaEndedOutcome outcome,
         CancellationToken ct = default)
     {
@@ -573,7 +581,7 @@ public static class RoomBroadcast
         var group = clients.Group(outcome.RoomId);
         await group.SendAsync(RoomHubEvents.PlaybackCommand, outcome.Command, ct);
         await group.SendAsync(RoomHubEvents.MediaEndedChanged, outcome.State, ct);
-        await SendAsync(clients, outcome.WaitUpdate, ct);
+        await SendAsync(clients, playback, outcome.WaitUpdate, ct);
         if (outcome.BreakState is not null)
         {
             await group.SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState, ct);

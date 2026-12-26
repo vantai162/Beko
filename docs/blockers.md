@@ -3,7 +3,7 @@
 Những điều đã làm chậm hoặc chặn việc trong Beko, để dùng khi báo cáo và để người sau không vấp lại. Mỗi mục: thấy gì,
 vì sao, đã làm gì. Khi nào phải ghi và ghi thế nào: mục "Ghi lại blocker" trong [`AGENTS.md`](../AGENTS.md).
 
-Tới nay file mới có blocker của việc phát Media File ([#47](https://github.com/vantai162/Beko/issues/47), PR
+Phần lớn là blocker của việc phát Media File ([#47](https://github.com/vantai162/Beko/issues/47), PR
 [#141](https://github.com/vantai162/Beko/pull/141)–[#143](https://github.com/vantai162/Beko/pull/143) và
 [#147](https://github.com/vantai162/Beko/pull/147)); số đo và thiết kế đầy đủ ở
 [media-delivery](research/media-delivery.md).
@@ -36,6 +36,7 @@ Tới nay file mới có blocker của việc phát Media File ([#47](https://gi
 | Kẹt khi seek lúc media server tắt | Chờ sự kiện `seeked` của đoạn không còn | Dời thẳng tới vị trí Room |
 | Lệnh treo mãi khi đổi cách phát | `play()` và seek trên thẻ `<video>` đã gỡ không bao giờ xong | `onVideo` bỏ cuộc khi thẻ bị thay, rồi nhập lại trên thẻ mới |
 | File có track vào muộn 2 s không phát được | Chrome chờ mãi ở chỗ một track không có dữ liệu | Nhảy qua chỗ trống |
+| Viewer lag 720p60 bị hạ thẳng xuống mức thấp nhất, và không lên lại được | Web gửi `videoMaxFps: 0` (giữ mọi frame), server hiểu là "không mức nào hợp" nên lấy mức cuối | Coi 0 như không giới hạn, có test ([#11](https://github.com/vantai162/Beko/issues/11)). Chỉ lab với file 60 fps mới lộ ra |
 | Seek tới sát mép buffer trễ ~150 ms | Trình nạp ngủ hết nhịp 250 ms | Còn dưới 5 s phía trước thì nạp ngay; p99 cả lúc phát 173 → 60 ms |
 
 | Rớt mạng gần 30 s rồi vào lại, Room không có lệnh mới: hình đứng (Viewer ở giây 62 khi phòng đã tới giây 107) | Vào lại vẫn gọi nạp trước nhưng không có cú seek theo sau, nên trình nạp chờ mãi ở vị trí đó | Không seek thì không nạp trước; ca Chrome `reconnect` canh cả lúc buffer gần cạn và đã cạn |
@@ -60,6 +61,7 @@ Tới nay file mới có blocker của việc phát Media File ([#47](https://gi
 |---|---|---|
 | Frame lệch 1 so với timestamp, lúc có lúc không | `requestVideoFrameCallback` có thể gọi trễ một vsync (suy luận) | Đọc hình và timestamp từ cùng một `VideoFrame` |
 | Video đứng gần hết khi chạy nhiều Chrome trên macOS | Hàng trăm luồng tiếng làm `coreaudiod` kẹt ở ~280% CPU | Chạy headless với `--disable-audio-output` |
+| Mọi lượt đo hạ chất lượng bị loại vì hết CPU | Hai phòng 60 fps song song; Chrome sót lại từ lượt hỏng trước; một lab khác chạy cùng máy | Chạy `--parallel 1`, lab tắt mọi Chrome của mình khi thoát, đợi lab kia xong |
 | Lúc mới phát chỉ đo được một nửa số frame | Script bấm Play khi Viewer còn đang Joining | Chờ hết Joining rồi mới bấm; báo hỏng khi có Viewer đứng hình |
 | Ca sau hỏng theo ca trước | Ca hỏng không chờ nhả Encode Slot và upload | Luôn chờ nhả, kể cả khi hỏng |
 | Bấm nhầm mức chất lượng bên cạnh (nghi vấn) | Danh sách còn xê dịch lúc lấy toạ độ | Chờ vị trí đứng yên và kiểm phần tử dưới điểm bấm |

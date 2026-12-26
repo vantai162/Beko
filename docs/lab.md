@@ -22,7 +22,7 @@ Cần Chrome hoặc Edge (`CHROME=<đường dẫn>` nếu không ở `PATH`), N
 
 Mặc định `lab.sh` tự dựng một media server và một coordinator riêng (file SQLite tạm, admin password ngẫu nhiên, cổng trống,
 `BEKO_MAX_ROOMS=1000` vì mỗi lượt một Room) và Vite dev, rồi dọn khi xong; không đụng `beko.db` hay service đang chạy.
-`--attach` dùng service có sẵn, cần `BASE_URL`, `API_URL`, `BEKO_ADMIN_PASSWORD`, `LAB_MEDIA_PATH` và `LAB_MIXED_MEDIA_PATH` (đường dẫn của hai
+`--attach` dùng service có sẵn, cần `BASE_URL`, `API_URL`, `BEKO_ADMIN_PASSWORD`, `LAB_MEDIA_PATH`, `LAB_MIXED_MEDIA_PATH` và `LAB_LADDER_MEDIA_PATH` (đường dẫn của ba
 file lab trong thư mục media của instance) và đủ chỗ cho số Room sẽ tạo.
 
 | Tuỳ chọn | Mặc định | |
@@ -43,7 +43,7 @@ phục tăng quá ngưỡng `RECOVERY_INCREASE_LIMITS_MS` ([recovery-baseline.md
 số đo có ở lần trước mà lần này không có. Ngưỡng tính cho lần mới có ≥ 4 lượt mỗi ô. `--max-p99-increase-ms N` gác thêm
 p99 Skew lúc ổn định.
 
-Lab canh CPU của máy trong lúc chạy kịch bản: lượt nào có hơn 2 giây CPU rảnh dưới 10% thì bị bỏ và chạy lại sau, vì lúc
+Lab canh CPU của máy trong lúc chạy kịch bản: lượt nào có hơn 1/30 thời lượng (ít nhất 2 giây) CPU rảnh dưới 10% thì bị bỏ và chạy lại sau, vì lúc
 đó số đo nói về máy lab chứ không về Beko. `rejectedRuns` trong `summary.json` ghi số lượt đã bỏ.
 
 ## Kịch bản
@@ -71,6 +71,13 @@ Khi có cặp mới (Server Stream, External URL), thêm vào `COMBINATIONS` tro
 | `reconnect` | Phát 10 s, rồi 3 lần Viewer cuối đóng trang 3 s và vào lại cùng token | Hồi phục sau reconnect |
 | `throttle` | Mạng của Viewer cuối bị bóp 600 kbit/s, trễ 150 ms (dưới bitrate của file) | Lagging, đợt chờ, Skew khi mạng yếu |
 | `slowViewer` | Chrome của Viewer cuối chạy chậm 6 lần (`Emulation.setCPUThrottlingRate`) | Skew và Lagging khi máy yếu |
+
+| `degradeLadder` | `ladder.mp4` (420 s, 720p60, ~5 Mbit/s). Viewer cuối bị bóp 300 kbit/s tới khi bị nhảy, rồi mạng tốt lại tới khi về mức đã chọn; ~5 phút mỗi lượt. Chỉ `direct`, Degrade then Skip và Wait for All | Thứ tự hạ, nhảy, lên lại ([degrade-then-skip](research/degrade-then-skip.md)) |
+| `degradeOff` | Như trên nhưng Viewer cuối tắt "Cho phép tạm hạ khi bị lag". Chỉ `direct`, Degrade then Skip | Chỉ bị nhảy, không bị hạ |
+
+Hai kịch bản `degrade*` tự kiểm timeline (`scripts/lab/degrade.mjs`): độ phân giải trước fps, nhảy chỉ sau mức cuối, lên từng mức, về đúng
+mức đã chọn, và Room không có lệnh nào ngoài Play của Host (Wait for All: không dừng lại nữa sau lần hạ đầu tiên). Sai thì in ra và lab thoát mã 1. Chạy với `--parallel 1`: hai phòng 60 fps
+cùng lúc làm hết CPU máy 11 nhân.
 
 Nhịp (10 s khởi động, 8 s giữa hai lệnh) là lựa chọn của lab, đủ để sau mỗi lệnh còn ≥ 5 s phát ổn định. Mỗi lượt
 một Room mới và Chrome profile mới. Vào Room như người dùng đã nhớ danh tính: token và tên trong `localStorage`, bấm

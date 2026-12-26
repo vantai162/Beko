@@ -1,5 +1,6 @@
 import { Flex, Select, Typography } from "antd";
 import type { VariantOption } from "~/lib/contracts";
+import { stepKey } from "~/lib/playback/degradeSteps";
 import type { PlaybackChoice } from "~/lib/playback/playbackRequest";
 
 type QualitySelectProps = {
@@ -11,7 +12,7 @@ type QualitySelectProps = {
   onRefresh: () => void;
 };
 
-const keyOf = (choice: PlaybackChoice) => (choice.kind === "variant" ? `variant-${choice.height}` : choice.kind);
+const keyOf = (choice: PlaybackChoice) => (choice.kind === "variant" ? `variant-${stepKey(choice)}` : choice.kind);
 
 // Mức không chọn được vẫn hiện, kèm lý do.
 export function QualitySelect({ options, choice, hasAudio, onChoose, onRefresh }: QualitySelectProps) {
@@ -21,7 +22,7 @@ export function QualitySelect({ options, choice, hasAudio, onChoose, onRefresh }
       ? [{ choice, label: "Server mã hoá lại hình", note: choice.reason, disabled: false }]
       : []),
     ...options.map((option) => ({
-      choice: { kind: "variant", height: option.height } as const,
+      choice: { kind: "variant", height: option.height, maxFps: option.maxFps } as const,
       label: option.label,
       note: option.lockedReason ?? (option.running ? "Đang có người trong Room xem mức này." : null),
       disabled: !option.available,

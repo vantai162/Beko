@@ -60,7 +60,7 @@ public sealed partial class RoomPlaybackService
     // đang có thì trả lại ticket cũ. null: Viewer đã rời hoặc Source vừa đổi.
     public OpenedTicket? OpenTicket(
         string connectionId, int sourceSeq, PlaybackFile file, PlaybackOffer wanted, IReadOnlyList<PlaybackOffer> variants,
-        bool mayKeepOriginal = true)
+        bool mayKeepOriginal = true, bool automatic = false)
     {
         lock (_gate)
         {
@@ -72,7 +72,10 @@ public sealed partial class RoomPlaybackService
 
             var capacity = CapacityWithoutLocked(viewer, file);
             var admission = PlaybackAdmissionPolicy.Decide(
-                wanted, variants, capacity.Held is { IsOriginal: true } && !mayKeepOriginal ? capacity with { Held = null } : capacity);
+                wanted,
+                variants,
+                capacity.Held is { IsOriginal: true } && !mayKeepOriginal ? capacity with { Held = null } : capacity,
+                automatic);
             return new OpenedTicket(
                 admission,
                 admission.Granted is { } granted ? IssueTicketLocked(viewer, file with { Tracks = granted.Tracks }, granted) : Drop());

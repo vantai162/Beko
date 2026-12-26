@@ -19,6 +19,7 @@ import {
 } from "../../web/src/lib/skew/lab.ts";
 import { recoveryAfterCommands, recoveryAfterJoins } from "../../web/src/lib/skew/recovery.ts";
 import { frameSamplesByViewer, parseTimeline, worstPairWindows } from "../skew-report.mjs";
+import { degradeLog, degradeProblems } from "./degrade.mjs";
 import { launchViewer, sleep } from "./viewer.mjs";
 
 // Cùng cửa sổ với Skew.SkewWindowMs của coordinator và mục tiêu Skew của #4 (skew-measurement.md).
@@ -53,11 +54,18 @@ const READY_TIMEOUT_MS = 45_000;
 const THROTTLE_KBPS = 600;
 const THROTTLE_LATENCY_MS = 150;
 const CPU_SLOWDOWN = 6;
+// Dưới cả mức thấp nhất của ladder.mp4, để Viewer cuối đi hết các mức rồi bị nhảy.
+const LADDER_THROTTLE_KBPS = 300;
+const LADDER_DOWN_TIMEOUT_MS = 180_000;
+// 3 lần lên, mỗi lần sau ít nhất upgradeStableMs (60 s) ổn định.
+const LADDER_UP_TIMEOUT_MS = 270_000;
 // Máy lab hết CPU (build khác đang chạy, --parallel quá cao) thì mọi Viewer cùng khựng và số đo nói về máy lab chứ không
-// về Beko. Lựa chọn của lab: mẫu 1 s còn dưới 10% CPU rảnh là bão hoà, quá 2 mẫu trong kịch bản thì bỏ lượt và chạy lại.
+// về Beko. Lựa chọn của lab: mẫu 1 s còn dưới 10% CPU rảnh là bão hoà, quá 1/30 số mẫu (ít nhất 2, tức kịch bản ~1 phút)
+// thì bỏ lượt và chạy lại.
 const CPU_SAMPLE_MS = 1_000;
 const SATURATED_IDLE = 0.1;
-const MAX_SATURATED_SAMPLES = 2;
+const MIN_SATURATED_LIMIT = 2;
+const SATURATED_FRACTION = 1 / 30;
 const MAX_REJECTED_PER_RUN = 5;
 
 const SCENARIOS = {
@@ -134,6 +142,43 @@ const SCENARIOS = {
   },
 };
 
+// Degrade then Skip (#11): Viewer cuối nghẽn mạng tới khi bị nhảy, rồi mạng tốt lại tới khi về mức đã chọn.
+SCENARIOS.degradeLadder = {
+  media: "ladder",
+  policies: ["degradeThenSkip", "waitForAll"],
+  playback: ["direct"],
+  async prepare({ last }) {
+    await last.throttleMedia({ kbps: LADDER_THROTTLE_KBPS, latencyMs: THROTTLE_LATENCY_MS });
+  },
+  async act({ host, last }) {
+    await host.click("play");
+    const deadline = Date.now() + LADDER_DOWN_TIMEOUT_MS;
+    while (!(await last.lagNotice())?.includes("bạn được nhảy")) {
+      if (Date.now() > deadline) throw new Error(`chưa hạ hết mức: ${await last.lagNotice()}`);
+      await sleep(250);
+    }
+    await last.unthrottleMedia();
+    await last.waitForLag(false, LADDER_UP_TIMEOUT_MS, "về lại mức đã chọn");
+    await sleep(BETWEEN_COMMANDS_MS);
+  },
+  problems: (rows, policy) => degradeProblems(rows, { ladder: true, mayWait: policy === "waitForAll" }),
+};
+// Như trên nhưng Viewer cuối tắt "Cho phép tạm hạ khi bị lag": chỉ bị nhảy.
+SCENARIOS.degradeOff = {
+  media: "ladder",
+  policies: ["degradeThenSkip"],
+  playback: ["direct"],
+  async prepare({ last }) {
+    if (!(await last.click("allow-degrade"))) throw new Error("không tắt được tạm hạ");
+    await last.throttleMedia({ kbps: LADDER_THROTTLE_KBPS, latencyMs: THROTTLE_LATENCY_MS });
+  },
+  async act({ host, steadyMs }) {
+    await host.click("play");
+    await sleep(steadyMs);
+  },
+  problems: (rows) => degradeProblems(rows, { ladder: false, mayWait: false }),
+};
+
 function env(name) {
   const value = process.env[name];
   if (!value) {
@@ -201,6 +246,7 @@ function watchCpu() {
     return {
       meanIdle: idles.reduce((sum, v) => sum + v, 0) / idles.length,
       saturated: idles.filter((v) => v < SATURATED_IDLE).length,
+      saturatedLimit: Math.max(MIN_SATURATED_LIMIT, Math.floor(idles.length * SATURATED_FRACTION)),
     };
   };
 }
@@ -221,13 +267,24 @@ async function waitReady(host, count) {
 // Một lượt: tạo Room, mở Viewer, chạy kịch bản, tải timeline.
 async function runOnce({ opts, combo, policy, scenarioName, run, timelinePath }) {
   const scenario = SCENARIOS[scenarioName];
-  const created = await createRoom(opts.api, `lab ${scenarioName} ${policy} #${run}`, combo.playback === "mixed" ? opts.mixedMediaPath : opts.mediaPath);
+  const created = await createRoom(opts.api, `lab ${scenarioName} ${policy} #${run}`, scenario.media === "ladder" ? opts.ladderMediaPath : combo.playback === "mixed" ? opts.mixedMediaPath : opts.mediaPath);
   const invite = created.room.inviteCode;
   const viewers = [];
   const mixed = combo.playback === "mixed";
   let endMs = Infinity;
   let cpu;
   let frameChecks = [];
+  const saveTimeline = async () => {
+    const res = await fetch(`${opts.api}/api/rooms/${created.room.roomId}/telemetry`, {
+      headers: { "X-Beko-Admin-Token": created.adminSession.token },
+    });
+    if (!res.ok) {
+      throw new Error(`không tải được timeline (${res.status})`);
+    }
+    const text = await res.text();
+    await writeFile(timelinePath, text);
+    return text;
+  };
   const launch = async (i) => {
     const viewer = await launchViewer({
       chrome: opts.chrome,
@@ -267,6 +324,10 @@ async function runOnce({ opts, combo, policy, scenarioName, run, timelinePath })
     const stopCpu = watchCpu();
     try {
       await scenario.act(ctx);
+    } catch (error) {
+      // Lượt hỏng vẫn để lại timeline để xem vì sao.
+      await saveTimeline().catch(() => undefined);
+      throw error;
     } finally {
       cpu = stopCpu();
     }
@@ -283,14 +344,7 @@ async function runOnce({ opts, combo, policy, scenarioName, run, timelinePath })
   } finally {
     await Promise.all(viewers.filter(Boolean).map((v) => v.close()));
   }
-  const res = await fetch(`${opts.api}/api/rooms/${created.room.roomId}/telemetry`, {
-    headers: { "X-Beko-Admin-Token": created.adminSession.token },
-  });
-  if (!res.ok) {
-    throw new Error(`không tải được timeline (${res.status})`);
-  }
-  const text = await res.text();
-  await writeFile(timelinePath, text);
+  const text = await saveTimeline();
   // Đóng Chrome ở cuối lượt là rời Room (Wait for All còn mở đợt chờ): không thuộc kịch bản. Coordinator chạy cùng máy
   // nên giờ của nó gần như trùng Date.now() ở đây.
   return { rows: parseTimeline(text).filter((r) => r.atServerMs <= endMs), cpu, frameChecks };
@@ -383,6 +437,7 @@ export function pool(key, runs) {
     laggingEvents: runs.reduce((sum, m) => sum + m.lagging, 0),
     waits: runs.reduce((sum, m) => sum + m.waits, 0),
     minSamplesPerViewer: Math.min(...runs.flatMap((m) => m.samplesPerViewer)),
+    ...(runs.some((m) => m.degradeLog) ? { degradeLogs: runs.map((m) => m.degradeLog) } : {}),
     ...(key.playback === "mixed" ? { frameCheck: poolFrameChecks(runs.flatMap((m) => m.frameChecks)) } : {}),
   };
 }
@@ -473,9 +528,20 @@ async function run(argv) {
     await analyzeMedia(opts.api, opts.mixedMediaPath);
   }
   await analyzeMedia(opts.api, opts.mediaPath);
+  if (opts.scenarios.some((name) => SCENARIOS[name].media === "ladder")) {
+    opts.ladderMediaPath = env("LAB_LADDER_MEDIA_PATH");
+    await analyzeMedia(opts.api, opts.ladderMediaPath);
+  }
 
   const groups = opts.combinations.flatMap((combo) =>
-    opts.policies.flatMap((policy) => opts.scenarios.map((scenarioName) => ({ combo, policy, scenarioName, runs: [], rejected: 0 }))),
+    opts.policies.flatMap((policy) =>
+      opts.scenarios
+        .filter((name) => {
+          const { policies = POLICIES, playback } = SCENARIOS[name];
+          return policies.includes(policy) && (!playback || playback.includes(combo.playback ?? "direct"));
+        })
+        .map((scenarioName) => ({ combo, policy, scenarioName, runs: [], rejected: 0 })),
+    ),
   );
   // Mỗi vòng lặp chạy đủ mọi ô rồi mới lặp lại, để tải máy đổi theo thời gian không dồn vào một ô.
   const queue = Array.from({ length: opts.repeat }, (_, i) => groups.map((group) => ({ group, i: i + 1 }))).flat();
@@ -487,7 +553,7 @@ async function run(argv) {
       const t0 = Date.now();
       const { rows, cpu, frameChecks } = await runOnce({ opts, combo, policy, scenarioName, run: i, timelinePath: join(out, "timelines", file) });
       const idle = `CPU rảnh ${Math.round(cpu.meanIdle * 100)}%`;
-      if (cpu.saturated > MAX_SATURATED_SAMPLES) {
+      if (cpu.saturated > cpu.saturatedLimit) {
         group.rejected++;
         console.error(`${combo.playback ?? "direct"} ${policy} ${scenarioName} #${i}: bỏ, ${cpu.saturated} s hết CPU (${idle}); chạy lại sau`);
         if (group.rejected > MAX_REJECTED_PER_RUN * opts.repeat) {
@@ -497,10 +563,19 @@ async function run(argv) {
         continue;
       }
       const m = { ...measure(rows), frameChecks };
+      const problems = SCENARIOS[scenarioName].problems?.(rows, policy);
+      if (problems) {
+        m.degradeLog = degradeLog(rows);
+        console.error(m.degradeLog.map((s) => `  ${s.atS.toFixed(1)} s ${s.what}`).join("\n"));
+        if (problems.length) {
+          console.error(`  SAI: ${problems.join("; ")}`);
+          process.exitCode = 1;
+        }
+      }
       group.runs.push(m);
       console.error(
         `${combo.playback ?? "direct"} ${policy} ${scenarioName} #${i}: p99 ổn định ${ms(distribution(m.steadyAbs).p99)} ms, ` +
-          `${m.steadyAbs.length} cửa sổ, ít nhất ${Math.min(...m.samplesPerViewer)} frame/Viewer, ${m.lagging} Lagging, ${m.waits} đợt chờ, ${idle}, ${((Date.now() - t0) / 1000).toFixed(0)} s`,
+          `${m.steadyAbs.length} cửa sổ, ít nhất ${Math.min(...m.samplesPerViewer)} frame/Viewer, ${m.lagging} Lagging, ${m.waits} đợt chờ, ${idle}, ${cpu.saturated} s hết CPU, ${((Date.now() - t0) / 1000).toFixed(0)} s`,
       );
     }
   };

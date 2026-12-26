@@ -64,8 +64,13 @@ public sealed class WaitForAll
     private sealed class ViewerRecord
     {
         public bool FallenBack { get; set; }
+        public bool InSync { get; set; }
+        public bool Degraded { get; set; }
         public long? StableSinceMs { get; set; }
         public long? LastWaitEndedAtMs { get; set; }
+
+        // "Phát ổn định ở chất lượng đầy đủ" (sync-policy.md mục 7): liên tục In sync và không bị tạm hạ.
+        public void TrackStability(long nowMs) => StableSinceMs = InSync && !Degraded ? StableSinceMs ?? nowMs : null;
     }
 
     private readonly Dictionary<string, ViewerRecord> _records = new(StringComparer.Ordinal);
@@ -81,24 +86,28 @@ public sealed class WaitForAll
 
     public IReadOnlyCollection<string> Waiting => _waiting;
 
+    // Phòng thôi chờ người này, họ theo Degrade then Skip. Chỉ được xoá khi họ lag lại sau khi đã phát ổn định đủ lâu.
+    public bool IsFallenBack(string viewerId) => _records.TryGetValue(viewerId, out var record) && record.FallenBack;
+
+    // degraded: Viewer đang bị tạm hạ khỏi mức họ chọn.
+    public void ReportQuality(string viewerId, bool degraded, long nowMs)
+    {
+        var record = Record(viewerId);
+        record.Degraded = degraded;
+        record.TrackStability(nowMs);
+    }
+
     // roomPlaying: chỉ mở đợt mới khi Room đang phát; lúc phòng đang chờ (đã dừng) thì người lag thêm vào đợt hiện tại.
     public WaitStep Report(string viewerId, string state, long nowMs, long timeoutMs, bool roomPlaying)
     {
         var record = Record(viewerId);
+        record.InSync = state == ViewerStates.InSync;
         if (state == ViewerStates.Lagging)
         {
             return Lagging(viewerId, record, nowMs, timeoutMs, roomPlaying);
         }
 
-        // Chỉ thời gian liên tục ở In sync mới tính là "phát ổn định" (sync-policy.md mục 7).
-        if (state == ViewerStates.InSync)
-        {
-            record.StableSinceMs ??= nowMs;
-        }
-        else
-        {
-            record.StableSinceMs = null;
-        }
+        record.TrackStability(nowMs);
 
         // Correcting chưa xong; In sync thì xong; Away và Joining thì phòng không chờ (sync-policy.md mục 10, 12).
         if (state == ViewerStates.Correcting || !_waiting.Remove(viewerId))
