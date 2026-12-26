@@ -18,6 +18,8 @@ const MAX_SKEW_MS = 250;
 // Lựa chọn của lab: 0,5 s lead của lệnh, 0,3 s hình đã chạy, còn lại là dư địa cho máy lab.
 const SEEK_LIMIT_MS = 5_000;
 const RECOVERY_LIMIT_MS = 15_000;
+// Riêng một đợt chờ của Wait for All đã được phép dài 15 s.
+const STEADY_LIMIT_MS = 30_000;
 
 let media;
 async function startMedia() {
@@ -132,6 +134,21 @@ async function settled(viewer, count) {
   throw new Error("Viewer không hết Joining");
 }
 
+// Mọi Viewer In sync và đang phát liên tục trong 2 s.
+async function steady(viewers) {
+  const startedAt = Date.now();
+  let since = null;
+  let states, videos;
+  while (Date.now() - startedAt < STEADY_LIMIT_MS) {
+    [states, ...videos] = await Promise.all([viewers[0].viewerStates(), ...viewers.map(stateOf)]);
+    const ok = states.every((s) => s === "inSync") && videos.every((v) => !v.paused && v.readyState >= 3);
+    since = ok ? (since ?? Date.now()) : null;
+    if (since !== null && Date.now() - since >= 2_000) return since - startedAt;
+    await sleep(100);
+  }
+  throw new Error(`phòng không ổn định lại: ${JSON.stringify({ states, videos })}`);
+}
+
 async function click(viewer, testId) {
   for (let i = 0; i < 50; i++) {
     if (await viewer.click(testId)) return;
@@ -206,7 +223,8 @@ const seekWhileDown = () =>
     await sleep(5_000);
     await startMedia();
     log("phát lại sau khi seek lúc media server tắt", { ms: await playingFrom(viewers, 400, RECOVERY_LIMIT_MS) });
-    await sleep(3_000);
+    // Wait for All còn có thể dừng phòng chờ từng người vừa bị tính là Lagging trong lúc mất media server.
+    log("phòng ổn định", { ms: await steady(viewers) });
     log("sau khi hồi phục", await measure(viewers));
   });
 
