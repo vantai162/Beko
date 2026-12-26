@@ -6,6 +6,9 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Log mỗi yêu cầu ghi cả đường dẫn, mà đường dẫn phát có playback ticket.
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<InstanceCoordinatorService>();
 builder.Services.AddSingleton<RoomPlaybackService>();
@@ -15,6 +18,7 @@ builder.Services.AddSingleton<TelemetryWriter>();
 builder.Services.AddSingleton<MediaAnalysisRepository>();
 builder.Services.AddSingleton<MediaAnalysisService>();
 builder.Services.AddSingleton<PreEncodeService>();
+builder.Services.AddSingleton<PlaybackAccessService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<TelemetryWriter>());
 builder.Services.AddHostedService<WaitForAllWorker>();
 // beko.db (ADR 0002): /data/beko.db trong container (Dockerfile); chạy ngoài Docker thì nằm cạnh file chạy.

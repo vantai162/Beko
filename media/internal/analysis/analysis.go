@@ -87,6 +87,9 @@ type VideoInfo struct {
 	Hdr        string `json:"hdr"`
 	Interlaced bool   `json:"interlaced"`
 	BitrateBps int64  `json:"bitrateBps"`
+	// Profile và Level như ffprobe trả ("High 10", 41): web dựng chuỗi codecs= thật từ đây.
+	Profile string `json:"profile"`
+	Level   int    `json:"level"`
 }
 
 // AudioInfo mô tả một track âm thanh.
@@ -116,22 +119,25 @@ type Fps struct {
 
 // Result là toàn bộ kết quả Media Analysis của một file.
 type Result struct {
-	DurationMs int64          `json:"durationMs"`
-	FormatName string         `json:"formatName"`
-	Fps        Fps            `json:"fps"`
-	Video      *VideoInfo     `json:"video"`
-	Audio      []AudioInfo    `json:"audio"`
-	Subtitles  []SubtitleInfo `json:"subtitles"`
-	Warnings   []Warning      `json:"warnings"`
+	DurationMs  int64          `json:"durationMs"`
+	StartTimeMs int64          `json:"startTimeMs"`
+	FormatName  string         `json:"formatName"`
+	Fps         Fps            `json:"fps"`
+	Video       *VideoInfo     `json:"video"`
+	Audio       []AudioInfo    `json:"audio"`
+	Subtitles   []SubtitleInfo `json:"subtitles"`
+	Warnings    []Warning      `json:"warnings"`
 }
 
 // Metadata là tầng A: những gì container tự khai.
 type Metadata struct {
 	FormatName string
 	DurationMs int64
-	Video      *VideoInfo
-	Audio      []AudioInfo
-	Subtitles  []SubtitleInfo
+	// StartTimeMs là start_time của container; khác 0 thì không Direct Play được (docs/research/media-delivery.md mục 7).
+	StartTimeMs int64
+	Video       *VideoInfo
+	Audio       []AudioInfo
+	Subtitles   []SubtitleInfo
 	// RFrameRate và AvgFrameRate là chuỗi hữu tỉ như ffprobe trả ("24000/1001"); rỗng nếu không có.
 	RFrameRate   string
 	AvgFrameRate string
@@ -312,8 +318,9 @@ func Decide(in Input) Result {
 	warnings := buildWarnings(meta, in, claimed, measured, trueFps, kind)
 
 	return Result{
-		DurationMs: meta.DurationMs,
-		FormatName: meta.FormatName,
+		DurationMs:  meta.DurationMs,
+		StartTimeMs: meta.StartTimeMs,
+		FormatName:  meta.FormatName,
 		Fps: Fps{
 			TrueFps:        round(trueFps, 3),
 			ClaimedFps:     round(claimed, 3),

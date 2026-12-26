@@ -146,3 +146,17 @@ printf 'frame=   20 fps=0.0 q=-0.0 size=N/A time=00:00:00.67\nframe=  120 fps=0.
 		t.Fatalf("got kind=%s trueFps=%v, want telecine 23.976", verdict.Fps.Kind, verdict.Fps.TrueFps)
 	}
 }
+
+// Web dựng chuỗi codecs= từ profile/level, và coordinator từ chối Direct Play khi mốc thời gian không bắt đầu từ 0 (#47).
+func TestParseMetadataKeepsProfileLevelAndStartTime(t *testing.T) {
+	meta, err := parseMetadata([]byte(`{
+		"streams": [{"codec_type": "video", "codec_name": "h264", "profile": "High 10", "level": 41, "pix_fmt": "yuv420p10le"}],
+		"format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "10.0", "start_time": "0.083333"}
+	}`))
+	if err != nil {
+		t.Fatalf("parseMetadata lỗi: %v", err)
+	}
+	if meta.Video.Profile != "High 10" || meta.Video.Level != 41 || meta.StartTimeMs != 83 {
+		t.Fatalf("thấy profile %q level %d start %d ms", meta.Video.Profile, meta.Video.Level, meta.StartTimeMs)
+	}
+}

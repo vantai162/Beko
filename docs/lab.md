@@ -16,12 +16,13 @@ scripts/lab.sh compare lab-results/<mới>/summary.json      # so với baseline
 scripts/lab.sh compare lab-results/<cũ>/summary.json lab-results/<mới>/summary.json
 ```
 
-Cần Chrome hoặc Edge (`CHROME=<đường dẫn>` nếu không ở `PATH`), Node 22+, .NET 10 SDK, `ffmpeg` (lần đầu, để tạo file
-media test), `npm install` trong `web/`. Không cần media server: Client Playback chỉ cần coordinator.
+Cần Chrome hoặc Edge (`CHROME=<đường dẫn>` nếu không ở `PATH`), Node 22+, .NET 10 SDK, Go 1.27, `ffmpeg` và `ffprobe`,
+`npm install` trong `web/`. Media server chỉ dùng để phân tích file trước khi phát (Media Analysis).
 
-Mặc định `lab.sh` tự dựng một coordinator riêng (file SQLite tạm, admin password ngẫu nhiên, cổng trống,
+Mặc định `lab.sh` tự dựng một media server và một coordinator riêng (file SQLite tạm, admin password ngẫu nhiên, cổng trống,
 `BEKO_MAX_ROOMS=1000` vì mỗi lượt một Room) và Vite dev, rồi dọn khi xong; không đụng `beko.db` hay service đang chạy.
-`--attach` dùng service có sẵn, cần `BASE_URL`, `API_URL`, `BEKO_ADMIN_PASSWORD` và đủ chỗ cho số Room sẽ tạo.
+`--attach` dùng service có sẵn, cần `BASE_URL`, `API_URL`, `BEKO_ADMIN_PASSWORD`, `LAB_MEDIA_PATH` (đường dẫn của file lab
+trong thư mục media của instance) và đủ chỗ cho số Room sẽ tạo.
 
 | Tuỳ chọn | Mặc định | |
 |---|---|---|
@@ -46,9 +47,9 @@ Lab canh CPU của máy trong lúc chạy kịch bản: lượt nào có hơn 2 
 ## Kịch bản
 
 Mọi tổ hợp (Delivery Mode, Source) có trong app chạy với mọi Sync Policy. Hiện chỉ có (Client Playback, Media File):
-mỗi Viewer chọn cùng một file trên máy (`web/lab/media/multi-viewer/source.mp4`, 90 s, 640×360 24 fps H.264 + AAC,
-~900 kbit/s, tạo bằng `ffmpeg` cùng công thức với `playout-lab.sh`). Khi có cặp mới (Server Stream, External URL,
-Media File phát từ server ở #47), thêm vào `COMBINATIONS` trong `scripts/lab/lab.mjs` và cách vào Room tương ứng.
+mọi Viewer Direct Play cùng một file từ server (`web/lab/media/multi-viewer/source.mp4`, 90 s, 640×360 24 fps H.264 + AAC,
+~900 kbit/s, tạo bằng `ffmpeg` cùng công thức với `playout-lab.sh`). Baseline cũ hơn #47 đo với file nằm sẵn trên máy
+từng Viewer. Khi có cặp mới (Server Stream, External URL) hay cách phát mới (Remux, Transcode), thêm vào `COMBINATIONS` trong `scripts/lab/lab.mjs` và cách vào Room tương ứng.
 
 | Kịch bản | Làm gì | Đo |
 |---|---|---|
@@ -57,7 +58,7 @@ Media File phát từ server ở #47), thêm vào `COMBINATIONS` trong `scripts/
 | `pauseResume` | Phát 10 s, rồi 4 lần: Pause 4 s, Play, phát 8 s | Hồi phục sau resume |
 | `lateJoin` | N−3 Viewer phát 10 s, rồi 3 Viewer cuối lần lượt vào (Joining), cách nhau 8 s | Hồi phục của người vào muộn |
 | `reconnect` | Phát 10 s, rồi 3 lần Viewer cuối đóng trang 3 s và vào lại cùng token | Hồi phục sau reconnect |
-| `throttle` | Viewer cuối tải file qua HTTP bị bóp 600 kbit/s, trễ 150 ms (dưới bitrate của file) | Lagging, đợt chờ, Skew khi mạng yếu |
+| `throttle` | Mạng của Viewer cuối bị bóp 600 kbit/s, trễ 150 ms (dưới bitrate của file) | Lagging, đợt chờ, Skew khi mạng yếu |
 | `slowViewer` | Chrome của Viewer cuối chạy chậm 6 lần (`Emulation.setCPUThrottlingRate`) | Skew và Lagging khi máy yếu |
 
 Nhịp (10 s khởi động, 8 s giữa hai lệnh) là lựa chọn của lab, đủ để sau mỗi lệnh còn ≥ 5 s phát ổn định. Mỗi lượt

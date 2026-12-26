@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { tracksFromMediaAnalysis, tracksFromPickedFile } from "~/lib/playback/analysisTracks";
+import { tracksFromMediaAnalysis } from "~/lib/playback/analysisTracks";
 
 describe("tracksFromMediaAnalysis", () => {
   it("maps MediaAnalysis video and audio streams into browser TrackProbes", () => {
@@ -43,10 +43,38 @@ describe("tracksFromMediaAnalysis", () => {
     expect(tracks[2]!.label).toContain("vie");
   });
 
-  it("infers tracks cleanly for locally picked files", () => {
-    const tracks = tracksFromPickedFile({ name: "clip.hevc.mkv" });
-    expect(tracks[0]!.probe.container).toBe("mkv");
-    expect(tracks[0]!.probe.codec).toBe("hvc1.2.4.L120.B0");
-    expect(tracks[1]!.probe.codec).toBe("mp4a.40.2");
+  it.each([
+    ["avi", "phim/a.avi", "other"],
+    ["mpegts", "phim/a.ts", "other"],
+    ["matroska,webm", "phim/a.mkv", "mkv"],
+    ["matroska,webm", "phim/a.webm", "webm"],
+    ["mov,mp4,m4a,3gp,3g2,mj2", "phim/a.mp4", "mp4"],
+  ])("reads %s (%s) as container %s", (formatName, path, container) => {
+    const [video] = tracksFromMediaAnalysis({
+      path,
+      formatName,
+      durationMs: 1_000,
+      fps: {
+        trueFps: 24,
+        claimedFps: 24,
+        kind: "cfr",
+        tier: "pts",
+        fieldOrder: "progressive",
+        framesAnalyzed: 24,
+        telecineFrames: 0,
+      },
+      video: {
+        codec: "h264",
+        width: 1920,
+        height: 1080,
+        pixFmt: "yuv420p",
+        hdr: "sdr",
+        interlaced: false,
+        bitrateBps: 0,
+      },
+      audio: [],
+      warnings: [],
+    });
+    expect(video!.probe.container).toBe(container);
   });
 });

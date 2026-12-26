@@ -44,7 +44,7 @@ async function connect(wsUrl) {
 }
 
 // slot: vị trí cửa sổ khi headed. mode: headless | headed.
-export async function launchViewer({ chrome, mode, slot, base, invite, token, name, mediaFile }) {
+export async function launchViewer({ chrome, mode, slot, base, invite, token, name }) {
   const profile = await mkdtemp(join(tmpdir(), "beko-lab-"));
   const proc = spawn(
     chrome,
@@ -84,6 +84,8 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
   const cdp = await connect(target.webSocketDebuggerUrl);
   await cdp.send("Page.enable");
   await cdp.send("Runtime.enable");
+  // Không chạy `chrome --version`: trên Windows nó mở một cửa sổ Chrome thật.
+  const { product } = await cdp.send("Browser.getVersion");
 
   const evaluate = async (expression) => {
     const res = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
@@ -99,10 +101,11 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
 
   const viewer = {
     name,
+    chromeVersion: product.replace(/^\D+/, ""),
     evaluate,
     send: cdp.send,
-    // Vào Room như một người dùng đã nhớ danh tính: token và tên trong localStorage (web/src/lib/adminAuth.ts), rồi chọn
-    // Media File trên máy. Chờ tới khi đã vào Room và video đã nạp.
+    // Vào Room như một người dùng đã nhớ danh tính: token và tên trong localStorage (web/src/lib/adminAuth.ts). Source đã
+    // chọn lúc tạo Room; chờ tới khi đã vào Room và video từ server đã nạp.
     async enter() {
       await navigate(`${base}/`);
       await evaluate(
@@ -111,13 +114,10 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
       );
       await navigate(`${base}/rooms/${invite}`);
       await waitFor(
-        () => evaluate(`!!document.querySelector('[data-testid="self-identity-badge"]') && !!document.querySelector('input[type=file]')`),
+        () => evaluate(`!!document.querySelector('[data-testid="self-identity-badge"]')`),
         30_000,
         `${name} vào Room`,
       );
-      const { root } = await cdp.send("DOM.getDocument");
-      const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: "input[type=file]" });
-      await cdp.send("DOM.setFileInputFiles", { nodeId, files: [mediaFile] });
       await waitFor(() => evaluate(`(document.querySelector('video')?.readyState ?? 0) >= 2`), 30_000, `${name} nạp video`);
     },
     // Rời Room bằng cách đóng trang (mất kết nối SignalR), rồi vào lại cùng token sau gapMs: reconnect theo sync-policy.md
@@ -127,8 +127,8 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
       await sleep(gapMs);
       await viewer.enter();
     },
-    // Tải Media File qua HTTP từ Vite thay vì file trên máy, để bóp được băng thông và độ trễ bằng CDP.
-    async throttleMedia({ url, kbps, latencyMs }) {
+    // Bóp mạng rồi nạp lại Media File, để phần đã tải lúc mạng còn nhanh không che mất việc nghẽn.
+    async throttleMedia({ kbps, latencyMs }) {
       await cdp.send("Network.enable");
       await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
       await cdp.send("Network.emulateNetworkConditions", {
@@ -137,8 +137,8 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
         downloadThroughput: (kbps * 1000) / 8,
         uploadThroughput: -1,
       });
-      await evaluate(`(() => { const v = document.querySelector('video'); v.src = ${JSON.stringify(url)}; v.load(); return true; })()`);
-      await waitFor(() => evaluate(`(document.querySelector('video')?.readyState ?? 0) >= 2`), 60_000, `${name} nạp video qua HTTP`);
+      await evaluate(`(() => { const v = document.querySelector('video'); v.load(); return true; })()`);
+      await waitFor(() => evaluate(`(document.querySelector('video')?.readyState ?? 0) >= 2`), 60_000, `${name} nạp lại video qua mạng bị bóp`);
     },
     // Máy yếu: Chrome chạy chậm đi rate lần (Emulation.setCPUThrottlingRate).
     slowCpu: (rate) => cdp.send("Emulation.setCPUThrottlingRate", { rate }),

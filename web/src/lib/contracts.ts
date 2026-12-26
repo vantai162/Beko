@@ -41,6 +41,7 @@ export const roomHub = {
   inviteChanged: "InviteChanged",
   setSource: "SetSource",
   sourceChanged: "SourceChanged",
+  openPlayback: "OpenPlayback",
   reportViewerCapabilities: "ReportViewerCapabilities",
   roomCapabilitiesChanged: "RoomCapabilitiesChanged",
   setPlaybackControl: "SetPlaybackControl",
@@ -109,6 +110,9 @@ export type SourceMediaVideo = {
   hdr: string;
   interlaced: boolean;
   bitrateBps: number;
+  // Như ffprobe trả; thiếu ở kết quả Media Analysis lưu từ trước #47.
+  profile?: string | null;
+  level?: number;
 };
 
 export type SourceMediaAudio = {
@@ -130,6 +134,7 @@ export type SourceMediaSummary = {
   video: SourceMediaVideo | null;
   audio: SourceMediaAudio[];
   warnings: SourceMediaWarning[];
+  startTimeMs?: number | null;
 };
 
 export type RoomSourceSpec = {
@@ -154,6 +159,15 @@ export type SourceChange = {
   anchor: Anchor;
   sourceSeq: number;
 };
+
+// Phát Media File từ server (#47): server/Beko.Server/Contracts/PlaybackContracts.cs.
+export type PlaybackMethodKind = "directPlay" | "remux" | "transcodeAudio" | "transcodeVideo";
+
+export type OpenPlaybackRequest = { sourceSeq: number; method: PlaybackMethodKind; audioTrackIndex: number };
+
+export type PlaybackGrant =
+  | { status: "ready"; sourceSeq: number; url: string; method: PlaybackMethodKind }
+  | { status: "unavailable"; sourceSeq: number; code: string; reason: string };
 
 export type ViewerCapabilityReportRequest = {
   sourceSeq: number;

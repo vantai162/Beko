@@ -5,7 +5,11 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace Beko.Server.Hubs;
 
-public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback, MediaAnalysisService? analysis = null) : Hub
+public sealed class RoomHub(
+    TimeProvider clock,
+    RoomPlaybackService playback,
+    PlaybackAccessService access,
+    MediaAnalysisService? analysis = null) : Hub
 {
     public ClockPong ClockPing(double clientSendMs)
     {
@@ -159,6 +163,9 @@ public sealed class RoomHub(TimeProvider clock, RoomPlaybackService playback, Me
             await Clients.Group(roomId).SendAsync(RoomHubEvents.RoomCapabilitiesChanged, outcome.Capabilities);
         }
     }
+
+    // Viewer xin phát Source đang chọn bằng Playback Method mà máy họ cần (#47).
+    public PlaybackGrant OpenPlayback(OpenPlaybackRequest request) => access.Open(Context.ConnectionId, request);
 
     public async Task SetPlaybackControl(string playbackControl)
     {

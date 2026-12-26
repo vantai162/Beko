@@ -658,4 +658,24 @@ public sealed class RoomPlaybackServiceTests
         Assert.Equal(RoomNoticeKinds.ServerDegraded, serverNotice!.Notice.Kind);
         Assert.True(serverNotice.Notice.IsMajor);
     }
+
+    [Fact]
+    public void TicketOutlivesAShortDisconnectButNotLeaving()
+    {
+        var file = new PlaybackFile("/media/a.mp4", "video/mp4", 1, 1);
+        _playback.Join("c1", _inviteCode, "Host", _hostToken);
+        var ticket = _playback.IssueTicket("c1", 1, file)!;
+
+        _playback.Leave("c1");
+        _clock.Advance(TimeSpan.FromMilliseconds(RoomPlaybackService.TicketGraceAfterLeaveMs));
+        Assert.Equal(file, _playback.FindTicket(ticket));
+
+        _playback.Join("c2", _inviteCode, "Host", _hostToken);
+        _clock.Advance(TimeSpan.FromHours(3));
+        Assert.Equal(file, _playback.FindTicket(ticket));
+
+        _playback.Leave("c2");
+        _clock.Advance(TimeSpan.FromMilliseconds(RoomPlaybackService.TicketGraceAfterLeaveMs + 1));
+        Assert.Null(_playback.FindTicket(ticket));
+    }
 }

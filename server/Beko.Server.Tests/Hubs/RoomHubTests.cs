@@ -17,7 +17,7 @@ public sealed class RoomHubTests
         var playback = new RoomPlaybackService(
             new InstanceCoordinatorService(config, clock), new TelemetryService(), clock, NullLogger<RoomPlaybackService>.Instance);
 
-        var pong = new RoomHub(clock, playback).ClockPing(1_764_999_999_900.25);
+        var pong = new RoomHub(clock, playback, null!).ClockPing(1_764_999_999_900.25);
 
         Assert.Equal(new ClockPong(1_764_999_999_900.25, 1_765_000_000_000.4, 1_765_000_000_000.4), pong);
     }

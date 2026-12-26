@@ -13,7 +13,7 @@ export function JoiningNotice({ phase }: JoiningNoticeProps) {
     <Alert
       type={phase === "reconnecting" ? "warning" : "info"}
       showIcon
-      icon={phase === "waitingForFile" ? undefined : <Spin size="small" />}
+      icon={<Spin size="small" />}
       title={getLoadingStageNote(getJoinStageId(phase))}
       data-testid="joining-notice"
     />

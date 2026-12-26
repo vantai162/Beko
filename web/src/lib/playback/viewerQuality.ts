@@ -27,7 +27,8 @@ export type ActiveViewerQualityReport = {
 
 export type ViewerQualityInput = {
   sourceSpec: RoomSourceSpec;
-  hasLocalFile: boolean;
+  // Viewer đã được cấp file để phát từ server.
+  hasPlayback: boolean;
   videoDims: { width: number; height: number } | null;
   trackDecisions: readonly ViewerTrackDecision[];
   isAway: boolean;
@@ -42,7 +43,7 @@ function resolveBaseMediaQuality(input: ViewerQualityInput): {
   reason: VariantChangeReason;
   detail: string | null;
 } {
-  const { sourceSpec, hasLocalFile, videoDims, trackDecisions } = input;
+  const { sourceSpec, hasPlayback, videoDims, trackDecisions } = input;
   if (sourceSpec.source !== "mediaFile") {
     const modeLabel = DELIVERY_MODE_LABELS[sourceSpec.deliveryMode];
     const extra = sourceSpec.deliveryMode === "serverStream" ? " · WebRTC Opus stereo" : "";
@@ -60,6 +61,15 @@ function resolveBaseMediaQuality(input: ViewerQualityInput): {
     ? degradedTrack.methodLabel
     : (videoTrack?.methodLabel ??
       (sourceSpec.deliveryMode === "serverStream" ? "Server Stream · Opus stereo" : "Direct Play"));
+
+  if (!hasPlayback) {
+    return {
+      label: "Chưa phát",
+      hasVideo: false,
+      reason: "auto",
+      detail: degradedTrack?.reason ?? null,
+    };
+  }
 
   const mediaVideo = sourceSpec.media?.video;
   const mediaFps = sourceSpec.media?.fps;
@@ -83,20 +93,11 @@ function resolveBaseMediaQuality(input: ViewerQualityInput): {
     };
   }
 
-  if (hasLocalFile) {
-    return {
-      label: `Đang nạp file (${methodLabel})`,
-      hasVideo: true,
-      reason: degradedTrack ? "degrade" : "auto",
-      detail: degradedTrack?.reason ?? null,
-    };
-  }
-
   return {
-    label: "Chưa chọn file (chờ phát)",
-    hasVideo: false,
-    reason: "auto",
-    detail: null,
+    label: `Đang nạp file (${methodLabel})`,
+    hasVideo: true,
+    reason: degradedTrack ? "degrade" : "auto",
+    detail: degradedTrack?.reason ?? null,
   };
 }
 

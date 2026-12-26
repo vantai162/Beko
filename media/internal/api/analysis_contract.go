@@ -35,6 +35,8 @@ type VideoTrack struct {
 	Hdr        string `json:"hdr"`
 	Interlaced bool   `json:"interlaced"`
 	BitrateBps int64  `json:"bitrateBps"`
+	Profile    string `json:"profile"`
+	Level      int    `json:"level"`
 }
 
 type AudioTrack struct {
@@ -56,14 +58,15 @@ type CostWarning struct {
 
 // AnalyzeResponse là kết quả Media Analysis của một file (GET /v1/analysis cũng trả type này).
 type AnalyzeResponse struct {
-	Path       string          `json:"path"`
-	FormatName string          `json:"formatName"`
-	DurationMs int64           `json:"durationMs"`
-	Fps        FpsVerdict      `json:"fps"`
-	Video      *VideoTrack     `json:"video"`
-	Audio      []AudioTrack    `json:"audio"`
-	Subtitles  []SubtitleTrack `json:"subtitles"`
-	Warnings   []CostWarning   `json:"warnings"`
+	Path        string          `json:"path"`
+	FormatName  string          `json:"formatName"`
+	DurationMs  int64           `json:"durationMs"`
+	StartTimeMs int64           `json:"startTimeMs"`
+	Fps         FpsVerdict      `json:"fps"`
+	Video       *VideoTrack     `json:"video"`
+	Audio       []AudioTrack    `json:"audio"`
+	Subtitles   []SubtitleTrack `json:"subtitles"`
+	Warnings    []CostWarning   `json:"warnings"`
 	// AnalyzedAtMs là lúc phân tích xong; coordinator dùng để biết kết quả còn mới hay không.
 	AnalyzedAtMs int64 `json:"analyzedAtMs"`
 	// Hai đầu vào đổi cách phân tích, để nơi lưu kết quả biết có dùng lại được không.

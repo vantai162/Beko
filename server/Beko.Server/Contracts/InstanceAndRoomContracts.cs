@@ -49,7 +49,8 @@ public sealed record SourceMediaSummary(
     FpsVerdict Fps,
     VideoTrackInfo? Video,
     IReadOnlyList<AudioTrackInfo> Audio,
-    IReadOnlyList<CostWarning> Warnings);
+    IReadOnlyList<CostWarning> Warnings,
+    long? StartTimeMs = null);
 
 // Source và Delivery Mode đang chọn cho Room (overview.md, user-journey.md mục 8).
 public sealed record RoomSourceSpec(

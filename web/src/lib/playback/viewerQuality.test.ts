@@ -39,7 +39,7 @@ describe("viewerQuality", () => {
   it("reports real video specs and method, switching to audioOnly/lowestVariant when Away", () => {
     const active = buildViewerQualityReport({
       sourceSpec: mediaSourceSpec,
-      hasLocalFile: true,
+      hasPlayback: true,
       videoDims: { width: 3840, height: 2160 },
       trackDecisions: [],
       isAway: false,
@@ -51,7 +51,7 @@ describe("viewerQuality", () => {
 
     const awayAudioOnly = buildViewerQualityReport({
       sourceSpec: mediaSourceSpec,
-      hasLocalFile: true,
+      hasPlayback: true,
       videoDims: { width: 3840, height: 2160 },
       trackDecisions: [],
       isAway: true,
@@ -64,7 +64,7 @@ describe("viewerQuality", () => {
 
     const awayServerLowest = buildViewerQualityReport({
       sourceSpec: { ...mediaSourceSpec, deliveryMode: "serverStream" },
-      hasLocalFile: true,
+      hasPlayback: true,
       videoDims: { width: 3840, height: 2160 },
       trackDecisions: [],
       isAway: true,

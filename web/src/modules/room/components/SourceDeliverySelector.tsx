@@ -177,7 +177,7 @@ export function SourceDeliverySelector({
             disabled={disabled}
             value={value.target}
             onChange={(e) => onChange({ ...value, target: e.target.value })}
-            placeholder="Ví dụ: phim/ten-phim.mkv (hoặc để trống và tự chọn file trên máy trong Room)"
+            placeholder="Ví dụ: phim/ten-phim.mkv (file trong thư mục media của server)"
             data-testid="source-target-input"
           />
         </Flex>

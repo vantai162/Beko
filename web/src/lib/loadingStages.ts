@@ -13,7 +13,7 @@ export const WAITING_STAGE_NOTES = {
   "join.connecting": "Đang kết nối tới Room…",
   "join.reconnecting": "Mất kết nối, đang kết nối lại. Video vẫn chạy trên máy bạn.",
   "join.clock": "Đang đồng bộ đồng hồ với Room…",
-  "join.waitingForFile": "Chọn Media File để vào cùng mọi người.",
+  "join.waitingForFile": "Đang chờ Media File từ server…",
   "join.loading": "Đang nạp video tới vị trí của Room…",
   "join.merging": "Sắp vào cùng mọi người…",
   sourceSwitching: "Đang áp dụng Source mới cho cả phòng và đưa phòng qua Joining…",

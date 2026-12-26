@@ -1,24 +1,27 @@
 import { Alert, Button, Card, Flex, Form, Input, Layout, Tag, Typography } from "antd";
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
 import { loadAwayPreferences } from "~/lib/away/awaySettings";
-import { tracksFromMediaAnalysis, tracksFromPickedFile } from "~/lib/playback/analysisTracks";
+import { isPlayedTrack, tracksFromMediaAnalysis } from "~/lib/playback/analysisTracks";
 import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
 import { DELIVERY_MODE_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
 import { InviteLinkCard } from "~/modules/playback/components/InviteLinkCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
+import { MediaFileVideo } from "~/modules/playback/components/MediaFileVideo";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
 import { RoomNoticeBar } from "~/modules/playback/components/RoomNoticeBar";
 import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard";
 import { RoomSourceCard } from "~/modules/playback/components/RoomSourceCard";
 import { RoomViewersCard } from "~/modules/playback/components/RoomViewersCard";
+import { SoundBlockedNotice } from "~/modules/playback/components/SoundBlockedNotice";
 import { ViewerCapabilityCard } from "~/modules/playback/components/ViewerCapabilityCard";
 import { WaitBanner } from "~/modules/playback/components/WaitBanner";
 import {
   useDeviceBaselineProbe,
+  useMediaFilePlayback,
   usePlaybackSync,
   useRoomForecastContext,
   useRoomInviteLookup,
@@ -29,6 +32,7 @@ import { formatQualityCeilingSummary } from "~/lib/roomSettings";
 import { useViewerCapabilities } from "~/modules/player/player.hooks";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
+
 export function RoomPlaybackPage() {
   const { inviteCode: routeInviteCode = "" } = useParams();
   const [joinInviteCode] = useState(routeInviteCode);
@@ -42,26 +46,15 @@ export function RoomPlaybackPage() {
   const inviteLookup = useRoomInviteLookup(joinInviteCode);
   const baselineProbe = useDeviceBaselineProbe();
   const videoRef = useRef<HTMLVideoElement>(null);
-  const [localMedia, setLocalMedia] = useState<{ sourceKey: string; file: File; url: string } | null>(null);
   const [videoMeta, setVideoMeta] = useState<{ sourceKey: string; width: number; height: number } | null>(null);
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
   const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef);
 
   const currentSourceKey = `${sync.sourceSpec.source}:${sync.sourceSpec.target ?? ""}`;
-  const activeLocalMedia = localMedia?.sourceKey === currentSourceKey ? localMedia : null;
   const activeVideoDims = useMemo(
     () => (videoMeta?.sourceKey === currentSourceKey ? { width: videoMeta.width, height: videoMeta.height } : null),
     [currentSourceKey, videoMeta],
   );
-
-  useEffect(() => {
-    const objectUrl = localMedia?.url;
-    return () => {
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
-    };
-  }, [localMedia]);
 
   const selfViewerId = sync.connection.kind === "joined" ? sync.connection.room.viewerId : null;
   const isHost = sync.connection.kind === "joined" && sync.connection.room.isHost;
@@ -69,31 +62,38 @@ export function RoomPlaybackPage() {
   const ceilingKey = formatQualityCeilingSummary(sync.qualityCeiling);
   const forecastCtx = useRoomForecastContext(roomId, isHost, sync.sourceSeq, sync.viewers.length, ceilingKey);
 
-  // Track của Source đang mở (#105): ưu tiên Media Analysis từ server; nếu chưa gắn file từ library thì suy từ file chọn trên máy.
-  const sourceTracks = useMemo(() => {
-    if (sync.sourceSpec.source !== "mediaFile") {
-      return [];
-    }
-    if (sync.sourceSpec.media) {
-      return tracksFromMediaAnalysis(sync.sourceSpec.media);
-    }
-    if (activeLocalMedia) {
-      return tracksFromPickedFile(activeLocalMedia.file);
-    }
-    return [];
-  }, [activeLocalMedia, sync.sourceSpec.media, sync.sourceSpec.source]);
-  // Cần MSE khi đổi track/phụ đề động; ở trang phòng, file được phát qua thẻ video nên mặc định cần MSE.
+  // Track của Source đang mở (#105), từ Media Analysis của server.
+  const sourceTracks = useMemo(
+    () =>
+      sync.sourceSpec.source === "mediaFile" && sync.sourceSpec.media
+        ? tracksFromMediaAnalysis(sync.sourceSpec.media)
+        : [],
+    [sync.sourceSpec.media, sync.sourceSpec.source],
+  );
+  // Dò đúng cách sẽ phát: MP4/WebM phát thẳng bằng <video src>, file phải Remux thì hook tự dò theo MSE.
   const trackCapabilities = useViewerCapabilities(sourceTracks, {
-    needsMse: true,
     serverHasGpu: forecastCtx.overview?.hasGpu ?? false,
   });
+  const playedTracks = useMemo(() => trackCapabilities.tracks.filter(isPlayedTrack), [trackCapabilities.tracks]);
+  const playedMethod = (playedTracks.find((t) => t.degraded) ?? playedTracks[0])?.method.kind ?? "directPlay";
+  const joinedSnapshot = sync.connection.kind === "joined" ? sync.connection.room : null;
+  const isMediaFile = sync.sourceSpec.source === "mediaFile";
+  // Dò xong mới xin phát: track của Source mới chưa có kết quả thì kết quả cũ còn nằm trong state.
+  const probed = !trackCapabilities.pending && trackCapabilities.tracks.length === sourceTracks.length;
+  const playback = useMediaFilePlayback(
+    sync.openPlayback,
+    joinedSnapshot && isMediaFile && sync.sourceSpec.target && probed
+      ? { room: joinedSnapshot, sourceSeq: sync.sourceSeq, method: playedMethod, ceilingKey }
+      : null,
+  );
+  const mediaUrl = playback.grant?.status === "ready" ? playback.grant.url : null;
 
   const lastReportedCapKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (sync.connection.kind !== "joined" || baselineProbe.kind !== "ready" || trackCapabilities.pending) {
       return;
     }
-    const tracks = trackCapabilities.tracks;
+    const tracks = playedTracks;
     const degradedTrack = tracks.find((t) => t.degraded);
     const originalSupported = tracks.length > 0 ? !degradedTrack : true;
     const methodKind = degradedTrack
@@ -106,7 +106,7 @@ export function RoomPlaybackPage() {
       : tracks.length > 0
         ? (tracks[0]?.methodLabel ?? "Direct Play")
         : sync.sourceSpec.source === "mediaFile"
-          ? "Chưa chọn file (dò cơ bản sẵn sàng)"
+          ? "Chưa có Media Analysis (dò cơ bản sẵn sàng)"
           : DELIVERY_MODE_LABELS[sync.sourceSpec.deliveryMode];
     const reason = degradedTrack
       ? degradedTrack.reason
@@ -138,7 +138,7 @@ export function RoomPlaybackPage() {
     sync.sourceSpec.deliveryMode,
     sync.sourceSpec.source,
     trackCapabilities.pending,
-    trackCapabilities.tracks,
+    playedTracks,
   ]);
 
   const lastServerDegradeKeyRef = useRef<string | null>(null);
@@ -151,9 +151,9 @@ export function RoomPlaybackPage() {
     const budgetMessage = budgetDegraded ? (forecastCtx.overview?.budgetDegrade.message ?? null) : null;
     const report = buildViewerQualityReport({
       sourceSpec: sync.sourceSpec,
-      hasLocalFile: activeLocalMedia !== null,
+      hasPlayback: mediaUrl !== null,
       videoDims: activeVideoDims,
-      trackDecisions: trackCapabilities.tracks,
+      trackDecisions: playedTracks,
       isAway: sync.isAway,
       awayFeatureEnabled: awayPrefs.featureEnabled,
       awayMode: awayPrefs.mode,
@@ -171,7 +171,7 @@ export function RoomPlaybackPage() {
       }
     }
   }, [
-    activeLocalMedia,
+    mediaUrl,
     activeVideoDims,
     forecastCtx.overview?.budgetDegrade.degrade,
     forecastCtx.overview?.budgetDegrade.message,
@@ -181,22 +181,11 @@ export function RoomPlaybackPage() {
     sync.sourceSeq,
     sync.sourceSpec,
     trackCapabilities.pending,
-    trackCapabilities.tracks,
+    playedTracks,
   ]);
 
   useRoomNoticeToast(sync.latestNotice, sync.wait, selfViewerId);
   const secondsLeft = useWaitCountdown(sync.wait, sync.serverNowMs);
-
-  const onPickFile = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) {
-      setLocalMedia({
-        sourceKey: currentSourceKey,
-        file,
-        url: URL.createObjectURL(file),
-      });
-    }
-  };
 
   const handleConfirmName = () => {
     const trimmed = draftName.trim();
@@ -346,7 +335,7 @@ export function RoomPlaybackPage() {
           />
         )}
 
-        {sync.joining && <JoiningNotice phase={sync.joining.phase} />}
+        {sync.joining && playback.grant?.status !== "unavailable" && <JoiningNotice phase={sync.joining.phase} />}
 
         <WaitBanner
           wait={sync.wait}
@@ -395,32 +384,39 @@ export function RoomPlaybackPage() {
               <>
                 <Typography.Text type="secondary">
                   {sync.sourceSpec.target
-                    ? `Nguồn đang chọn: ${sync.sourceSpec.target} · Mỗi Viewer chọn cùng file trên máy (phát từ server thuộc #47).`
-                    : "Tạm thời mỗi Viewer tự chọn cùng một file trên máy mình; phát Media File từ server thuộc #47."}
+                    ? `Đang chọn: ${sync.sourceSpec.target}`
+                    : "Chưa có Media File: Host chọn một file trong Library làm Source."}
                 </Typography.Text>
-                <input
-                  key={currentSourceKey}
-                  type="file"
-                  accept="video/*"
-                  onChange={onPickFile}
-                  aria-label="Chọn Media File"
-                />
-                {activeLocalMedia && (
-                  <video
-                    ref={videoRef}
-                    src={activeLocalMedia.url}
-                    preload="auto"
-                    playsInline
-                    style={{ width: "100%", visibility: sync.joining?.hidden ? "hidden" : "visible" }}
-                    onLoadedMetadata={(e) => {
-                      const video = e.currentTarget;
-                      setVideoMeta({
-                        sourceKey: currentSourceKey,
-                        width: video.videoWidth,
-                        height: video.videoHeight,
-                      });
-                    }}
+                {playback.grant?.status === "unavailable" && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    data-testid="playback-unavailable"
+                    title="Máy bạn chưa phát được file này"
+                    description={playback.grant.reason}
+                    action={<Button onClick={playback.retry}>Thử lại</Button>}
+                  />
+                )}
+                {playback.failed && (
+                  <Alert
+                    type="error"
+                    showIcon
+                    data-testid="playback-failed"
+                    title="Không nạp được video từ server"
+                    description="Mạng bị gián đoạn, hoặc trình duyệt không giải mã được file."
+                    action={<Button onClick={playback.retry}>Nạp lại</Button>}
+                  />
+                )}
+                {mediaUrl && sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
+                {mediaUrl && (
+                  <MediaFileVideo
+                    key={`${mediaUrl}#${playback.attempt}`}
+                    videoRef={videoRef}
+                    url={mediaUrl}
+                    hidden={sync.joining?.hidden ?? false}
+                    onDimensions={(width, height) => setVideoMeta({ sourceKey: currentSourceKey, width, height })}
                     onLoadedData={sync.onVideoLoaded}
+                    onError={playback.onError}
                   />
                 )}
               </>

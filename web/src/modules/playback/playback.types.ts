@@ -1,8 +1,11 @@
 import type {
   InviteChange,
+  OpenPlaybackRequest,
   PlaybackCommandKind,
   PlaybackControl,
   PlaybackControlChange,
+  PlaybackGrant,
+  PlaybackMethodKind,
   PlayoutPriority,
   PlayoutPriorityChange,
   QualityCeilingChange,
@@ -51,6 +54,24 @@ export type DeviceBaselineProbeState =
 // hidden: video chưa được hiện (vào lần đầu); vào lại thì video vẫn hiện vì đang chạy theo mốc cũ trên máy.
 export type JoiningStatus = { phase: JoinPhase; hidden: boolean };
 
+// Thứ quyết định Viewer xin phát gì; null khi chưa đủ dữ kiện (chưa vào Room, đang dò khả năng phát).
+export type MediaFileRequest = {
+  room: RoomSnapshot;
+  sourceSeq: number;
+  method: PlaybackMethodKind;
+  ceilingKey: string;
+};
+
+export type MediaFilePlayback = {
+  // null: chưa có trả lời cho Source hiện tại.
+  grant: PlaybackGrant | null;
+  failed: boolean;
+  // Đổi mỗi lần nạp lại để dựng lại thẻ video.
+  attempt: number;
+  onError: () => void;
+  retry: () => void;
+};
+
 export type PlaybackSync = {
   connection: PlaybackConnection;
   joining: JoiningStatus | null;
@@ -92,6 +113,7 @@ export type PlaybackSync = {
   requestBreak: (note?: string) => Promise<void>;
   reportServerDegrade: (detail?: string) => Promise<void>;
   reportViewerCapabilities: (report: ViewerCapabilityReportRequest) => Promise<void>;
+  openPlayback: (request: OpenPlaybackRequest) => Promise<PlaybackGrant>;
   reportVariant: (
     variantId: string,
     reason: VariantChangeReason,
@@ -103,5 +125,8 @@ export type PlaybackSync = {
   changeWaitTimeout: (timeoutMs: number) => Promise<void>;
   rotateInviteLink: () => Promise<string>;
   serverNowMs: () => number;
+  // Trình duyệt chặn tự phát có tiếng: video đang chạy không tiếng tới khi người xem bấm vào trang.
+  soundBlocked: boolean;
+  enableSound: () => void;
   onVideoLoaded: () => void;
 };

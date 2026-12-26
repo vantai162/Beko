@@ -246,6 +246,7 @@ public sealed partial class RoomPlaybackService(
             }
 
             _viewers[connectionId] = new ViewerConnection { RoomId = room.RoomId, Member = member };
+            MarkTicketLocked(_viewers[connectionId], leftAtMs: null);
             state.States[member.ViewerId] = ViewerStates.Joining;
             telemetry.Record(
                 room.RoomId,
@@ -390,6 +391,7 @@ public sealed partial class RoomPlaybackService(
             room.SourceSpec = resolved.Spec;
             rooms.UpdateRoomSource(viewer.RoomId, resolved.Spec);
             room.SourceSeq++;
+            RevokeRoomTicketsLocked(viewer.RoomId);
             room.Capabilities.Clear();
             room.Qualities.Clear();
             room.Anchor = Playhead.Initial(nowMs);
@@ -680,6 +682,7 @@ public sealed partial class RoomPlaybackService(
             }
 
             var nowMs = NowMs();
+            MarkTicketLocked(viewer, nowMs);
             telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.ViewerLeft, new { });
             RoomUpdate? update = null;
             if (_rooms.TryGetValue(viewer.RoomId, out var room))
