@@ -32,7 +32,7 @@ khi mất một lần nhả: Viewer rớt mạng, service restart.
    chỗ của người vắng mặt. Quá hạn thì ticket Transcode hình mất hẳn; ticket khác vẫn sống 2 phút như ADR 0003, chỉ thôi giữ upload.
 6. **File vượt Quality Ceiling thì coordinator tự nâng thành Transcode hình** xuống đúng trần, kèm lý do. Trình duyệt không tự
    quyết việc này được, vì trần là của Host.
-7. **Các mức suy từ Original**: bằng gốc (tối đa 1080p) rồi 720, 480, 360; không upscale. H.264 8-bit. Trần 1080p là
+7. **Các mức suy từ Original**: bằng gốc (tối đa 1080p) rồi 720, 480, 360, cuối cùng là mức thấp nhất với một nửa số frame (chỉ khi còn ≥ 24000/1001 fps); không upscale. H.264 8-bit. Trần 1080p là
    lựa chọn: đó là mức cao nhất đã đo trên CPU (media-delivery mục 9).
 8. **HDR không Transcode hình được**: đổi sang SDR bằng CPU chỉ đạt 0,53–0,57 lần thời gian thực. Khoá kèm lý do, còn "Chỉ âm
    thanh".
@@ -42,6 +42,9 @@ khi mất một lần nhả: Viewer rớt mạng, service restart.
     ít hơn 10 s phim; thời gian ffmpeg mở file và thời gian bị hãm không tính. Web báo Viewer và cả Room. Không có API số liệu riêng.
 11. **Coordinator khởi động thì xoá mọi Room cũ trên media server** (`DELETE /v1/playback`). Room của lần chạy trước không còn ai
     nhận, mà ffmpeg của chúng thì vẫn mã hoá tới hết phim.
+12. **Yêu cầu tự động không bao giờ mở hộp thoại chọn** ([#11](https://github.com/vantai162/Beko/issues/11)). Degrade then Skip xin
+    `automatic`: hết chỗ thì `ready` với mức cao nhất còn cấp được không vượt mức đang xin, không có thì giữ thứ đang phát; `code`
+    và `reason` nói thiếu gì. Viewer không bấm gì nên không được mất hình vì một lần Beko tự thử.
 
 ### Pattern
 
@@ -52,7 +55,7 @@ Tên theo [java-design-patterns](https://github.com/iluwatar/java-design-pattern
 | Throttling | `PlaybackAdmissionPolicy` với số slot và upload của instance | Từ chối ở cửa, trước khi có ffmpeg nào chạy |
 | Flyweight | Track khoá theo mức, dùng chung giữa Viewer trong Room | Một ffmpeg cho nhiều người; không cần đếm tham chiếu |
 
-`PlaybackAdmissionPolicy.Decide` chạy O(v) với v là số mức (≤ 5); tính lại số đang dùng là O(t) với t là số ticket, tối đa một
+`PlaybackAdmissionPolicy.Decide` chạy O(v) với v là số mức (≤ 6); tính lại số đang dùng là O(t) với t là số ticket, tối đa một
 ticket mỗi Viewer.
 
 ## Hệ quả

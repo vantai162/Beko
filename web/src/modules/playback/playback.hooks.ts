@@ -1,6 +1,6 @@
 import { HubConnectionBuilder, type HubConnection } from "@microsoft/signalr";
 import { App } from "antd";
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
 
 import {
   ADMIN_TOKEN_HEADER,
@@ -72,6 +72,9 @@ import {
 } from "~/lib/adminAuth";
 import { playOrMute, restoreSound } from "~/lib/playback/autoplay";
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
+import { loadAllowDegrade, saveAllowDegrade } from "~/lib/playback/degradeSettings";
+import { degradeSteps, isSameStep, type VariantStep } from "~/lib/playback/degradeSteps";
+import { LAG_CAUSE_TEXT } from "~/lib/playback/lagText";
 import { createDirectPlayer, type MediaPlayer, type PlayerFailure, type RoomTarget } from "~/lib/playback/mediaPlayer";
 import { applyChoice, TRANSCODED_VIDEO_MIME, type PlaybackChoice } from "~/lib/playback/playbackRequest";
 import { createMsePlayer } from "~/lib/playback/msePlayer";
@@ -85,6 +88,8 @@ import {
 } from "~/lib/skew/telemetry";
 import { positionAtMs } from "~/lib/sync/anchor";
 import { planCommand, runCommand, type CommandClock, type PlayoutTarget } from "~/lib/sync/commands";
+import { CLIENT_PLAYBACK_DEGRADE } from "~/lib/sync/degrade";
+import { createDegradeController, followsDegradeThenSkip, type LagCause } from "~/lib/sync/degradeController";
 import { createDriftController, driftCorrectionFor, isViewerAway } from "~/lib/sync/driftController";
 import { startDriftTicker } from "~/lib/away/driftTicker";
 import { clockReport, clockSample, nextPingDelayMs, type ClockSample } from "~/lib/clock";
@@ -105,6 +110,7 @@ import { IDLE_BREAK_STATE, breakCountdownSecondsLeft } from "~/lib/sync/breakReq
 import { CLIENT_PLAYBACK_ZONES, ZONE_TICK_MS, type SyncZone } from "~/lib/sync/zones";
 import type {
   ClockStatus,
+  DegradeHandle,
   InviteLookupState,
   JoiningStatus,
   LastCommand,
@@ -260,13 +266,25 @@ const AUTO_CHOICE: PlaybackChoice = { kind: "auto" };
 // Lựa chọn: server quá tải hoặc chưa hỏi được thì hỏi lại chừng này một lần, để vào ngay khi có chỗ mà không cần bấm.
 const OPEN_RETRY_MS = 5_000;
 
+// Beko đang tự đổi mức vì lag. target null: xin lại đúng mức Viewer chọn. Mỗi lần đổi là một object mới, nên cùng target vẫn
+// xin lại. Để riêng, không bao giờ ghi vào lựa chọn của Viewer.
+type LagMove = { sourceSeq: number; from: VariantStep | null; target: VariantStep | null; cause: LagCause };
+
+const stepOf = (grant: { videoHeight: number | null; videoMaxFps: number | null } | null): VariantStep | null =>
+  grant === null || grant.videoHeight === null ? null : { height: grant.videoHeight, maxFps: grant.videoMaxFps ?? 0 };
+
 // Xin phát Media File của Source hiện tại (#47). Vào lại Room, đổi Quality Ceiling hay hỏi lại lúc quá tải đều xin lại;
 // coordinator trả cùng URL cho cùng bản phát nên video đang chạy không phải nạp lại.
 export function useMediaFilePlayback(
   openPlayback: PlaybackSync["openPlayback"],
   request: MediaFileRequest | null,
+  degradeRef: RefObject<DegradeHandle | null>,
 ): MediaFilePlayback {
-  const [grant, setGrant] = useState<PlaybackGrant | null>(null);
+  // move: lần tự đổi mức mà grant này trả lời; khác lagMove trong lúc chờ server.
+  const [answer, setAnswer] = useState<{ grant: PlaybackGrant; move: LagMove | null } | null>(null);
+  const [lagMove, setLagMove] = useState<LagMove | null>(null);
+  const [skip, setSkip] = useState<{ sourceSeq: number | null; cause: LagCause } | null>(null);
+  const [allowDegrade, setAllowDegradeState] = useState(() => loadAllowDegrade());
   const [attempt, setAttempt] = useState(0);
   const [refreshes, setRefreshes] = useState(0);
   const [failed, setFailed] = useState<{ key: string; reason: string | null } | null>(null);
@@ -280,10 +298,14 @@ export function useMediaFilePlayback(
   const ceilingKey = request?.ceilingKey ?? null;
   // Lựa chọn cho Source cũ không áp cho Source mới.
   const choice = chosen.sourceSeq === sourceSeq ? chosen.choice : AUTO_CHOICE;
-  const wanted = request ? applyChoice(request.playback, choice) : null;
+  const move = lagMove?.sourceSeq === sourceSeq ? lagMove : null;
+  const wanted = request
+    ? applyChoice(request.playback, move?.target ? { kind: "variant", ...move.target } : choice)
+    : null;
   const method = wanted?.method ?? null;
   const audioCodec = wanted?.audioCodec ?? "copy";
-  const videoHeight = wanted?.videoHeight ?? null;
+  const videoHeight = wanted?.video?.height ?? null;
+  const videoMaxFps = wanted?.video?.maxFps ?? null;
 
   useEffect(() => {
     if (room === null || sourceSeq === null || method === null || ceilingKey === null) {
@@ -294,25 +316,36 @@ export function useMediaFilePlayback(
     const open = async () => {
       let again = true;
       try {
-        const next = await openPlayback({ sourceSeq, method, audioTrackIndex: 0, audioCodec, videoHeight });
+        const next = await openPlayback({
+          sourceSeq,
+          method,
+          audioTrackIndex: 0,
+          audioCodec,
+          videoHeight,
+          videoMaxFps,
+          automatic: move !== null,
+        });
         if (cancelled) {
           return;
         }
-        setGrant(next);
+        setAnswer({ grant: next, move });
         again = next.status === "slot_exhausted" || next.status === "upload_exhausted";
       } catch (error) {
         if (cancelled) {
           return;
         }
         // Không hỏi được server thì video đang phát vẫn phát tiếp được.
-        setGrant((held) =>
-          held?.sourceSeq === sourceSeq && held.status !== "unavailable"
+        setAnswer((held) =>
+          held?.grant.sourceSeq === sourceSeq && held.grant.status !== "unavailable"
             ? held
             : {
-                status: "unavailable",
-                sourceSeq,
-                code: "open_failed",
-                reason: error instanceof Error ? error.message : String(error),
+                grant: {
+                  status: "unavailable",
+                  sourceSeq,
+                  code: "open_failed",
+                  reason: error instanceof Error ? error.message : String(error),
+                },
+                move: null,
               },
         );
       }
@@ -325,10 +358,22 @@ export function useMediaFilePlayback(
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [attempt, audioCodec, ceilingKey, method, openPlayback, refreshes, room, sourceSeq, videoHeight]);
+  }, [
+    attempt,
+    audioCodec,
+    ceilingKey,
+    method,
+    move,
+    openPlayback,
+    refreshes,
+    room,
+    sourceSeq,
+    videoHeight,
+    videoMaxFps,
+  ]);
 
   // Trả lời cho Source cũ không được dùng cho Source mới.
-  const current = grant?.sourceSeq === sourceSeq ? grant : null;
+  const current = answer?.grant.sourceSeq === sourceSeq ? answer.grant : null;
   const granted = current && current.status !== "unavailable" ? current : null;
   const url = granted?.url ?? null;
   const playKey = url === null ? null : `${url}#${attempt}`;
@@ -351,7 +396,75 @@ export function useMediaFilePlayback(
     return { key: playKey, media };
   }, [audioMime, durationMs, grantedAudio, hasVideo, playKey, segmented, timestampOffsetMs, url, videoMime]);
 
-  const choose = useCallback((next: PlaybackChoice) => setChosen({ sourceSeq, choice: next }), [sourceSeq]);
+  const choose = useCallback(
+    (next: PlaybackChoice) => {
+      setChosen({ sourceSeq, choice: next });
+      setLagMove(null);
+      setSkip(null);
+    },
+    [sourceSeq],
+  );
+
+  // Mức tính theo thứ server cấp, không theo thứ đã xin. Xin về mức đã chọn mà được đúng nó (code null) là hết bị hạ.
+  const playedStep = useMemo(() => stepOf(granted), [granted]);
+  const answered = current ? (answer?.move ?? null) : null;
+  const lagging =
+    answered !== null && granted !== null && (answered.target !== null || granted.code !== null) ? answered : null;
+  const from = lagging ? lagging.from : playedStep;
+  const lowered = lagging !== null && !isSameStep(playedStep, from);
+  const sourceHeight = request?.sourceHeight ?? 0;
+  const audioOnly = granted?.method === "audioOnly";
+  const steps = useMemo(
+    () =>
+      granted?.status === "ready" && !audioOnly ? degradeSteps(from, playedStep, sourceHeight, granted.options) : [],
+    [audioOnly, from, granted, playedStep, sourceHeight],
+  );
+  const level = lowered ? steps.findIndex((s) => isSameStep(s, playedStep)) + 1 : 0;
+  const slow = playKey !== null && slowKey === playKey;
+  const restoreChosen = useCallback(() => setLagMove((held) => held && { ...held, target: null }), []);
+  // Vòng sync gọi mỗi nhịp, nên chỉ xin một lần.
+  const release = useCallback(
+    () => setLagMove((held) => (held && held.target !== null ? { ...held, target: null } : held)),
+    [],
+  );
+  useImperativeHandle(
+    degradeRef,
+    () => ({
+      level,
+      levels: allowDegrade ? steps.length + 1 : 1,
+      allowed: allowDegrade,
+      slow,
+      moveTo: (next, cause) => {
+        if (sourceSeq !== null) {
+          setLagMove({
+            sourceSeq,
+            from,
+            target: next === 0 ? null : (steps[next - 1] ?? null),
+            cause: cause ?? lagging?.cause ?? "device",
+          });
+          setSkip(null);
+        }
+      },
+      release,
+      onSkipped: (cause) => {
+        setSkip({ sourceSeq, cause });
+        // Có thể đã có chỗ cho mức thấp hơn từ lần hỏi trước.
+        setRefreshes((n) => n + 1);
+      },
+    }),
+    [allowDegrade, from, lagging, level, release, slow, sourceSeq, steps],
+  );
+  const setAllowDegrade = useCallback(
+    (allow: boolean) => {
+      saveAllowDegrade(allow);
+      setAllowDegradeState(allow);
+      if (!allow) {
+        restoreChosen();
+      }
+    },
+    [restoreChosen],
+  );
+  const labelOf = (step: VariantStep | null) => granted?.options.find((o) => isSameStep(o, step))?.label ?? null;
   // Bản gốc không giải mã được thì thử Transcode hình đúng một lần; bản đã mã hoá lại mà vẫn lỗi thì dừng và báo.
   // Qua ref: đổi onError là gắn lại player, tức là nạp lại video.
   const canFallBackRef = useRef(false);
@@ -389,8 +502,28 @@ export function useMediaFilePlayback(
       granted && granted.status !== "ready"
         ? { reason: granted.reason ?? "Server quá tải.", options: granted.options }
         : null,
-    slow: playKey !== null && slowKey === playKey,
+    slow,
     onSlow,
+    degraded:
+      lowered && lagging && playedStep
+        ? {
+            label: labelOf(playedStep) ?? `${playedStep.height}p`,
+            fromLabel: labelOf(from),
+            step: playedStep,
+            detail: granted?.code ? (granted.reason ?? LAG_CAUSE_TEXT.server) : LAG_CAUSE_TEXT[lagging.cause],
+          }
+        : null,
+    skipped: skip?.sourceSeq === sourceSeq ? skip.cause : null,
+    restoreChosen,
+    dismissSkipped: () => setSkip(null),
+    allowDegrade,
+    setAllowDegrade,
+    noLowerLevel:
+      granted?.status !== "ready" || steps.length > 0
+        ? null
+        : audioOnly
+          ? "Bạn đang chỉ nghe tiếng nên không còn gì để hạ."
+          : "Server không có mức nào thấp hơn cho file này, nên khi lag bạn được nhảy tới vị trí của phòng.",
     choice,
     choose,
   };
@@ -427,6 +560,7 @@ export function usePlaybackSync(
   enabled: boolean,
   videoRef: RefObject<HTMLVideoElement | null>,
   playerRef: RefObject<MediaPlayer | null>,
+  degradeRef: RefObject<DegradeHandle | null>,
 ): PlaybackSync {
   const [connection, setConnection] = useState<PlaybackConnection>({ kind: "connecting" });
   const [joining, setJoining] = useState<JoiningStatus | null>({ phase: "connecting", hidden: true });
@@ -500,6 +634,13 @@ export function usePlaybackSync(
       CLIENT_PLAYBACK_ZONES,
       commandClock.serverNowMs(),
     );
+    const degrader = createDegradeController(CLIENT_PLAYBACK_DEGRADE);
+    let selfViewerId: string | null = null;
+    const followsDegrade = () =>
+      followsDegradeThenSkip(
+        syncPolicyRef.current,
+        viewersRef.current.some((v) => v.viewerId === selfViewerId && v.fallenBack === true),
+      );
     // Đang seek hay chạy lệnh: frame không phản ánh vị trí Viewer giữ, không đo.
     let busy = false;
     let currentZone: SyncZone = "inSync";
@@ -709,6 +850,7 @@ export function usePlaybackSync(
           seq: room.seq,
         });
       }
+      selfViewerId = room.viewerId;
       sourceSpecRef.current = room.sourceSpec;
       syncPolicyRef.current = room.syncPolicy;
       drift.setConfig(driftCorrectionFor(room.syncPolicy));
@@ -747,7 +889,7 @@ export function usePlaybackSync(
     onVisibilityChangeRef.current = reportVisibility;
 
     // Sửa lệch lớn: seek tới vị trí Room tại lúc seek dự kiến xong (lead học dần, client-playback-sync.md).
-    const correctionSeek = async (video: HTMLVideoElement) => {
+    const correctionSeek = async (video: HTMLVideoElement, detail = "nhảy tới vị trí chung") => {
       busy = true;
       video.playbackRate = 1;
       const anchor = anchorRef.current!;
@@ -755,8 +897,48 @@ export function usePlaybackSync(
       await onVideo(video, videoTarget(video, setSoundBlocked).seekTo(targetMs));
       busy = false;
       drift.restart(true);
-      if (joined && syncPolicyRef.current === "degradeThenSkip") {
-        void hub.invoke(roomHub.reportSkip, "nhảy tới vị trí chung").catch(() => undefined);
+      if (joined && followsDegrade()) {
+        void hub.invoke(roomHub.reportSkip, detail).catch(() => undefined);
+      }
+    };
+    // Degrade then Skip (#11): hạ, lên hay nhảy chỉ đụng tới video của máy này, không bao giờ gửi lệnh cho Room.
+    const runDegrade = (video: HTMLVideoElement, atMs: number, playing: boolean) => {
+      const handle = degradeRef.current;
+      if (!handle || !joined) {
+        return;
+      }
+      if (!followsDegrade()) {
+        degrader.reset();
+        handle.release();
+        return;
+      }
+      const step = degrader.tick({
+        atMs,
+        watching: playing && !video.ended,
+        joining: mergingRef.current,
+        zone: currentZone,
+        starved: video.readyState < VIDEO_HAS_FUTURE_DATA,
+        level: handle.level,
+        levels: handle.levels,
+      });
+      if (step.action === "none") {
+        return;
+      }
+      const cause: LagCause = handle.slow ? "server" : step.starved ? "network" : "device";
+      if (step.action !== "skip") {
+        handle.moveTo(step.level, step.action === "upgrade" ? null : cause);
+        return;
+      }
+      handle.onSkipped(cause);
+      if (!busy) {
+        void correctionSeek(
+          video,
+          !handle.allowed
+            ? "không cho tạm hạ khi lag"
+            : handle.level > 0
+              ? "đã ở mức thấp nhất mà vẫn lag"
+              : "không có mức thấp hơn để tạm hạ",
+        );
       }
     };
     skipToRoomRef.current = () => {
@@ -839,6 +1021,7 @@ export function usePlaybackSync(
           buffered: video.readyState >= VIDEO_HAS_FUTURE_DATA && !video.seeking,
         });
         setZone(currentZone);
+        runDegrade(video, nowMs, anchor.playing && !effectiveAway);
         // Video bị dừng từ ngoài (trình duyệt, extension, phím media) trong khi Room đang phát: seek không làm nó chạy lại,
         // nên nhập vào lại như lúc Joining.
         if (
@@ -912,6 +1095,7 @@ export function usePlaybackSync(
       seqRef.current = change.seq;
       sourceSpecRef.current = change.source;
       lastVariantKeyRef.current = null;
+      degrader.reset();
       if (!stopped) {
         setRoomPlaying(change.anchor.playing);
         setMediaEnded(false);
@@ -1058,7 +1242,7 @@ export function usePlaybackSync(
       document.removeEventListener("visibilitychange", reportVisibility);
       void hub.stop();
     };
-  }, [inviteCode, displayName, enabled, playerRef, videoRef, rejoinSeq]);
+  }, [inviteCode, degradeRef, displayName, enabled, playerRef, videoRef, rejoinSeq]);
 
   useEffect(() => () => stopSamplerRef.current?.(), []);
 

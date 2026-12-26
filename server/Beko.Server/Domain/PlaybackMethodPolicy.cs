@@ -143,7 +143,9 @@ public static class PlaybackMethodPolicy
         }
 
         var variants = Variants(media, ceiling, request);
-        var wanted = variants.FirstOrDefault(v => v.Variant!.Height <= (request.VideoHeight ?? int.MaxValue)) ?? variants[^1];
+        var wanted = variants.FirstOrDefault(v =>
+            v.Variant!.Height <= (request.VideoHeight ?? int.MaxValue) &&
+            (request.VideoMaxFps is null or 0 || (v.Variant.MaxFps > 0 && v.Variant.MaxFps <= request.VideoMaxFps))) ?? variants[^1];
         return new PlaybackDecision(null, PlaybackMethods.TranscodeVideo, wanted, variants, exceeds ? why : null,
             MayKeepOriginal: !exceeds && request.VideoHeight is not null);
     }

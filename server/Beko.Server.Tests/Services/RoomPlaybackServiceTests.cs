@@ -420,6 +420,31 @@ public sealed class RoomPlaybackServiceTests
         Assert.Equal(PlaybackCommandKind.Play, update.Command!.Kind);
         Assert.Equal(WaitEndReasons.Timeout, update.Wait!.EndReason);
         Assert.Equal([guest], update.Wait.FallenBack);
+        Assert.Equal([guest], _playback.Viewers(update.RoomId).Where(v => v.FallenBack).Select(v => v.ViewerId));
+    }
+
+    // Lag, hạ, lên, nhảy hay rớt mạng bao nhiêu lần thì dưới Degrade then Skip cũng không có lệnh nào phát ra cho phòng.
+    [Fact]
+    public void DegradeThenSkipNeverMakesTheRoomWaitWhateverTheViewerGoesThrough()
+    {
+        WatchingTogether();
+        _playback.SetSyncPolicy("c1", SyncPolicies.DegradeThenSkip);
+        var before = _playback.CurrentSource("c1");
+
+        for (var round = 0; round < 5; round++)
+        {
+            foreach (var state in new[] { ViewerStates.Lagging, ViewerStates.Joining, ViewerStates.Correcting, ViewerStates.InSync })
+            {
+                _clock.Advance(TimeSpan.FromSeconds(10));
+                Assert.Null(_playback.ReportViewerEvent("c2", StateChanged(state)).Update);
+                Assert.Empty(_playback.ExpireWaits());
+            }
+
+            _playback.CreateNotice("c2", RoomNoticeKinds.ViewerSkipped, null, isMajor: false);
+        }
+
+        Assert.Null(_playback.Leave("c2")!.Update);
+        Assert.Equal(before, _playback.CurrentSource("c1"));
     }
 
     [Fact]

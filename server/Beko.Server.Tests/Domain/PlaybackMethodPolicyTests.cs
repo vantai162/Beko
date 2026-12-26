@@ -89,12 +89,12 @@ public sealed class PlaybackMethodPolicyTests
 
     [Theory]
     [InlineData(2160, 24, "1080 720 480 360", 0, 8_000)]
-    [InlineData(1080, 60, "1080 720 480 360", 0, 12_000)]
+    [InlineData(1080, 60, "1080 720 480 360 360", 0, 12_000)]
     // Phim 2,4:1 và file nhỏ: không có mức nào cao hơn Original; chiều cao lẻ phải thành chẵn.
     [InlineData(803, 24, "802 720 480 360", 0, 8_000)]
     [InlineData(300, 24, "300", 0, 1_000)]
-    [InlineData(1080, 120, "1080 720 480 360", 60, 12_000)]
-    [InlineData(1080, 60.002, "1080 720 480 360", 0, 12_000)]
+    [InlineData(1080, 120, "1080 720 480 360 360", 60, 12_000)]
+    [InlineData(1080, 60.002, "1080 720 480 360 360", 0, 12_000)]
     public void VariantsComeFromTheOriginalAndNeverExceedIt(int height, double fps, string heights, int maxFps, int topKbps)
     {
         var request = DirectPlay with { Method = PlaybackMethods.TranscodeVideo };
@@ -104,6 +104,37 @@ public sealed class PlaybackMethodPolicyTests
         Assert.Equal(heights, string.Join(' ', decision.Variants!.Select(v => v.Variant!.Height)));
         Assert.Equal((maxFps, topKbps), (decision.Wanted!.Variant!.MaxFps, decision.Wanted.Variant.BitrateKbps));
         Assert.Equal(decision.Variants![0], decision.Wanted);
+    }
+
+    // quality.md mục 17: hết bậc độ phân giải mới hạ fps, và chỉ khi một nửa số frame còn đủ nhịp phim.
+    [Theory]
+    [InlineData(60, 30)]
+    [InlineData(59.94, 30)]
+    [InlineData(50, 25)]
+    [InlineData(47.952, 24)]
+    [InlineData(30, 0)]
+    [InlineData(23.976, 0)]
+    public void HalvingTheFrameRateIsTheLastStepAndSparesFilm(double fps, int expected)
+    {
+        var request = DirectPlay with { Method = PlaybackMethods.TranscodeVideo };
+
+        var variants = Decide(Source(fps: fps), Ceiling, request).Variants!.Select(v => v.Variant!).ToList();
+
+        Assert.Equal((360, expected), (variants[^1].Height, variants[^1].MaxFps));
+        Assert.All(variants.Take(4), v => Assert.Equal(0, v.MaxFps));
+    }
+
+    [Fact]
+    public void ReducedFrameRateIsOnlyGivenWhenAskedFor()
+    {
+        VideoVariant Asked(int height, int? maxFps) => Decide(
+            Source(fps: 60),
+            Ceiling,
+            DirectPlay with { Method = PlaybackMethods.TranscodeVideo, VideoHeight = height, VideoMaxFps = maxFps }).Wanted!.Variant!;
+
+        Assert.Equal((360, 0), (Asked(360, null).Height, Asked(360, null).MaxFps));
+        Assert.Equal((720, 0), (Asked(720, 0).Height, Asked(720, 0).MaxFps));
+        Assert.Equal((360, 30), (Asked(360, 30).Height, Asked(360, 30).MaxFps));
     }
 
     [Fact]

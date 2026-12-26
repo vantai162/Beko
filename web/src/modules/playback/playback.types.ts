@@ -31,7 +31,9 @@ import type {
   WaitTimeoutChange,
 } from "~/lib/contracts";
 import type { MediaPlayer, PlayerFailure, RoomTarget } from "~/lib/playback/mediaPlayer";
+import type { VariantStep } from "~/lib/playback/degradeSteps";
 import type { PlaybackChoice, PlaybackRequest } from "~/lib/playback/playbackRequest";
+import type { LagCause } from "~/lib/sync/degradeController";
 import type { FormattedRoomNotice } from "~/lib/roomNotices";
 import type { JoinPhase } from "~/lib/sync/joining";
 import type { SyncZone } from "~/lib/sync/zones";
@@ -72,7 +74,26 @@ export type MediaFileRequest = {
   sourceSeq: number;
   playback: PlaybackRequest;
   ceilingKey: string;
+  // Chiều cao của bản gốc: mức thấp hơn nó mới là "hạ".
+  sourceHeight: number;
 };
+
+// Vòng sync ra lệnh cho phần phát của chính Viewer này (Degrade then Skip, #11). level 0 là mức Viewer chọn.
+export type DegradeHandle = {
+  level: number;
+  levels: number;
+  allowed: boolean;
+  slow: boolean;
+  // cause null: đang lên lại, giữ lý do của lần hạ.
+  moveTo: (level: number, cause: LagCause | null) => void;
+  // Policy không còn buộc hạ: về mức Viewer chọn.
+  release: () => void;
+  // Hết mức để hạ nên vừa nhảy tới vị trí Room.
+  onSkipped: (cause: LagCause) => void;
+};
+
+// Hình đang bị tạm hạ. fromLabel null: hạ từ bản gốc.
+export type LagDegrade = { label: string; fromLabel: string | null; step: VariantStep; detail: string };
 
 export type MediaFilePlayback = {
   // null: chưa có trả lời cho Source hiện tại.
@@ -90,6 +111,16 @@ export type MediaFilePlayback = {
   // Server mã hoá hình chậm hơn thời gian thực.
   slow: boolean;
   onSlow: (slow: boolean) => void;
+  degraded: LagDegrade | null;
+  // Khác null: vừa bị nhảy vì hết mức để hạ, và vì sao lag.
+  skipped: LagCause | null;
+  // Về lại mức đã chọn ngay, không đợi ổn định.
+  restoreChosen: () => void;
+  dismissSkipped: () => void;
+  allowDegrade: boolean;
+  setAllowDegrade: (allow: boolean) => void;
+  // Khác null: không có mức nào để hạ, và vì sao.
+  noLowerLevel: string | null;
   choice: PlaybackChoice;
   choose: (choice: PlaybackChoice) => void;
 };

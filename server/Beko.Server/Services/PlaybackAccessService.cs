@@ -30,7 +30,9 @@ public sealed class PlaybackAccessService(RoomPlaybackService rooms, MediaAnalys
             return Unavailable(request, "file_not_found", "Không thấy file trong thư mục media của server.");
         }
 
-        if (rooms.OpenTicket(connectionId, request.SourceSeq, file, decision.Wanted!, decision.Variants!, decision.MayKeepOriginal) is not { } opened)
+        if (rooms.OpenTicket(
+                connectionId, request.SourceSeq, file, decision.Wanted!, decision.Variants!, decision.MayKeepOriginal, request.Automatic)
+            is not { } opened)
         {
             return Unavailable(request, "source_changed", "Source vừa đổi.");
         }
@@ -40,8 +42,10 @@ public sealed class PlaybackAccessService(RoomPlaybackService rooms, MediaAnalys
             admission.Status,
             request.SourceSeq,
             Method: admission.Granted?.Method ?? decision.Method,
+            Code: admission.Shortage,
             Reason: admission.Reason ?? decision.Why,
             VideoHeight: admission.Granted?.Variant?.Height,
+            VideoMaxFps: admission.Granted?.Variant?.MaxFps,
             Options: admission.Options);
         if (opened.Ticket is null)
         {

@@ -81,6 +81,28 @@ describe("viewerQuality", () => {
     expect(awayServerLowest.reason).toBe("degrade");
   });
 
+  it("bị tạm hạ vì lag: báo mức đang phát, hạ từ mức đã chọn và vì sao", () => {
+    const input = {
+      sourceSpec: mediaSourceSpec,
+      videoDims: null,
+      trackDecisions: [],
+      isAway: false,
+      awayFeatureEnabled: true,
+      awayMode: "audioOnly",
+    } as const;
+    const lagged = { method: "transcodeVideo", label: "480p", chosen: true, detail: "Mạng chậm." } as const;
+
+    expect(buildViewerQualityReport({ ...input, playing: { ...lagged, laggedFrom: { label: null } } })).toEqual({
+      variantId: "480p · Transcode hình",
+      reason: "degrade",
+      degradedFrom: "2160p HDR10 · 23.976 fps · Direct Play",
+      detail: "Mạng chậm.",
+    });
+    expect(
+      buildViewerQualityReport({ ...input, playing: { ...lagged, laggedFrom: { label: "720p" } } }).degradedFrom,
+    ).toBe("720p · Transcode hình");
+  });
+
   it("formats chip tooltip including status, active quality, degradation source, and reason", () => {
     const viewer: RoomViewer = {
       viewerId: "v-lan",

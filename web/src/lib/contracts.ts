@@ -190,6 +190,10 @@ export type OpenPlaybackRequest = {
   audioCodec: PlaybackAudioCodec;
   // Mức Transcode hình Viewer chọn; null: mức cao nhất server cho phép.
   videoHeight: number | null;
+  // maxFps của mức đó; null: fps cao nhất ở chiều cao ấy.
+  videoMaxFps: number | null;
+  // Degrade then Skip tự xin: hết chỗ thì nhận mức thấp hơn hoặc giữ thứ đang phát, không bị lấy mất hình.
+  automatic: boolean;
 };
 
 // Phát bằng MSE (Remux, Transcode; docs/adr/0003). timestampOffsetMs đưa PTS của file về thời gian media. audioCodec là
@@ -201,9 +205,10 @@ export type PlaybackSegments = {
   audioCodec: PlaybackAudioCodec | null;
 };
 
-// Một mức Transcode hình để chọn. running: có người trong Room đang xem.
+// Một mức Transcode hình để chọn, xếp từ cao xuống thấp. running: có người trong Room đang xem. maxFps 0: giữ mọi frame.
 export type VariantOption = {
   height: number;
+  maxFps: number;
   label: string;
   available: boolean;
   running: boolean;
@@ -220,6 +225,9 @@ export type PlaybackGrant =
       method: PlaybackMethodKind;
       segments: PlaybackSegments | null;
       videoHeight: number | null;
+      videoMaxFps: number | null;
+      // Khác null: yêu cầu automatic không được đúng mức vì server hết chỗ.
+      code: string | null;
       reason: string | null;
       options: VariantOption[];
     }
@@ -454,6 +462,8 @@ export type RoomViewer = {
   state: ViewerState;
   online: boolean;
   quality?: ViewerQuality | null;
+  // Room là Wait for All nhưng thôi chờ người này: họ theo Degrade then Skip (sync-policy.md mục 7).
+  fallenBack?: boolean;
 };
 export type VariantChangeReason = "viewer" | "auto" | "degrade";
 

@@ -84,4 +84,39 @@ public sealed class PlaybackAdmissionPolicyTests
         Assert.Null(admission.Granted);
         Assert.Equal([false, true, true], admission.Options.Select(o => o.Available));
     }
+
+    // Degrade then Skip tự xin (quality.md mục 24): dùng chung mức đang chạy bên dưới, không có thì giữ thứ đang phát.
+    [Fact]
+    public void AutomaticRequestTakesALowerVariantOrKeepsWhatIsPlaying()
+    {
+        var original = new PlaybackOffer(null, 20);
+        PlaybackAdmission Ask(PlaybackCapacity capacity) =>
+            PlaybackAdmissionPolicy.Decide(Ladder[1], Ladder, capacity with { Held = original }, automatic: true);
+
+        var shared = Ask(Capacity(0, 50, 1080, 480));
+        var kept = Ask(Capacity(0, 50, 1080));
+
+        Assert.Equal((PlaybackGrantStatuses.Ready, 480), (shared.Status, shared.Granted!.Variant!.Height));
+        Assert.Equal((PlaybackGrantStatuses.Ready, original), (kept.Status, kept.Granted));
+        Assert.Equal(PlaybackGrantStatuses.SlotExhausted, kept.Shortage);
+    }
+
+    [Fact]
+    public void AutomaticRequestDoesNotKeepAVariantAboveTheNewCeiling()
+    {
+        var admission = PlaybackAdmissionPolicy.Decide(
+            Ladder[1], Ladder.Skip(1).ToArray(), Capacity(0, 50) with { Held = Ladder[0] }, automatic: true);
+
+        Assert.Null(admission.Granted);
+        Assert.Equal(PlaybackGrantStatuses.SlotExhausted, admission.Status);
+    }
+
+    [Fact]
+    public void AutomaticReturnToTheOriginalKeepsTheLowerVariantWhenUploadIsShort()
+    {
+        var admission = PlaybackAdmissionPolicy.Decide(
+            new PlaybackOffer(null, 20), Ladder, Capacity(0, 3) with { Held = Ladder[2] }, automatic: true);
+
+        Assert.Equal((PlaybackGrantStatuses.Ready, Ladder[2]), (admission.Status, admission.Granted));
+    }
 }

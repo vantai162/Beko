@@ -6,6 +6,10 @@ import { join } from "node:path";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Một phòng hỏng thì cả lab dừng; Chrome của phòng chạy song song không được sót lại chiếm CPU của lần đo sau.
+const running = new Set();
+process.on("exit", () => running.forEach((proc) => proc.kill()));
+
 const WINDOW = { width: 480, height: 900 };
 
 async function waitFor(check, timeoutMs, what) {
@@ -86,6 +90,9 @@ const frameCheckScript = (fps) => `{
   }, 200);
 }`;
 
+const LAG_NOTICE_TEXT = `document.querySelector('[data-testid="lag-notice"]')?.innerText ?? null`;
+const LAG_NOTICE = `document.querySelector('[data-testid="lag-notice"]') !== null`;
+
 // slot: vị trí cửa sổ khi headed. mode: headless | headed. frameCheckFps: file có in số thứ tự frame.
 export async function launchViewer({ chrome, mode, slot, base, invite, token, name, forceMethod, frameCheckFps }) {
   const profile = await mkdtemp(join(tmpdir(), "beko-lab-"));
@@ -111,6 +118,8 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
     ],
     { stdio: "ignore" },
   );
+  running.add(proc);
+  proc.once("exit", () => running.delete(proc));
   let port;
   await waitFor(
     async () => (port = (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]),
@@ -190,6 +199,12 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
       await evaluate(`(() => { const v = document.querySelector('video'); if (!v.src.startsWith('blob:')) v.load(); return true; })()`);
       await waitFor(() => evaluate(`(document.querySelector('video')?.readyState ?? 0) >= 2`), 60_000, `${name} nạp lại video qua mạng bị bóp`);
     },
+    unthrottleMedia: () =>
+      cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 }),
+    async waitForLag(present, timeoutMs, what) {
+      await waitFor(async () => (await evaluate(LAG_NOTICE)) === present, timeoutMs, `${name}: ${what}`);
+    },
+    lagNotice: () => evaluate(LAG_NOTICE_TEXT),
     // Máy yếu: Chrome chạy chậm đi rate lần (Emulation.setCPUThrottlingRate).
     slowCpu: (rate) => cdp.send("Emulation.setCPUThrottlingRate", { rate }),
     click: (testId) =>
