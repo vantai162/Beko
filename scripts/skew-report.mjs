@@ -10,6 +10,7 @@ import {
   summarize,
   windowReference,
 } from "../web/src/lib/skew/skew.ts";
+import { summarizeVariantImpact } from "../web/src/lib/skew/variantImpact.ts";
 
 // Cùng giá trị với Skew.MinSamplesPerPairWindow của coordinator (server/Beko.Server/Domain/Skew.cs).
 const MIN_SAMPLES_PER_PAIR_WINDOW = 3;
@@ -98,6 +99,26 @@ export function report(rows, windowLengthsMs) {
   );
   const byViewer = frameSamplesByViewer(rows);
   const serverWindows = rows.filter((r) => r.kind === "skewWindow");
+  const windowsByLength = new Map(
+    windowLengthsMs.map((windowMs) => [
+      windowMs,
+      worstPairWindows(byViewer, windowMs),
+    ]),
+  );
+  const primaryWindowMs = windowLengthsMs[0] ?? 500;
+  const computedPrimary = windowsByLength.get(primaryWindowMs) ?? [];
+  const impactWindows =
+    computedPrimary.length > 0
+      ? computedPrimary
+      : serverWindows.map((r) => ({
+          startMs: r.atServerMs,
+          meanMs: r.payload.worstPair.meanMs,
+        }));
+  const impactWindowMs =
+    computedPrimary.length > 0
+      ? primaryWindowMs
+      : (serverWindows[0]?.payload?.windowMs ?? primaryWindowMs);
+
   return {
     roomId: rows[0]?.roomId ?? null,
     startedAtMs: t0,
@@ -119,11 +140,42 @@ export function report(rows, windowLengthsMs) {
         windowMs,
         {
           worstPairAbsMs: summarize(
-            worstPairWindows(byViewer, windowMs).map((w) => Math.abs(w.meanMs)),
+            (windowsByLength.get(windowMs) ?? []).map((w) =>
+              Math.abs(w.meanMs),
+            ),
           ),
         },
       ]),
     ),
+    // Trả lời quality.md mục 32: tổng hợp tác động của việc tạm hạ chất lượng lên Skew và Lagging so với Free.
+    variantImpact: summarizeVariantImpact({
+      windows: impactWindows,
+      windowMs: impactWindowMs,
+      variantChanges: rows
+        .filter((r) => r.kind === "variantChanged")
+        .map((r) => ({
+          viewerId: r.viewerId,
+          atServerMs: r.atServerMs,
+          variantId: r.payload.variantId,
+          reason: r.payload.reason,
+          degradedFrom: r.payload.degradedFrom ?? null,
+          detail: r.payload.detail ?? null,
+        })),
+      states: rows
+        .filter((r) => r.kind === "stateChanged")
+        .map((r) => ({
+          viewerId: r.viewerId,
+          atServerMs: r.atServerMs,
+          state: r.payload.state,
+        })),
+      syncPolicies: rows
+        .filter((r) => r.kind === "syncPolicy")
+        .map((r) => ({
+          atServerMs: r.atServerMs,
+          policy: r.payload.policy,
+        })),
+      timelineEndMs: rows.length > 0 ? rows[rows.length - 1].atServerMs : 0,
+    }),
     // Thời gian hồi phục sau mỗi seek (sync-policy.md mục 24), gồm 1 s giữ trước khi báo In sync.
     recovery: recoveryAfterCommands(
       rows
@@ -157,7 +209,7 @@ export function report(rows, windowLengthsMs) {
   };
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [file, lengths = "500", csvOut] = process.argv.slice(2);
   if (!file) {
     console.error(
