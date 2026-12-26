@@ -996,6 +996,19 @@ public sealed class RoomPlaybackServiceTests
     }
 
     [Fact]
+    public void AViewerRefusedAnotherLevelKeepsTheirTicketUnlessTheOriginalIsUnusable()
+    {
+        FillAllSlots();
+        _playback.Join("late", _inviteCode, "Lan", null);
+        var original = Open("late", new PlaybackOffer(null, 1)).Ticket;
+
+        Assert.Equal(original, Open("late", Transcode(480)).Ticket);
+
+        var file = new PlaybackFile("/media/a.mkv", "video/mp4", 1, 1);
+        Assert.Null(_playback.OpenTicket("late", 1, file, Transcode(480), [Transcode(480)], mayKeepOriginal: false)!.Ticket);
+    }
+
+    [Fact]
     public void ViewersAtTheSameHeightUseOneSlotAndFullSlotsStillLetThemIn()
     {
         FillAllSlots();
@@ -1046,7 +1059,8 @@ public sealed class RoomPlaybackServiceTests
         _playback.Join("c1", _inviteCode, "Host", _hostToken);
         var before = Open("c1", new PlaybackOffer(null, 1)).Ticket!;
 
-        var refused = Open("c1", new PlaybackOffer(null, 1_000));
+        var refused = _playback.OpenTicket(
+            "c1", 1, new PlaybackFile("/media/a.mkv", "video/mp4", 1, 1), Transcode(1_000_000), [], mayKeepOriginal: false)!;
 
         Assert.Equal(PlaybackGrantStatuses.UploadExhausted, refused.Admission.Status);
         Assert.Null(refused.Ticket);

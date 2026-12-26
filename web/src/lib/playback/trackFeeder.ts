@@ -59,6 +59,9 @@ export type TrackFeeder = {
   stop: () => void;
 };
 
+// currentTime tính bằng giây: 1003 ms đọc lại thành 1002,9999 ms.
+const ROUNDING_MS = 1;
+
 const isQuotaExceeded = (error: unknown) => error instanceof Error && error.name === "QuotaExceededError";
 
 export function createTrackFeeder(options: TrackFeederOptions): TrackFeeder {
@@ -289,7 +292,7 @@ export function createTrackFeeder(options: TrackFeederOptions): TrackFeeder {
     buffered: (positionMs) =>
       target === null && covers(positionMs) && (ended || positionMs + BUFFER_AHEAD_MIN_MS <= covered.toMs),
     wake: () => wake(),
-    gapEndMs: (positionMs) => (positionMs >= covered.fromMs && positionMs < firstMs ? firstMs : null),
+    gapEndMs: (positionMs) => (positionMs >= covered.fromMs && positionMs < firstMs - ROUNDING_MS ? firstMs : null),
     ended: () => ended,
     stop: () => {
       stopped = true;

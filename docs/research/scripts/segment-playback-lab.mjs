@@ -228,6 +228,41 @@ const seekWhileDown = () =>
     log("sau khi hồi phục", await measure(viewers));
   });
 
+// Giữ lại kết nối SignalR của trang và mọi thứ nó gửi.
+const WATCH_HUB = `(() => {
+  window.labSent = [];
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data) {
+    window.labSocket = this;
+    window.labSent.push(String(data));
+    return send.call(this, data);
+  };
+})()`;
+
+// Rớt mạng rồi vào lại khi Room không có lệnh mới: 27 s thì buffer còn chưa tới 5 s, 45 s thì đã cạn. Cả hai đều phải nạp
+// tiếp được và về lại nhịp phòng. Không dùng Wait for All: đợt chờ của nó gỡ kẹt hộ.
+const offlineThenBack = (offlineMs) => () =>
+  withRoom(
+    "dts.mkv",
+    async (viewers, log) => {
+      const binh = viewers[1];
+      await binh.evaluate(WATCH_HUB);
+      await sleep(5_000);
+      const network = { latency: 0, downloadThroughput: -1, uploadThroughput: -1 };
+      await binh.send("Network.enable");
+      await binh.send("Network.emulateNetworkConditions", { offline: true, ...network });
+      await binh.evaluate("window.labSocket.close()");
+      await sleep(offlineMs);
+      await binh.send("Network.emulateNetworkConditions", { offline: false, ...network });
+      log(`rớt mạng ${offlineMs / 1000} s`, { bufferMs: await stateOf(binh).then((s) => Math.round((s.bufferedTo - s.t) * 1000)) });
+      // Lâu hơn phần nạp trước 30 s: kẹt thì tới đây hết buffer.
+      await sleep(45_000);
+      log("phòng ổn định", { ms: await steady(viewers) });
+      log("sau khi vào lại", await measure(viewers));
+    },
+    { room: { syncPolicy: "degradeThenSkip" } },
+  );
+
 const usage = () => fetch(`${API_URL}/api/instance`).then(async (r) => (await r.json()).usage);
 const videoEncoders = () =>
   execFileSync("ps", ["-axo", "ppid=,args="], { encoding: "utf8" })
@@ -408,9 +443,15 @@ const uploadFull = transcodeCase(() =>
       });
       if (!res.ok) throw new Error(`không đặt được upload: ${await res.text()}`);
     };
-    await setUpload((await usage()).usedUploadMbps + 8);
+    await an.evaluate(WATCH_HUB);
     try {
+      await setUpload((await usage()).usedUploadMbps - 1);
       const chi = await join("Chi", { hasVideo: false });
+      await sleep(5_000);
+      // Ngân sách giảm không lấy lại bản đang xem, nên An không được báo là bị hạ.
+      const sent = await an.evaluate("window.labSent.filter((m) => /ReportServerDegrade/i.test(m))");
+      if (sent.length > 0) throw new Error(`vẫn xem bản gốc mà báo bị hạ: ${sent[0]}`);
+      await setUpload((await usage()).usedUploadMbps + 8);
       await untilNotice(chi, (s) => s.overloaded?.includes("upload"), SEEK_LIMIT_MS, "báo hết upload");
       await shoot(chi, "upload-full");
       await click(chi, "overloaded-variant-360");
@@ -468,6 +509,7 @@ const lateTrack = (file) => () =>
     log("seek vào chỗ trống ở đầu", { ms: await playingFrom(viewers, 0.5, RECOVERY_LIMIT_MS) });
   });
 const kill = [[killWhilePlaying], [seekWhileDown]];
+const reconnect = [[offlineThenBack(27_000)], [offlineThenBack(45_000)]];
 const transcode = [
   [sharedTranscode],
   [lowerFps],
@@ -476,8 +518,8 @@ const transcode = [
   [decodeError],
   [audioOnly, hdrLocked, lateTrack("lateaudio.mkv"), lateTrack("latevideo.mkv")],
 ];
-const groups = { formats, transcode, kill, all: [...formats, ...transcode, ...kill] }[process.argv[2]];
-if (!groups) throw new Error(`không có nhóm ca "${process.argv[2]}"; có: formats, transcode, kill, all`);
+const groups = { formats, transcode, reconnect, kill, all: [...formats, ...transcode, ...reconnect, ...kill] }[process.argv[2]];
+if (!groups) throw new Error(`không có nhóm ca "${process.argv[2]}"; có: formats, transcode, reconnect, kill, all`);
 
 let failed = 0;
 await startMedia();

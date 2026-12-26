@@ -38,6 +38,9 @@ Tới nay file mới có blocker của việc phát Media File ([#47](https://gi
 | File có track vào muộn 2 s không phát được | Chrome chờ mãi ở chỗ một track không có dữ liệu | Nhảy qua chỗ trống |
 | Seek tới sát mép buffer trễ ~150 ms | Trình nạp ngủ hết nhịp 250 ms | Còn dưới 5 s phía trước thì nạp ngay; p99 cả lúc phát 173 → 60 ms |
 
+| Rớt mạng gần 30 s rồi vào lại, Room không có lệnh mới: hình đứng (Viewer ở giây 62 khi phòng đã tới giây 107) | Vào lại vẫn gọi nạp trước nhưng không có cú seek theo sau, nên trình nạp chờ mãi ở vị trí đó | Không seek thì không nạp trước; ca Chrome `reconnect` canh cả lúc buffer gần cạn và đã cạn |
+| Track vào muộn ở mốc như 1003 ms có thể làm seek lặp mãi (tái hiện bằng mô phỏng) | `currentTime` tính bằng giây: 1003 ms đọc lại thành 1002,9999 ms, tưởng vẫn ở chỗ trống | Cho dung sai 1 ms |
+
 ## Đồng bộ và Room
 
 | Thấy gì | Vì sao | Cách giải quyết |
@@ -45,6 +48,10 @@ Tới nay file mới có blocker của việc phát Media File ([#47](https://gi
 | Bấm Seek ngay sau Play thì video cả phòng đứng hơn 5 s | Seek thay lệnh Play trước mốc của nó, nhưng tưởng video đang chạy nên không gọi `play()` | `planCommand` xem video có chạy thật không; [#145](https://github.com/vantai162/Beko/pull/145) cũng gọi `play()` sau seek |
 | Late join và reconnect chậm thêm 0,3 s | `pingLoop` chỉ đếm 250 ms sau khi xong mẫu trước, cộng dồn 8 mẫu | Tính nhịp từ lúc bắt đầu mẫu: 3,3 → 2,9 s |
 | Viewer hiện mãi là "Joining" trên máy người khác; lab dừng ở 45 s | Hai lượt gửi danh sách Viewer chồng nhau, bản cũ tới sau bản mới | Gửi xong mà danh sách đã đổi thì gửi lại (`SendViewersAsync`) |
+| Video chạy tiếp khi Room đã Pause | Pause tới lúc một cú seek còn chờ dữ liệu; seek xong thì lệnh cũ vẫn gọi `play()` | Kiểm lệnh còn hiện hành sau khi seek xong |
+| Đang xem bình thường, chọn mức khác lúc server hết chỗ thì mất hình | Chỉ xét bản đang chạy không cao hơn mức xin, bỏ quên bản đang giữ | Giữ bản đang xem, trừ khi vượt trần hoặc máy không giải mã được |
+| Vẫn xem bản gốc mà cả phòng nhận báo "bị hạ" | Suy từ ngân sách upload chung thay vì từ thứ Viewer thật sự được cấp | Chỉ báo theo thứ được cấp |
+| Báo "server mã hoá chậm" ở đầu mỗi bản Transcode | Tính cả ~3,3 s ffmpeg mở file vào tốc độ | Đo từ đoạn đầu tiên |
 | Encode Slot có thể không bao giờ được nhả | Bộ đếm cộng trừ sai ngay khi mất một lần nhả | Tính lại từ playback ticket ([ADR 0004](adr/0004-encode-slots-from-playback-tickets.md)) |
 
 ## Lab và phép đo

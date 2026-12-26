@@ -434,7 +434,10 @@ func (r *Rooms) publishAndThrottle(
 	})
 	throttledAt := r.now()
 	activeMs := (throttledAt.Sub(run.startedAt) - run.throttled).Milliseconds()
-	if slow, ok := run.pace.slow(activeMs, run.producedToMs()-run.startMs); ok {
+	if len(run.segments) == 1 {
+		// Đo từ đoạn đầu tiên: thời gian ffmpeg mở file không phải tốc độ mã hoá.
+		run.pace = paceWindow{activeMs, run.producedToMs() - run.startMs}
+	} else if slow, ok := run.pace.slow(activeMs, run.producedToMs()-run.startMs); ok {
 		run.slow = slow && run.track.TranscodesVideo()
 	}
 	defer func() { run.throttled += r.now().Sub(throttledAt) }()

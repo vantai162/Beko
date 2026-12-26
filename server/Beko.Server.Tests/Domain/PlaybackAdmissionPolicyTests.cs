@@ -45,6 +45,27 @@ public sealed class PlaybackAdmissionPolicyTests
         Assert.Equal(480, PlaybackAdmissionPolicy.Decide(Ladder[1], Ladder, Capacity(0, 50, 1080, 480)).Granted!.Variant!.Height);
     }
 
+    // Xin mức khác không được thì giữ nguyên thứ đang xem (docs/adr/0004 điểm 2), kể cả khi nó cao hơn mức vừa xin.
+    [Fact]
+    public void ARefusedChangeKeepsWhatTheViewerIsWatching()
+    {
+        var original = new PlaybackOffer(null, 20);
+        var audio = new PlaybackOffer(new StreamTracks(null, new MediaPlaybackTrack("audio-0-aac", "audio", "aac", "dts")), 0.6);
+        PlaybackOffer? Granted(PlaybackOffer held, params int[] running) =>
+            PlaybackAdmissionPolicy.Decide(Ladder[1], Ladder, Capacity(0, 50, running) with { Held = held }).Granted;
+
+        Assert.Equal(original, Granted(original, 480));
+        Assert.Equal(Ladder[0], Granted(Ladder[0], 480));
+        Assert.Equal(audio, Granted(audio));
+        Assert.Equal(480, Granted(audio, 480)!.Variant!.Height);
+    }
+
+    // Host vừa hạ trần: mức đang xem không còn trong danh sách thì không được giữ.
+    [Fact]
+    public void AHeldVariantAboveTheNewCeilingIsNotKept() =>
+        Assert.Null(PlaybackAdmissionPolicy.Decide(
+            Ladder[1], Ladder[1..], Capacity(0, 50) with { Held = Ladder[0] }).Granted);
+
     [Fact]
     public void AudioOnlyIsAlwaysAdmitted()
     {

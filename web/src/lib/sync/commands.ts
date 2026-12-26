@@ -108,6 +108,10 @@ export async function runCommand(
     }
     case "seekPlaying":
       await target.seekTo(positionAtMs(plan.anchor, clock.serverNowMs() + seekLeadMs));
+      // Room có thể đã dừng trong lúc chờ đoạn.
+      if (!isCurrent()) {
+        return { superseded: true };
+      }
       if (!target.advancing()) {
         await target.play();
       }

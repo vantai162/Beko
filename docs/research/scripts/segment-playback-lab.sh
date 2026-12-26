@@ -3,11 +3,11 @@
 # trong file > 50 GB, kill -9 media server, hết Encode Slot, hết upload, Chỉ âm thanh, trình duyệt không giải mã được. Hình có số thứ tự frame in sẵn để biết hình đang hiện có đúng vị trí không.
 # Tự dựng coordinator, media server và Vite ở cổng trống, dọn khi xong; nguồn thử ghi vào <outdir>/media (khoảng 1 GB thật).
 # Cần: ffmpeg có libx264, Chrome, Node 22+, .NET 10 SDK, python3, và Go 1.27 hoặc MEDIA_BIN=<media server đã build>.
-# Dùng: docs/research/scripts/segment-playback-lab.sh <outdir> [formats|transcode|kill|all]
+# Dùng: docs/research/scripts/segment-playback-lab.sh <outdir> [formats|transcode|reconnect|kill|all]
 set -euo pipefail
 
 if [[ $# -lt 1 ]]; then
-  echo "dùng: $0 <outdir> [formats|transcode|kill|all]" >&2
+  echo "dùng: $0 <outdir> [formats|transcode|reconnect|kill|all]" >&2
   exit 1
 fi
 outdir=$(mkdir -p "$1/media" && cd "$1" && pwd)

@@ -290,4 +290,25 @@ describe("track feeder", () => {
     expect(feeder.covers(500)).toBe(true);
     expect(state.requests.filter((r) => r.startsWith("at"))).toEqual(["at 0 seq 1"]);
   });
+
+  it("đã nhảy tới chỗ có dữ liệu thì thôi, dù đổi sang giây làm mất phần lẻ", async () => {
+    const { state, feeder } = setup();
+    state.override = {
+      kind: "segment",
+      runId: "r0",
+      index: 0,
+      startMs: 1003,
+      endMs: 2003,
+      keyframe: true,
+      slow: false,
+      data: new ArrayBuffer(1),
+    };
+    state.startOf.set("r0", 1003);
+    feeder.seekTo(0, 1);
+    await settle();
+
+    expect((1003 / 1000) * 1000).toBeLessThan(1003);
+    expect(feeder.gapEndMs((1003 / 1000) * 1000)).toBeNull();
+    expect(feeder.gapEndMs(1001)).toBe(1003);
+  });
 });
