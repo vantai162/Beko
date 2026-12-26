@@ -183,6 +183,7 @@ public static class RoomSourcePolicy
             analysis.Fps,
             analysis.Video,
             analysis.Audio,
-            analysis.Warnings);
+            analysis.Warnings,
+            analysis.StartTimeMs);
     }
 }

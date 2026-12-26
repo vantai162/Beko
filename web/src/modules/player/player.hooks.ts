@@ -19,6 +19,7 @@ import { startDriftTicker, type DriftTickerMode } from "~/lib/away/driftTicker";
 import {
   decidePlaybackMethod,
   isDirectPlay,
+  needsRemux,
   playbackMethodLabel,
   type FileCapability,
   type HdrDecision,
@@ -661,7 +662,7 @@ export function useViewerCapabilities(
     const displayHdr = detectDisplayHdr(source);
     void Promise.all(
       current.map(async (track) => {
-        const decodingType = track.probe.container === "mkv" || needsMse ? "media-source" : "file";
+        const decodingType = needsRemux(track.probe.container) || needsMse ? "media-source" : "file";
         const key = `${decodingType}:${trackKey(track.probe)}`;
         const cached = cacheRef.current.get(key);
         const capability = cached ?? (await probeTrack(track.probe, source, { decodingType }));

@@ -2,6 +2,7 @@
 // Dùng lại đúng thuật toán của app (web/src/lib/skew/skew.ts), nên cần Node chạy được TypeScript
 // (Node 22.6+ với --experimental-strip-types; scripts/skew-report.sh lo việc này).
 import { readFile, writeFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
 
 import { recoveryAfterCommands } from "../web/src/lib/skew/recovery.ts";
 import {
@@ -156,7 +157,7 @@ export function report(rows, windowLengthsMs) {
   };
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [file, lengths = "500", csvOut] = process.argv.slice(2);
   if (!file) {
     console.error(

@@ -63,7 +63,7 @@ public sealed class MediaAnalysisService(
         if (saved is not null)
         {
             var cached = JsonSerializer.Deserialize<MediaAnalysis>(saved.ResultJson, Json);
-            if (cached is not null)
+            if (cached is { StartTimeMs: not null })
             {
                 return new AnalysisOperationResult(
                     StatusCodes.Status200OK,
@@ -105,7 +105,8 @@ public sealed class MediaAnalysisService(
             // media server không có đồng hồ chung với coordinator: đóng dấu lúc nhận bằng đồng hồ coordinator.
             clock.GetUtcNow().ToUnixTimeMilliseconds(),
             info.Length,
-            modifiedAtMs);
+            modifiedAtMs,
+            analyzed.StartTimeMs);
 
         await repository.SaveAsync(
             new MediaAnalysisRow
@@ -198,7 +199,7 @@ public sealed class MediaAnalysisService(
     }
 
     // Chỉ nhận đường dẫn nằm trong thư mục media của instance (chặn ".." và đường dẫn tuyệt đối lạ).
-    private string? ResolveInsideRoot(string path)
+    public string? ResolveInsideRoot(string path)
     {
         var root = Path.GetFullPath(MediaRoot);
         var candidate = Path.IsPathRooted(path) ? Path.GetFullPath(path) : Path.GetFullPath(Path.Combine(root, path));

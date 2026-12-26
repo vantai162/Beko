@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { cpus, platform, release } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import {
@@ -23,7 +24,7 @@ import { launchViewer, sleep } from "./viewer.mjs";
 // Cùng cửa sổ với Skew.SkewWindowMs của coordinator và mục tiêu Skew của #4 (skew-measurement.md).
 const WINDOW_MS = 500;
 const NAMES = ["An", "Bình", "Chi", "Dung", "Em", "Giang", "Hà", "Khoa"];
-// Hiện chỉ (Client Playback, Media File) chạy được trong app; thêm cặp mới thì thêm vào đây và vào docs/lab.md.
+// Hiện chỉ (Client Playback, Media File), Direct Play từ server, chạy được trong app; thêm cặp mới thì thêm vào đây và vào docs/lab.md.
 const COMBINATIONS = [{ deliveryMode: "clientPlayback", source: "mediaFile" }];
 const POLICIES = ["waitForAll", "degradeThenSkip", "free"];
 
@@ -104,8 +105,8 @@ const SCENARIOS = {
   },
   // Viewer cuối tải Media File qua mạng bị bóp.
   throttle: {
-    async prepare({ last, mediaUrl }) {
-      await last.throttleMedia({ url: mediaUrl, kbps: THROTTLE_KBPS, latencyMs: THROTTLE_LATENCY_MS });
+    async prepare({ last }) {
+      await last.throttleMedia({ kbps: THROTTLE_KBPS, latencyMs: THROTTLE_LATENCY_MS });
     },
     async act({ host, steadyMs }) {
       await host.click("play");
@@ -141,7 +142,7 @@ function list(value, allowed, what) {
   return items;
 }
 
-async function createRoom(api, name) {
+async function createRoom(api, name, sourceTarget) {
   const res = await fetch(`${api}/api/rooms`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -150,6 +151,7 @@ async function createRoom(api, name) {
       roomName: name,
       hostDisplayName: NAMES[0],
       rememberAdmin: true,
+      sourceTarget,
     }),
   });
   const body = await res.json();
@@ -157,6 +159,19 @@ async function createRoom(api, name) {
     throw new Error(`không tạo được Room (${res.status}): ${body.code ?? ""} ${body.message ?? ""}`);
   }
   return body;
+}
+
+// Direct Play cần Media Analysis của file (#47). Room ở đây chỉ để lấy phiên admin.
+async function analyzeMedia(api, path) {
+  const { adminSession } = await createRoom(api, "lab chuẩn bị");
+  const res = await fetch(`${api}/api/library/analysis`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "X-Beko-Admin-Token": adminSession.token },
+    body: JSON.stringify({ path }),
+  });
+  if (!res.ok) {
+    throw new Error(`không phân tích được ${path} (${res.status}): ${await res.text()}`);
+  }
 }
 
 function watchCpu() {
@@ -196,7 +211,7 @@ async function waitReady(host, count) {
 // Một lượt: tạo Room, mở Viewer, chạy kịch bản, tải timeline.
 async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
   const scenario = SCENARIOS[scenarioName];
-  const created = await createRoom(opts.api, `lab ${scenarioName} ${policy} #${run}`);
+  const created = await createRoom(opts.api, `lab ${scenarioName} ${policy} #${run}`, opts.mediaPath);
   const invite = created.room.inviteCode;
   const viewers = [];
   let endMs = Infinity;
@@ -210,9 +225,9 @@ async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
       invite,
       token: i === 0 ? created.hostToken : `beko-lab-viewer-${run}-${i}-${Date.now()}`,
       name: NAMES[i % NAMES.length],
-      mediaFile: opts.mediaFile,
     });
     viewers[i] = viewer;
+    opts.chromeVersion = viewer.chromeVersion;
     await viewer.enter();
     return viewer;
   };
@@ -225,7 +240,6 @@ async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
       host,
       last: viewers[opts.viewers - 1],
       steadyMs: opts.steadyS * 1000,
-      mediaUrl: `${opts.base}/${opts.mediaUrlPath}`,
       joinLate: (i) => launch(atStart + i),
     };
     await scenario.prepare?.(ctx);
@@ -402,8 +416,7 @@ async function run(argv) {
     base: env("BASE_URL"),
     api: env("API_URL"),
     chrome: env("CHROME"),
-    mediaFile: resolve(env("LAB_MEDIA_FILE")),
-    mediaUrlPath: env("LAB_MEDIA_URL_PATH"),
+    mediaPath: env("LAB_MEDIA_PATH"),
     scenarios: list(values.scenarios, Object.keys(SCENARIOS), "kịch bản"),
     policies: list(values.policies, POLICIES, "Sync Policy"),
     viewers: Number(values.viewers),
@@ -418,6 +431,7 @@ async function run(argv) {
   const startedAt = new Date().toISOString();
   const out = resolve(values.out ?? join("lab-results", startedAt.replace(/[:.]/g, "-")));
   await mkdir(join(out, "timelines"), { recursive: true });
+  await analyzeMedia(opts.api, opts.mediaPath);
 
   const groups = COMBINATIONS.flatMap((combo) =>
     opts.policies.flatMap((policy) => opts.scenarios.map((scenarioName) => ({ combo, policy, scenarioName, runs: [], rejected: 0 }))),
@@ -456,7 +470,7 @@ async function run(argv) {
     version: 1,
     startedAt,
     commit: git(["rev-parse", "--short", "HEAD"]) + (git(["status", "--porcelain"]) ? "-dirty" : ""),
-    chrome: execFileSync(opts.chrome, ["--version"], { encoding: "utf8" }).trim().replace(/^\D+/, ""),
+    chrome: opts.chromeVersion,
     mode: opts.mode,
     machine: `${platform()} ${release()}, ${cpus().length} CPU`,
     viewers: opts.viewers,
@@ -512,7 +526,7 @@ async function compare(argv) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, ...rest] = process.argv.slice(2);
   const commands = { run, compare };
   if (!commands[command]) {

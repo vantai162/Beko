@@ -1,6 +1,9 @@
 // Đo trên app thật (không phải trang lab): mở 2–3 Chrome vào cùng một Room qua Vite dev, điều khiển bằng CDP, rồi lưu
 // timeline Skew (#20) của Room để phân tích bằng scripts/skew-report.sh.
 //
+// Script của lần đo cũ: cần ô chọn file trên máy, đã bỏ khi phát từ server (#47). Chạy lại thì checkout 7ffe1ba; lab hiện
+// tại là scripts/lab.sh.
+//
 // Kịch bản:
 //   wait  (#10) Host và Bình; Bình tải Media File qua HTTP bị giới hạn THROTTLE_KBPS (mặc định 500, dưới bitrate ~900
 //         kbit/s của bản gốc) nên đứng hình thật; phát RUN_S giây và in mọi lần đổi màn chờ, video, chip trạng thái.

@@ -11,9 +11,11 @@ import {
   type HostChange,
   type InstanceOverview,
   type InviteChange,
+  type OpenPlaybackRequest,
   type PlaybackCommand,
   type PlaybackControl,
   type PlaybackControlChange,
+  type PlaybackGrant,
   type PlayoutPriority,
   type PlayoutPriorityChange,
   type QualityCeilingChange,
@@ -54,6 +56,7 @@ import {
   type FormattedRoomNotice,
 } from "~/lib/roomNotices";
 import { loadRememberedAdminSession, loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
+import { playOrMute, restoreSound } from "~/lib/playback/autoplay";
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
 import { browserCapabilitySource, detectDisplayHdr, probeTrack, trackMime } from "~/lib/playback/probe";
 import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/skew/frameSampler";
@@ -87,6 +90,8 @@ import type {
   InviteLookupState,
   JoiningStatus,
   LastCommand,
+  MediaFilePlayback,
+  MediaFileRequest,
   PlaybackConnection,
   PlaybackSync,
   DeviceBaselineProbeState,
@@ -96,13 +101,15 @@ import type {
 const localNowMs = () => performance.timeOrigin + performance.now();
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function videoTarget(video: HTMLVideoElement): PlayoutTarget {
+function videoTarget(video: HTMLVideoElement, onSoundBlocked: (blocked: boolean) => void): PlayoutTarget {
   return {
-    play: () => video.play(),
+    play: async () => onSoundBlocked((await playOrMute(video)) || video.muted),
     pause: () => video.pause(),
     seekTo: (positionMs) =>
       new Promise<void>((resolve) => {
         video.addEventListener("seeked", () => resolve(), { once: true });
+        // Source bị gỡ giữa cú seek thì "seeked" không bao giờ tới.
+        video.addEventListener("emptied", () => resolve(), { once: true });
         video.currentTime = positionMs / 1000;
       }),
     positionMs: () => video.currentTime * 1000,
@@ -224,6 +231,50 @@ export function useDeviceBaselineProbe(): DeviceBaselineProbeState {
   return baseline;
 }
 
+// Xin phát Media File của Source hiện tại (#47). Vào lại Room hay đổi Quality Ceiling thì xin lại; coordinator trả cùng
+// URL cho cùng file nên video đang chạy không phải nạp lại.
+export function useMediaFilePlayback(
+  openPlayback: PlaybackSync["openPlayback"],
+  request: MediaFileRequest | null,
+): MediaFilePlayback {
+  const [grant, setGrant] = useState<PlaybackGrant | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  const room = request?.room ?? null;
+  const sourceSeq = request?.sourceSeq ?? null;
+  const method = request?.method ?? null;
+  const ceilingKey = request?.ceilingKey ?? null;
+
+  useEffect(() => {
+    if (room === null || sourceSeq === null || method === null || ceilingKey === null) {
+      return undefined;
+    }
+    let cancelled = false;
+    openPlayback({ sourceSeq, method, audioTrackIndex: 0 })
+      .catch((error: unknown): PlaybackGrant => ({
+        status: "unavailable",
+        sourceSeq,
+        code: "open_failed",
+        reason: error instanceof Error ? error.message : String(error),
+      }))
+      .then((next) => {
+        if (!cancelled) {
+          setGrant(next);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt, ceilingKey, method, openPlayback, room, sourceSeq]);
+
+  // Trả lời cho Source cũ không được dùng cho Source mới.
+  const current = grant?.sourceSeq === sourceSeq ? grant : null;
+  const playKey = current?.status === "ready" ? `${current.url}#${attempt}` : null;
+  const onError = useCallback(() => setFailedKey(playKey), [playKey]);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { grant: current, failed: playKey !== null && failedKey === playKey, attempt, onError, retry };
+}
+
 // Lệnh play/pause/seek hẹn giờ theo đồng hồ server (#8), Skew telemetry (#20), Joining (#13) và Drift Correction với ba
 // vùng In sync / Correcting / Lagging (#9): mỗi frame đo lệch so với Room rồi nhích rate hoặc seek; vùng tính trên ticker
 // của Worker (tab ẩn vẫn chạy), báo lên coordinator khi đổi, cả phòng thấy qua RoomViewers.
@@ -238,6 +289,7 @@ export function usePlaybackSync(
   const [clock, setClock] = useState<ClockStatus | null>(null);
   const [lastCommand, setLastCommand] = useState<LastCommand | null>(null);
   const [zone, setZone] = useState<SyncZone>("inSync");
+  const [soundBlocked, setSoundBlocked] = useState(false);
   const [awayState, setAwayState] = useState<boolean>(() => (typeof document !== "undefined" ? isAway() : false));
   const [viewers, setViewers] = useState<RoomViewer[]>([]);
   const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>(DEFAULT_SYNC_POLICY);
@@ -379,8 +431,7 @@ export function usePlaybackSync(
         return;
       }
       if (seqBefore !== seqRef.current) {
-        // play() bị trình duyệt từ chối (autoplay) thì vẫn hiện video; Drift Correction đưa về khi họ bấm vào trang.
-        await runJoin(videoTarget(video), commandClock, {
+        await runJoin(videoTarget(video, setSoundBlocked), commandClock, {
           room: () => ({ anchor: anchorRef.current!, seq: seqRef.current }),
           videoPlaying: () => !video.paused,
           seekLeadMs: JOIN_SEEK_LEAD_MS,
@@ -443,7 +494,7 @@ export function usePlaybackSync(
       video.playbackRate = 1;
       const outcome = await runCommand(
         plan,
-        videoTarget(video),
+        videoTarget(video, setSoundBlocked),
         commandClock,
         leadMs,
         () => seqRef.current === command.seq,
@@ -453,7 +504,7 @@ export function usePlaybackSync(
           busy = false;
         });
       drift.restart(command.anchor.playing);
-      // null: play() bị trình duyệt từ chối (autoplay); Drift Correction đưa Viewer về khi họ bấm vào trang.
+      // null: play() bị ngắt giữa chừng (lệnh mới, Source bị gỡ).
       if (outcome && !("superseded" in outcome)) {
         setLastCommand({
           kind: command.kind,
@@ -511,7 +562,7 @@ export function usePlaybackSync(
       busy = true;
       video.playbackRate = 1;
       const anchor = anchorRef.current!;
-      await videoTarget(video)
+      await videoTarget(video, setSoundBlocked)
         .seekTo(positionAtMs(anchor, commandClock.serverNowMs() + drift.seekLeadMs()))
         .finally(() => {
           busy = false;
@@ -581,6 +632,20 @@ export function usePlaybackSync(
           buffered: video.readyState >= VIDEO_HAS_FUTURE_DATA && !video.seeking,
         });
         setZone(currentZone);
+        // Video bị dừng từ ngoài (trình duyệt, extension, phím media) trong khi Room đang phát: seek không làm nó chạy lại,
+        // nên nhập vào lại như lúc Joining.
+        if (
+          currentZone === "lagging" &&
+          syncPolicyRef.current !== "free" &&
+          activePlayback &&
+          !away &&
+          anchor.playing &&
+          video.paused &&
+          !video.ended
+        ) {
+          void requestMerge(false);
+          return;
+        }
         if (!mergingRef.current) {
           reportState(settledState());
         }
@@ -752,6 +817,29 @@ export function usePlaybackSync(
 
   useEffect(() => () => stopSamplerRef.current?.(), []);
 
+  const enableSound = useCallback(() => {
+    // Phím Win, Shift, Esc... cũng bắn keydown nhưng trình duyệt không tính là thao tác.
+    if (!videoRef.current || !navigator.userActivation.hasBeenActive) {
+      return;
+    }
+    restoreSound(videoRef.current)
+      .then(setSoundBlocked)
+      .catch(() => undefined);
+  }, [videoRef]);
+
+  // Bấm hay gõ phím ở đâu trên trang cũng là thao tác mà trình duyệt đòi.
+  useEffect(() => {
+    if (!soundBlocked) {
+      return undefined;
+    }
+    document.addEventListener("click", enableSound);
+    document.addEventListener("keydown", enableSound);
+    return () => {
+      document.removeEventListener("click", enableSound);
+      document.removeEventListener("keydown", enableSound);
+    };
+  }, [enableSound, soundBlocked]);
+
   const play = useCallback(() => {
     void hubRef.current?.invoke(roomHub.play).catch(() => undefined);
   }, []);
@@ -799,6 +887,12 @@ export function usePlaybackSync(
       hubRef.current?.invoke(roomHub.reportViewerCapabilities, report) ?? Promise.resolve(),
     [],
   );
+  const openPlayback = useCallback((request: OpenPlaybackRequest) => {
+    if (!hubRef.current) {
+      return Promise.reject(new Error("Chưa kết nối tới Room."));
+    }
+    return hubRef.current.invoke<PlaybackGrant>(roomHub.openPlayback, request);
+  }, []);
   const reportVariant = useCallback(
     (
       variantId: string,
@@ -902,6 +996,9 @@ export function usePlaybackSync(
     requestBreak,
     reportServerDegrade,
     reportViewerCapabilities,
+    openPlayback,
+    soundBlocked,
+    enableSound,
     reportVariant,
     forceRun,
     withdrawFromWait,

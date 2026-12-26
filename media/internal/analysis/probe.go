@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -43,6 +44,8 @@ type ffprobeOutput struct {
 		Width        int    `json:"width"`
 		Height       int    `json:"height"`
 		PixFmt       string `json:"pix_fmt"`
+		Profile      string `json:"profile"`
+		Level        int    `json:"level"`
 		RFrameRate   string `json:"r_frame_rate"`
 		AvgFrameRate string `json:"avg_frame_rate"`
 		FieldOrder   string `json:"field_order"`
@@ -56,6 +59,7 @@ type ffprobeOutput struct {
 	Format struct {
 		FormatName string `json:"format_name"`
 		Duration   string `json:"duration"`
+		StartTime  string `json:"start_time"`
 	} `json:"format"`
 }
 
@@ -63,7 +67,7 @@ type ffprobeOutput struct {
 func ReadMetadata(ctx context.Context, tools Tools, path string) (Metadata, error) {
 	cmd := exec.CommandContext(ctx, tools.FFprobe,
 		"-v", "error",
-		"-show_entries", "stream=codec_type,codec_name,width,height,pix_fmt,r_frame_rate,avg_frame_rate,field_order,channels,bit_rate,color_transfer:stream_tags=language:format=format_name,duration",
+		"-show_entries", "stream=codec_type,codec_name,profile,level,width,height,pix_fmt,r_frame_rate,avg_frame_rate,field_order,channels,bit_rate,color_transfer:stream_tags=language:format=format_name,duration,start_time",
 		"-of", "json", path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -71,6 +75,10 @@ func ReadMetadata(ctx context.Context, tools Tools, path string) (Metadata, erro
 	if err != nil {
 		return Metadata{}, fmt.Errorf("ffprobe %s: %w (%s)", path, err, strings.TrimSpace(stderr.String()))
 	}
+	return parseMetadata(out)
+}
+
+func parseMetadata(out []byte) (Metadata, error) {
 	var parsed ffprobeOutput
 	if err := json.Unmarshal(out, &parsed); err != nil {
 		return Metadata{}, fmt.Errorf("đọc JSON của ffprobe: %w", err)
@@ -79,6 +87,9 @@ func ReadMetadata(ctx context.Context, tools Tools, path string) (Metadata, erro
 	meta := Metadata{FormatName: parsed.Format.FormatName}
 	if seconds, err := strconv.ParseFloat(parsed.Format.Duration, 64); err == nil {
 		meta.DurationMs = int64(seconds * 1000)
+	}
+	if seconds, err := strconv.ParseFloat(parsed.Format.StartTime, 64); err == nil {
+		meta.StartTimeMs = int64(math.Round(seconds * 1000))
 	}
 	for _, stream := range parsed.Streams {
 		switch stream.CodecType {
@@ -103,6 +114,8 @@ func ReadMetadata(ctx context.Context, tools Tools, path string) (Metadata, erro
 				Hdr:        hdr,
 				Interlaced: stream.FieldOrder != "" && stream.FieldOrder != "progressive",
 				BitrateBps: bitrate,
+				Profile:    stream.Profile,
+				Level:      stream.Level,
 			}
 			meta.RFrameRate = stream.RFrameRate
 			meta.AvgFrameRate = stream.AvgFrameRate

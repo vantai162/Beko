@@ -4,7 +4,8 @@
 // quyết định test được mà không cần trình duyệt và cùng một file cho ra kết quả khác nhau trên Chrome/Edge chỉ vì
 // khả năng phát khác nhau.
 
-export type ContainerKind = "mp4" | "webm" | "mkv";
+// "other": container trình duyệt không mở được (AVI, MPEG-TS...), phải đổi vỏ như MKV.
+export type ContainerKind = "mp4" | "webm" | "mkv" | "other";
 export type TrackKind = "video" | "audio";
 
 // HDR của track hình; Dolby Vision không giải mã được ở cả Chrome và Edge ([R0] playback-method.md mục 2.2).
@@ -88,6 +89,10 @@ export type HdrDecision = {
   reason: string;
   serverOption: ServerToneMapOption | null;
 };
+
+export function needsRemux(container: ContainerKind): boolean {
+  return container === "mkv" || container === "other";
+}
 
 export type PlaybackDecision = { method: PlaybackMethod; reason: string; hdr: HdrDecision };
 
@@ -265,7 +270,7 @@ export function decidePlaybackMethod(file: FileCapability, options: DecideOption
     };
   }
 
-  if (file.container !== "mkv") {
+  if (!needsRemux(file.container)) {
     return {
       method: { kind: "directPlay" },
       reason:
@@ -280,14 +285,16 @@ export function decidePlaybackMethod(file: FileCapability, options: DecideOption
     return {
       method: { kind: "remux" },
       reason:
-        "MKV mặc định Remux → fMP4 (MSE) để tách audio/video, đổi track và seek tin cậy trên file lớn; giữ nguyên hình tiếng gốc.",
+        file.container === "other"
+          ? "Trình duyệt không mở được container này: Remux → fMP4 (MSE), giữ nguyên hình tiếng gốc."
+          : "MKV mặc định Remux → fMP4 (MSE) để tách audio/video, đổi track và seek tin cậy trên file lớn; giữ nguyên hình tiếng gốc.",
       hdr,
     };
   }
 
   return {
     method: { kind: "transcodeVideo", alsoAudio: audioState === false },
-    reason: "MKV không qua được MSE dưới dạng fMP4: buộc phải mã hoá lại hình.",
+    reason: "File không qua được MSE dưới dạng fMP4: buộc phải mã hoá lại hình.",
     hdr,
   };
 }

@@ -1,34 +1,16 @@
 import type { SourceMediaSummary } from "~/lib/contracts";
 import { trackProbe, type ContainerKind, type HdrKind } from "~/lib/playback/capability";
+import { videoCodecString } from "~/lib/playback/codecString";
 import type { ViewerTrack } from "~/modules/player/player.hooks";
 
 function containerFromFormat(formatName: string, path: string): ContainerKind {
   const lowerFmt = formatName.toLowerCase();
   const lowerPath = path.toLowerCase();
-  if (lowerPath.endsWith(".mkv") || lowerFmt.includes("matroska")) {
-    return "mkv";
+  // ffprobe gọi cả hai là "matroska,webm": chỉ đuôi file phân biệt được.
+  if (lowerFmt.includes("matroska")) {
+    return lowerPath.endsWith(".webm") ? "webm" : "mkv";
   }
-  if (lowerPath.endsWith(".webm") || lowerFmt.includes("webm")) {
-    return "webm";
-  }
-  return "mp4";
-}
-
-function mapVideoCodec(codec: string, hdr: HdrKind): string {
-  const lower = codec.trim().toLowerCase();
-  if (lower === "h264" || lower === "avc" || lower === "avc1") {
-    return "avc1.640028";
-  }
-  if (lower === "hevc" || lower === "h265" || lower === "hev1" || lower === "hvc1") {
-    return hdr === "sdr" ? "hvc1.1.6.L120.B0" : "hvc1.2.4.L150.B0";
-  }
-  if (lower === "av1" || lower === "av01") {
-    return hdr === "hdr10" || hdr === "hlg" ? "av01.0.09M.10" : "av01.0.08M.08";
-  }
-  if (lower === "vp9" || lower === "vp09") {
-    return hdr === "hdr10" || hdr === "hlg" ? "vp09.02.10.10" : "vp09.00.41.08";
-  }
-  return lower;
+  return lowerFmt.split(",").includes("mp4") ? "mp4" : "other";
 }
 
 function mapAudioCodec(codec: string): string {
@@ -67,7 +49,7 @@ export function tracksFromMediaAnalysis(analysis: SourceMediaSummary): ViewerTra
       label: "Hình",
       probe: trackProbe({
         kind: "video",
-        codec: mapVideoCodec(analysis.video.codec, hdr),
+        codec: videoCodecString(analysis.video, hdr),
         container,
         hdr,
         width: analysis.video.width,
@@ -95,12 +77,7 @@ export function tracksFromMediaAnalysis(analysis: SourceMediaSummary): ViewerTra
   return tracks;
 }
 
-export function tracksFromPickedFile(file: { name: string }): ViewerTrack[] {
-  const lower = file.name.toLowerCase();
-  const container: ContainerKind = lower.endsWith(".mkv") ? "mkv" : lower.endsWith(".webm") ? "webm" : "mp4";
-  const videoCodec = /hevc|h265/i.test(file.name) ? "hvc1.2.4.L120.B0" : "avc1.640028";
-  return [
-    { id: "video", label: "Hình", probe: trackProbe({ kind: "video", codec: videoCodec, container }) },
-    { id: "audio", label: "Âm thanh", probe: trackProbe({ kind: "audio", codec: "mp4a.40.2", container }) },
-  ];
+// Track mà Viewer sẽ thật sự phát: hình và track âm thanh mặc định. Track khác không phát được thì không cản Direct Play.
+export function isPlayedTrack(track: { id: string }): boolean {
+  return track.id === "video" || track.id === "audio-0";
 }

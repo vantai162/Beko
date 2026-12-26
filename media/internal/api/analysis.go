@@ -80,6 +80,7 @@ func FromResult(path string, result analysis.Result, analyzedAtMs int64) Analyze
 		Path:         path,
 		FormatName:   result.FormatName,
 		DurationMs:   result.DurationMs,
+		StartTimeMs:  result.StartTimeMs,
 		AnalyzedAtMs: analyzedAtMs,
 		Fps: FpsVerdict{
 			TrueFps:        result.Fps.TrueFps,
@@ -103,6 +104,8 @@ func FromResult(path string, result analysis.Result, analyzedAtMs int64) Analyze
 			Hdr:        result.Video.Hdr,
 			Interlaced: result.Video.Interlaced,
 			BitrateBps: result.Video.BitrateBps,
+			Profile:    result.Video.Profile,
+			Level:      result.Video.Level,
 		}
 	}
 	for _, track := range result.Audio {

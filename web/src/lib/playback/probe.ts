@@ -4,6 +4,7 @@
 // MSE; matchMedia("(dynamic-range: high)") dò màn hình HDR. Loại bỏ hoàn toàn canPlayType khỏi nhánh quyết định và
 // không đọc User-Agent hay tên trình duyệt ở bất kỳ đâu (quality.md mục 10).
 
+import { needsRemux } from "~/lib/playback/capability";
 import type {
   ContainerKind,
   DecodingVerdict,
@@ -56,12 +57,14 @@ const CONTAINER_MIME: Record<ContainerKind, string> = {
   mp4: "video/mp4",
   webm: "video/webm",
   mkv: "video/x-matroska",
+  other: "application/octet-stream",
 };
 
 const AUDIO_CONTAINER_MIME: Record<ContainerKind, string> = {
   mp4: "audio/mp4",
   webm: "audio/webm",
   mkv: "audio/x-matroska",
+  other: "application/octet-stream",
 };
 
 // Bổ sung tham số màu (colorPrimaries=09 BT.2020, transferCharacteristics=16 PQ / 18 HLG, matrixCoefficients=09
@@ -101,11 +104,11 @@ export async function probeTrack(
   source: CapabilitySource = browserCapabilitySource(),
   options: ProbeTrackOptions = {},
 ): Promise<TrackCapability> {
-  const decodingType = options.decodingType ?? (probe.container === "mkv" ? "media-source" : "file");
+  const decodingType = options.decodingType ?? (needsRemux(probe.container) ? "media-source" : "file");
   const timeoutMs = options.timeoutMs ?? DIRECT_PLAY_PROBE_TIMEOUT_MS;
-  // Khi dò cho MSE với nguồn MKV, đích phát là fMP4 nên contentType phải dùng container mp4.
+  // Khi dò cho MSE với nguồn phải Remux, đích phát là fMP4 nên contentType phải dùng container mp4.
   const effectiveProbe =
-    decodingType === "media-source" && probe.container === "mkv" ? { ...probe, container: "mp4" as const } : probe;
+    decodingType === "media-source" && needsRemux(probe.container) ? { ...probe, container: "mp4" as const } : probe;
   const contentType = trackMime(effectiveProbe);
   if (!source.decodingInfo) {
     return { probe, verdict: { kind: "unavailable" } };
@@ -171,12 +174,14 @@ export async function probeFile(
   source: CapabilitySource = browserCapabilitySource(),
 ): Promise<FileCapability> {
   // MKV luôn Remux → fMP4 (MSE); MP4/WebM chỉ dùng type: "file" cho Direct Play tĩnh khi needsMse = false.
-  const decodingType: DecodingType = input.container === "mkv" || input.needsMse ? "media-source" : "file";
+  const decodingType: DecodingType = needsRemux(input.container) || input.needsMse ? "media-source" : "file";
   const [video, audio] = await Promise.all([
     probeTrack(input.video, source, { decodingType }),
     input.audio ? probeTrack(input.audio, source, { decodingType }) : Promise.resolve(null),
   ]);
-  const playMime = input.container === "mkv" ? trackMime({ ...input.video, container: "mp4" }) : trackMime(input.video);
+  const playMime = needsRemux(input.container)
+    ? trackMime({ ...input.video, container: "mp4" })
+    : trackMime(input.video);
   return {
     container: input.container,
     video,

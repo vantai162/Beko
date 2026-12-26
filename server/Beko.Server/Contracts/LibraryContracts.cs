@@ -27,7 +27,9 @@ public sealed record VideoTrackInfo(
     string PixFmt,
     string Hdr,
     bool Interlaced,
-    long BitrateBps);
+    long BitrateBps,
+    string? Profile = null,
+    int Level = 0);
 
 public sealed record AudioTrackInfo(string Codec, int Channels, string Language);
 
@@ -36,7 +38,8 @@ public sealed record SubtitleTrackInfo(string Codec, string Language);
 // CostWarning là cảnh báo chi phí hiện cạnh file trong library; Detail nói vì sao, không ẩn.
 public sealed record CostWarning(string Kind, string Detail);
 
-// MediaAnalysis là kết quả phân tích một Media File, lưu lại theo nội dung file.
+// MediaAnalysis là kết quả phân tích một Media File, lưu lại theo nội dung file. StartTimeMs null: kết quả lưu từ trước khi
+// có trường này, phải phân tích lại mới phát được (docs/research/media-delivery.md mục 7).
 public sealed record MediaAnalysis(
     string FileKey,
     string Path,
@@ -49,7 +52,8 @@ public sealed record MediaAnalysis(
     IReadOnlyList<CostWarning> Warnings,
     long AnalyzedAtMs,
     long SizeBytes,
-    long ModifiedAtMs);
+    long ModifiedAtMs,
+    long? StartTimeMs = null);
 
 // POST /api/library/analysis: phân tích một file trong thư mục media của instance.
 public sealed record AnalyzeMediaFileRequest(string Path, bool ForceIdet = false);
@@ -71,4 +75,5 @@ public sealed record MediaAnalyzeResponse(
     IReadOnlyList<CostWarning> Warnings,
     long AnalyzedAtMs,
     bool ForceIdet,
-    long BitrateHeavyBps);
+    long BitrateHeavyBps,
+    long StartTimeMs = 0);

@@ -23,5 +23,6 @@ tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](sc
 | [client-playback-sync.md](client-playback-sync.md) | Clock sync, lệnh hẹn giờ và Drift Correction cho Client Playback; `playbackRate` trên Chrome; mục tiêu Skew (Client Playback, Media File) |
 | [sync-zones.md](sync-zones.md) | Ngưỡng ba vùng In sync / Correcting / Lagging, ngưỡng Degrade then Skip, 11 điểm cần đo của drift-and-resync |
 | [recovery-baseline.md](recovery-baseline.md) | Baseline thời gian hồi phục sau seek, resume, late join, reconnect; ngưỡng regression của lab |
+| [media-delivery.md](media-delivery.md) | Thiết kế #47 (đề xuất, chưa implement): Direct Play, Remux, Transcode từ server, dùng chung Variant, trục thời gian PTS |
 | [self-host-network.md](self-host-network.md) | Mạng khi self-host: port forwarding / TURN / tunnel, đo upload server và sai số |
 | [pion-fanout-skew.md](pion-fanout-skew.md) | Prototype Pion fan-out tới 5 tab: Skew tự nhiên LAN/mạng hỗn hợp/throttling, phân rã nguồn lệch, NACK, SR theo PTS và `abs-capture-time` |
