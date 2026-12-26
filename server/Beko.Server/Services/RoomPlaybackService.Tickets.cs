@@ -59,7 +59,8 @@ public sealed partial class RoomPlaybackService
     // Kiểm chỗ trống và cấp ticket trong cùng một khoá, để hai Viewer xin cùng lúc không cùng lấy slot cuối. Mở lại đúng thứ
     // đang có thì trả lại ticket cũ. null: Viewer đã rời hoặc Source vừa đổi.
     public OpenedTicket? OpenTicket(
-        string connectionId, int sourceSeq, PlaybackFile file, PlaybackOffer wanted, IReadOnlyList<PlaybackOffer> variants)
+        string connectionId, int sourceSeq, PlaybackFile file, PlaybackOffer wanted, IReadOnlyList<PlaybackOffer> variants,
+        bool mayKeepOriginal = true)
     {
         lock (_gate)
         {
@@ -69,7 +70,9 @@ public sealed partial class RoomPlaybackService
                 return null;
             }
 
-            var admission = PlaybackAdmissionPolicy.Decide(wanted, variants, CapacityWithoutLocked(viewer, file));
+            var capacity = CapacityWithoutLocked(viewer, file);
+            var admission = PlaybackAdmissionPolicy.Decide(
+                wanted, variants, capacity.Held is { IsOriginal: true } && !mayKeepOriginal ? capacity with { Held = null } : capacity);
             return new OpenedTicket(
                 admission,
                 admission.Granted is { } granted ? IssueTicketLocked(viewer, file with { Tracks = granted.Tracks }, granted) : Drop());

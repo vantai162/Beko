@@ -19,7 +19,8 @@ export type PlayerEvents = {
 
 export type MediaPlayer = {
   attach: (video: HTMLVideoElement, events: PlayerEvents) => void;
-  // Nạp trước vị trí Room sắp tới, không đổi vị trí đang phát.
+  // Nạp trước vị trí Room sắp tới, không đổi vị trí đang phát. Chỉ gọi khi có cú seek theo sau: tới lúc đó trình nạp chờ ở
+  // vị trí này.
   prepare: (target: RoomTarget) => void;
   detach: () => void;
 };

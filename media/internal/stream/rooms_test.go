@@ -33,6 +33,8 @@ type fakeFile struct {
 	// Từ đoạn này trở đi thì theo laterPace.
 	laterFromMs int64
 	laterPace   time.Duration
+	// Thời gian ffmpeg mở file trước khi ra fragment đầu tiên.
+	startup time.Duration
 }
 
 func (f *fakeFile) open(_ context.Context, _ encode.Track, _ string, seekMs int64) (io.ReadCloser, error) {
@@ -53,6 +55,8 @@ type fakeStream struct {
 	file   *fakeFile
 	nextMs int64
 	buffer []byte
+
+	started bool
 }
 
 func (s *fakeStream) Close() error { return nil }
@@ -65,6 +69,10 @@ func (s *fakeStream) Read(out []byte) (int, error) {
 		pace := s.file.pace
 		if s.file.laterPace > 0 && s.nextMs >= s.file.laterFromMs {
 			pace = s.file.laterPace
+		}
+		if !s.started {
+			s.started = true
+			pace += s.file.startup
 		}
 		time.Sleep(pace)
 		s.buffer = testFragment(uint32(s.nextMs), 1000, 0, s.nextMs%5000 == 0)
@@ -96,7 +104,7 @@ func newTestRooms(t *testing.T, file *fakeFile) *Rooms {
 	t.Cleanup(func() {
 		rooms.Delete("r")
 		cancel()
-		time.Sleep(max(file.pace, file.laterPace))
+		time.Sleep(max(file.pace, file.laterPace) + file.startup)
 		synctest.Wait()
 	})
 	return rooms
@@ -391,4 +399,20 @@ func TestOnlyAVideoTranscodeBelowRealtimeIsReportedSlow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Nguồn 4K mất ~3,3 s mới ra đoạn đầu (docs/research/media-delivery.md mục 9) nhưng sau đó theo kịp.
+func TestSlowStartupIsNotReportedAsSlowEncoding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rooms := newTestRooms(t, &fakeFile{
+			durationMs: 7_200_000, pace: 800 * time.Millisecond, startup: 3300 * time.Millisecond,
+		})
+		state := stateAt(1, 0, true)
+		state.Tracks = []encode.Track{{ID: "video", Kind: encode.KindVideo, Codec: encode.CodecH264}}
+		rooms.Put("r", state)
+		time.Sleep(12 * time.Second)
+		if segmentAt(t, rooms, 5_000, 1).Slow {
+			t.Error("tính cả thời gian ffmpeg khởi động vào tốc độ mã hoá")
+		}
+	})
 }

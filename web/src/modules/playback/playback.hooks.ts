@@ -694,7 +694,7 @@ export function usePlaybackSync(
     };
 
     // Token trình duyệt giữ tên và vai trò khi vào lại (sync-policy.md mục 16).
-    const join = async () => {
+    const join = async (seqBefore: number | null = null) => {
       const room = await hub.invoke<RoomSnapshot>(roomHub.joinRoom, inviteCode, displayName, viewerToken);
       if (room.viewerToken !== viewerToken || !viewerToken) {
         viewerToken = room.viewerToken;
@@ -702,10 +702,13 @@ export function usePlaybackSync(
       }
       anchorRef.current = room.anchor;
       seqRef.current = room.seq;
-      playerRef.current?.prepare({
-        positionMs: positionAtMs(room.anchor, commandClock.serverNowMs()),
-        seq: room.seq,
-      });
+      // Vào lại mà Room không có lệnh mới thì merge không seek, video tự nạp nối tiếp.
+      if (seqBefore !== room.seq) {
+        playerRef.current?.prepare({
+          positionMs: positionAtMs(room.anchor, commandClock.serverNowMs()),
+          seq: room.seq,
+        });
+      }
       sourceSpecRef.current = room.sourceSpec;
       syncPolicyRef.current = room.syncPolicy;
       drift.setConfig(driftCorrectionFor(room.syncPolicy));
@@ -1005,7 +1008,7 @@ export function usePlaybackSync(
     hub.onreconnected(async () => {
       const seqBefore = seqRef.current;
       try {
-        await join();
+        await join(seqBefore);
         await requestMerge(false, seqBefore);
       } catch (error) {
         if (!stopped) {

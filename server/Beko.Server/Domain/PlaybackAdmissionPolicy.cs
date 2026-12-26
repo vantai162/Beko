@@ -8,6 +8,15 @@ public sealed record PlaybackOffer(StreamTracks? Tracks, double UploadMbps, Vide
 {
     public bool IsAudioOnly => Tracks is { Video: null };
 
+    public bool IsOriginal => Variant is null && !IsAudioOnly;
+
+    public string Method =>
+        Variant is not null ? PlaybackMethods.TranscodeVideo
+        : IsAudioOnly ? PlaybackMethods.AudioOnly
+        : Tracks is null ? PlaybackMethods.DirectPlay
+        : Tracks.Audio is null or { Codec: PlaybackAudioCodecs.Copy } ? PlaybackMethods.Remux
+        : PlaybackMethods.TranscodeAudio;
+
     public string? EncodeTrackId => Variant is null ? null : Tracks?.Video?.Id;
 }
 
@@ -43,12 +52,22 @@ public static class PlaybackAdmissionPolicy
             return new PlaybackAdmission(PlaybackGrantStatuses.Ready, wanted, null, options);
         }
 
-        var preview = variants
-            .Where(v => IsRunning(v, capacity) || v == capacity.Held)
-            .Where(v => Problem(v, capacity) is null && v.Variant!.Height <= (wanted.Variant?.Height ?? int.MaxValue))
+        var running = variants
+            .Where(v => IsRunning(v, capacity) && Problem(v, capacity) is null)
+            .Where(v => v.Variant!.Height <= (wanted.Variant?.Height ?? int.MaxValue))
             .MaxBy(v => v.Variant!.Height);
-        return new PlaybackAdmission(problem.Code, preview, problem.Reason, options);
+        return new PlaybackAdmission(problem.Code, Better(StillAllowed(capacity.Held, variants), running), problem.Reason, options);
     }
+
+    // Trần của Room vừa hạ thì mức cũ không còn trong danh sách. Bản gốc thì nơi gọi đã xét.
+    private static PlaybackOffer? StillAllowed(PlaybackOffer? held, IReadOnlyList<PlaybackOffer> variants) =>
+        held?.Variant is null || variants.Contains(held) ? held : null;
+
+    // Có hình hơn chỉ có tiếng, bản gốc hơn bản mã hoá lại, còn lại thì mức cao hơn.
+    private static PlaybackOffer? Better(PlaybackOffer? held, PlaybackOffer? running) =>
+        held is null || (running is not null && Rank(running) > Rank(held)) ? running : held;
+
+    private static int Rank(PlaybackOffer offer) => offer.IsAudioOnly ? 0 : offer.Variant?.Height ?? int.MaxValue;
 
     private static VariantOption Option(PlaybackOffer offer, PlaybackCapacity capacity)
     {

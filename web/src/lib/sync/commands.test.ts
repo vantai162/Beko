@@ -224,4 +224,29 @@ describe("runCommand", () => {
 
     expect(calls.map((c) => c.call)).toEqual(["seek", "play"]);
   });
+
+  it("leaves the video paused when the Room pauses while an earlier seek is still loading", async () => {
+    const clock = fakeClock(1_000);
+    const { calls, target } = recordingTarget(clock);
+    let current = true;
+    const slowTarget: PlayoutTarget = {
+      ...target,
+      advancing: () => false,
+      seekTo: async (positionMs) => {
+        await target.seekTo(positionMs);
+        current = false;
+      },
+    };
+
+    const outcome = await runCommand(
+      planCommand(playing, command("seek", { positionMs: 50_000, atServerMs: 1_500, playing: true }), 100, true),
+      slowTarget,
+      clock,
+      100,
+      () => current,
+    );
+
+    expect(outcome).toEqual({ superseded: true });
+    expect(calls.map((c) => c.call)).toEqual(["seek"]);
+  });
 });

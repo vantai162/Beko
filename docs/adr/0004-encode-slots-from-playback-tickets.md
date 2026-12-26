@@ -21,6 +21,7 @@ khi mất một lần nhả: Viewer rớt mạng, service restart.
 2. **Kiểm chỗ và cấp ticket trong cùng một khoá**, nên hai Viewer không cùng lấy được slot cuối. Phần quyết định là hàm thuần
    (`PlaybackAdmissionPolicy`). Slot và upload của chính người đang xin được tính là trống: đổi mức không bao giờ bị chính
    mình chặn. Bản họ đang xem không bị lấy lại chỉ vì họ hỏi lại, xin mức khác không được, hay ngân sách vừa giảm.
+   Ngoại lệ: thứ đang xem vượt trần mới của Room, hoặc là bản gốc mà trình duyệt vừa báo không giải mã được.
 3. **Cùng mức là cùng một ffmpeg.** Hai Viewer trong một Room xin cùng chiều cao thì trỏ vào cùng một track, tức cùng một
    EncodeRun, và chỉ tốn một slot. Hai Room thì hai slot, vì playhead khác nhau.
 4. **Hết chỗ là một câu trả lời, không phải lỗi.** `slot_exhausted` hoặc `upload_exhausted` kèm lý do, mọi mức (mức khoá có
@@ -38,7 +39,7 @@ khi mất một lần nhả: Viewer rớt mạng, service restart.
 9. **Trình duyệt không giải mã được thì đổi sang Transcode hình đúng một lần**, kèm lý do. Bản đã mã hoá lại mà vẫn lỗi thì
    dừng và báo, không lặp.
 10. **Media server báo chậm trên chính đoạn nó trả** (`Beko-Encode-Slow`) khi trong 10 s mã hoá gần nhất nó tạo ra
-    ít hơn 10 s phim; thời gian bị hãm không tính. Web báo Viewer và cả Room. Không có API số liệu riêng.
+    ít hơn 10 s phim; thời gian ffmpeg mở file và thời gian bị hãm không tính. Web báo Viewer và cả Room. Không có API số liệu riêng.
 11. **Coordinator khởi động thì xoá mọi Room cũ trên media server** (`DELETE /v1/playback`). Room của lần chạy trước không còn ai
     nhận, mà ffmpeg của chúng thì vẫn mã hoá tới hết phim.
 

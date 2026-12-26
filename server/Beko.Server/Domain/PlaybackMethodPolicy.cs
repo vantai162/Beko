@@ -15,7 +15,9 @@ public sealed record PlaybackDecision(
     PlaybackOffer? Wanted = null,
     IReadOnlyList<PlaybackOffer>? Variants = null,
     // Khác null khi cách phát không phải cách Viewer xin.
-    string? Why = null);
+    string? Why = null,
+    // Hết chỗ thì được giữ bản gốc đang xem: không vượt trần, và Viewer đổi vì muốn chứ không phải vì máy không giải mã được.
+    bool MayKeepOriginal = true);
 
 // Coordinator kiểm lại Playback Method mà trình duyệt chọn (docs/research/media-delivery.md mục 5, 7). Hàm thuần.
 public static class PlaybackMethodPolicy
@@ -142,7 +144,8 @@ public static class PlaybackMethodPolicy
 
         var variants = Variants(media, ceiling, request);
         var wanted = variants.FirstOrDefault(v => v.Variant!.Height <= (request.VideoHeight ?? int.MaxValue)) ?? variants[^1];
-        return new PlaybackDecision(null, PlaybackMethods.TranscodeVideo, wanted, variants, exceeds ? why : null);
+        return new PlaybackDecision(null, PlaybackMethods.TranscodeVideo, wanted, variants, exceeds ? why : null,
+            MayKeepOriginal: !exceeds && request.VideoHeight is not null);
     }
 
     private static PlaybackOffer[] Variants(SourceMediaSummary media, RoomQualityCeiling ceiling, OpenPlaybackRequest request)

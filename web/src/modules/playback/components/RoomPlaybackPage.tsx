@@ -198,14 +198,11 @@ export function RoomPlaybackPage() {
     playedTracks,
   ]);
 
-  const lastServerDegradeKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (sync.connection.kind !== "joined" || trackCapabilities.pending) {
       return;
     }
     const awayPrefs = loadAwayPreferences();
-    const budgetDegraded = forecastCtx.overview?.budgetDegrade.degrade ?? false;
-    const budgetMessage = budgetDegraded ? (forecastCtx.overview?.budgetDegrade.message ?? null) : null;
     const report = buildViewerQualityReport({
       sourceSpec: sync.sourceSpec,
       playing,
@@ -214,24 +211,11 @@ export function RoomPlaybackPage() {
       isAway: sync.isAway || sync.breakSteppedAway,
       awayFeatureEnabled: awayPrefs.featureEnabled,
       awayMode: awayPrefs.mode,
-      serverBudgetMessage: budgetMessage,
     });
     sync.reportVariant(report.variantId, report.reason, report.degradedFrom, report.detail);
-
-    if (budgetDegraded && report.reason === "degrade" && budgetMessage) {
-      const serverDegradeKey = `${sync.sourceSeq}|${budgetMessage}`;
-      if (lastServerDegradeKeyRef.current !== serverDegradeKey) {
-        lastServerDegradeKeyRef.current = serverDegradeKey;
-        void sync.reportServerDegrade(budgetMessage).catch(() => {
-          lastServerDegradeKeyRef.current = null;
-        });
-      }
-    }
   }, [
     playing,
     activeVideoDims,
-    forecastCtx.overview?.budgetDegrade.degrade,
-    forecastCtx.overview?.budgetDegrade.message,
     sync,
     sync.connection.kind,
     sync.isAway,

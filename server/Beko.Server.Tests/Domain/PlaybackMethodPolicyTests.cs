@@ -158,4 +158,15 @@ public sealed class PlaybackMethodPolicyTests
         Assert.Equal("no_duration", Decide(source, Ceiling, new(1, PlaybackMethods.Remux)).Refusal?.Code);
         Assert.Equal("no_duration", Decide(source, Ceiling with { MaxHeight = 720 }, DirectPlay).Refusal?.Code);
     }
+
+    // Trình duyệt không giải mã được bản gốc thì hết slot cũng không được trả lại bản gốc.
+    [Fact]
+    public void TheOriginalIsKeptOnlyWhenTheViewerPickedAnotherLevelThemselves()
+    {
+        var transcode = DirectPlay with { Method = PlaybackMethods.TranscodeVideo };
+
+        Assert.True(Decide(Source(), Ceiling, transcode with { VideoHeight = 720 }).MayKeepOriginal);
+        Assert.False(Decide(Source(), Ceiling, transcode).MayKeepOriginal);
+        Assert.False(Decide(Source(height: 2160), Ceiling, transcode with { VideoHeight = 720 }).MayKeepOriginal);
+    }
 }

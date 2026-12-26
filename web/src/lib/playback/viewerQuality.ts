@@ -42,7 +42,6 @@ export type ViewerQualityInput = {
   isAway: boolean;
   awayFeatureEnabled: boolean;
   awayMode: AwayModeSetting;
-  serverBudgetMessage?: string | null;
 };
 
 function resolveBaseMediaQuality(input: ViewerQualityInput): {
@@ -151,15 +150,6 @@ export function buildViewerQualityReport(input: ViewerQualityInput): ActiveViewe
         detail: "Tab ẩn (Away): Client Playback không ép transcode, trình duyệt tự tiết kiệm giải mã hình.",
       };
     }
-  }
-
-  if (input.serverBudgetMessage && input.serverBudgetMessage.trim().length > 0) {
-    return {
-      variantId: base.label,
-      reason: "degrade",
-      degradedFrom: base.hasVideo ? base.label : null,
-      detail: input.serverBudgetMessage.trim(),
-    };
   }
 
   return {
