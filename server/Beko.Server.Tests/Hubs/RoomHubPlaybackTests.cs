@@ -875,7 +875,10 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         Assert.False(returnedGrace.Active);
 
         // 3. Host thoát hẳn và hết grace -> WaitForAllWorker tự chuyển quyền cho Lan (ở trong Room lâu nhất).
+        // Đồng hồ giả chỉ được đẩy sau khi server đã thấy Host rời, nếu không hạn grace tính từ sau cú đẩy và không bao giờ tới.
+        graceStarted = new TaskCompletionSource<HostGrace>();
         await hostReturned.DisposeAsync();
+        await graceStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         fakeClock.Advance(TimeSpan.FromMilliseconds(HostGraceRules.DefaultGraceMs + 200));
         var autoChange = await graceExpiredTransfer.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         Assert.Equal(lanSnap.ViewerId, autoChange.NewHostViewerId);

@@ -66,6 +66,12 @@ Tới nay file mới có blocker của việc phát Media File ([#47](https://gi
 | E2E persistence hỏng sau khi rebase | Nó chạy bản build Release cũ | `dotnet build Beko.slnx -c Release` trước khi chạy |
 | E2E Away lỗi `'' is not a valid URL` | Chuyển trang bằng đường dẫn tương đối khi tab còn là `about:blank` | Dùng URL đầy đủ |
 
+## Test tự động
+
+| Thấy gì | Vì sao | Cách giải quyết |
+|---|---|---|
+| Test chuyển quyền Host lúc đạt lúc hỏng trên CI | Đồng hồ giả bị đẩy qua hạn trước khi server kịp thấy Host rời, nên hạn không bao giờ tới | Chờ sự kiện bắt đầu grace rồi mới đẩy đồng hồ |
+
 ## Môi trường và quy trình
 
 | Thấy gì | Vì sao | Cách giải quyết |
