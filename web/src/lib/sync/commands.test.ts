@@ -23,13 +23,23 @@ const playing: Anchor = { positionMs: 10_000, atServerMs: 0, playing: true };
 
 describe("planCommand", () => {
   it("prerolls past the start position before resuming", () => {
-    const plan = planCommand(paused, command("play", { positionMs: 10_000, atServerMs: 5_000, playing: true }), 200);
+    const plan = planCommand(
+      paused,
+      command("play", { positionMs: 10_000, atServerMs: 5_000, playing: true }),
+      200,
+      false,
+    );
 
     expect(plan).toEqual({ action: "play", atServerMs: 5_000, prerollToMs: 10_200 });
   });
 
   it("pauses then returns to the exact anchor position", () => {
-    const plan = planCommand(playing, command("pause", { positionMs: 15_000, atServerMs: 5_000, playing: false }), 200);
+    const plan = planCommand(
+      playing,
+      command("pause", { positionMs: 15_000, atServerMs: 5_000, playing: false }),
+      200,
+      true,
+    );
 
     expect(plan).toEqual({ action: "pause", atServerMs: 5_000, seekToMs: 15_000 });
   });
@@ -38,12 +48,18 @@ describe("planCommand", () => {
     const whilePlaying = command("seek", { positionMs: 40_000, atServerMs: 5_000, playing: true });
     const whilePaused = command("seek", { positionMs: 40_000, atServerMs: 5_000, playing: false });
 
-    expect(planCommand(playing, whilePlaying, 200).action).toBe("seekPlaying");
-    expect(planCommand(paused, whilePaused, 200)).toEqual({
+    expect(planCommand(playing, whilePlaying, 200, true).action).toBe("seekPlaying");
+    expect(planCommand(paused, whilePaused, 200, false)).toEqual({
       action: "seekPaused",
       atServerMs: 5_000,
       seekToMs: 40_000,
     });
+  });
+
+  it("starts a video whose play was superseded by a seek before its scheduled time", () => {
+    const seek = command("seek", { positionMs: 40_000, atServerMs: 5_000, playing: true });
+
+    expect(planCommand(playing, seek, 200, false)).toEqual({ action: "play", atServerMs: 5_000, prerollToMs: 40_200 });
   });
 });
 
@@ -193,13 +209,13 @@ describe("runCommand", () => {
     expect(calls).toEqual([]);
   });
 
-  it("calls play on seekPlaying if playback had not yet started locally", async () => {
+  it("starts a video that stopped between planning a seek and running it", async () => {
     const clock = fakeClock(1_000);
     const { calls, target } = recordingTarget(clock);
     const stoppedTarget: PlayoutTarget = { ...target, advancing: () => false };
 
     await runCommand(
-      planCommand(playing, command("seek", { positionMs: 50_000, atServerMs: 1_500, playing: true }), 100),
+      planCommand(playing, command("seek", { positionMs: 50_000, atServerMs: 1_500, playing: true }), 100, true),
       stoppedTarget,
       clock,
       100,

@@ -43,8 +43,51 @@ async function connect(wsUrl) {
   return { send, close: () => ws.close() };
 }
 
-// slot: vị trí cửa sổ khi headed. mode: headless | headed.
-export async function launchViewer({ chrome, mode, slot, base, invite, token, name }) {
+// Mọi Chrome của lab giống nhau nên app chọn cùng một cách phát. forceMethod sửa yêu cầu gửi coordinator, để Viewer này đi
+// đúng đường Remux hay Transcode hình như một máy khác; từ đó trở đi là code thật của app và server.
+const forceMethodScript = (method) => `{
+  const send = WebSocket.prototype.send;
+  WebSocket.prototype.send = function (data) {
+    return send.call(this, typeof data === "string" ? data.replace('"method":"directPlay"', '"method":"${method}"') : data);
+  };
+}`;
+
+// Số thứ tự frame in ở mép trên (12 ô, bit thấp bên trái, lab.sh) phải khớp mediaTime mà app dùng để đo Skew: khớp thì
+// Skew theo timestamp cũng là Skew theo số frame. Đọc hình và timestamp của cùng một VideoFrame, vì rVFC có thể gọi trễ một
+// vsync. Mỗi 6 frame đọc một lần cho nhẹ máy.
+const frameCheckScript = (fps) => `{
+  const check = (window.labFrameCheck = { checked: 0, off: 0, maxFrames: 0 });
+  const CELLS = 12, CELL = 10;
+  const ctx = new OffscreenCanvas(CELLS * CELL, 4).getContext("2d", { willReadFrequently: true });
+  let watched = null;
+  const watch = (video) => {
+    let n = 0;
+    const onFrame = () => {
+      if (n++ % 6 === 0) {
+        const frame = new VideoFrame(video);
+        const mediaS = frame.timestamp / 1e6;
+        ctx.drawImage(frame, 0, 0, video.videoWidth, video.videoHeight / 15, 0, 0, CELLS * CELL, 4);
+        frame.close();
+        const row = ctx.getImageData(0, 2, CELLS * CELL, 1).data;
+        let printed = 0;
+        for (let i = 0; i < CELLS; i++) if (row[(CELL * i + CELL / 2) * 4] > 127) printed |= 1 << i;
+        const error = Math.abs(printed - Math.round(mediaS * ${fps}));
+        check.checked++;
+        if (error > 0) check.off++;
+        check.maxFrames = Math.max(check.maxFrames, error);
+      }
+      video.requestVideoFrameCallback(onFrame);
+    };
+    video.requestVideoFrameCallback(onFrame);
+  };
+  setInterval(() => {
+    const video = document.querySelector("video");
+    if (video && video !== watched) watch((watched = video));
+  }, 200);
+}`;
+
+// slot: vị trí cửa sổ khi headed. mode: headless | headed. frameCheckFps: file có in số thứ tự frame.
+export async function launchViewer({ chrome, mode, slot, base, invite, token, name, forceMethod, frameCheckFps }) {
   const profile = await mkdtemp(join(tmpdir(), "beko-lab-"));
   const proc = spawn(
     chrome,
@@ -84,6 +127,9 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
   const cdp = await connect(target.webSocketDebuggerUrl);
   await cdp.send("Page.enable");
   await cdp.send("Runtime.enable");
+  for (const source of [forceMethod && forceMethodScript(forceMethod), frameCheckFps && frameCheckScript(frameCheckFps)]) {
+    if (source) await cdp.send("Page.addScriptToEvaluateOnNewDocument", { source });
+  }
   // Không chạy `chrome --version`: trên Windows nó mở một cửa sổ Chrome thật.
   const { product } = await cdp.send("Browser.getVersion");
 
@@ -106,7 +152,8 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
     send: cdp.send,
     // Vào Room như một người dùng đã nhớ danh tính: token và tên trong localStorage (web/src/lib/adminAuth.ts). Source đã
     // chọn lúc tạo Room; chờ tới khi đã vào Room và video từ server đã nạp.
-    async enter() {
+    // hasVideo false: server chưa cấp hình nào (quá tải, HDR), chỉ chờ vào Room.
+    async enter({ hasVideo = true } = {}) {
       await navigate(`${base}/`);
       await evaluate(
         `localStorage.setItem("beko:viewer-token:v1", ${JSON.stringify(token)});` +
@@ -118,7 +165,9 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
         30_000,
         `${name} vào Room`,
       );
-      await waitFor(() => evaluate(`(document.querySelector('video')?.readyState ?? 0) >= 2`), 30_000, `${name} nạp video`);
+      if (hasVideo) {
+        await waitFor(() => evaluate(`(document.querySelector('video')?.readyState ?? 0) >= 2`), 30_000, `${name} nạp video`);
+      }
     },
     // Rời Room bằng cách đóng trang (mất kết nối SignalR), rồi vào lại cùng token sau gapMs: reconnect theo sync-policy.md
     // mục 16 (đi qua Joining, giữ tên và vai trò).
@@ -137,7 +186,8 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
         downloadThroughput: (kbps * 1000) / 8,
         uploadThroughput: -1,
       });
-      await evaluate(`(() => { const v = document.querySelector('video'); v.load(); return true; })()`);
+      // Phát bằng MSE thì không nạp lại được từ blob: đã đóng; buffer chỉ giữ trước 30 s nên nghẽn vẫn tới trong lượt đo.
+      await evaluate(`(() => { const v = document.querySelector('video'); if (!v.src.startsWith('blob:')) v.load(); return true; })()`);
       await waitFor(() => evaluate(`(document.querySelector('video')?.readyState ?? 0) >= 2`), 60_000, `${name} nạp lại video qua mạng bị bóp`);
     },
     // Máy yếu: Chrome chạy chậm đi rate lần (Emulation.setCPUThrottlingRate).

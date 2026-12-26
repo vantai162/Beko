@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { RoomSourceSpec, RoomViewer } from "~/lib/contracts";
-import { buildViewerQualityReport, formatViewerChipTooltip } from "~/lib/playback/viewerQuality";
+import {
+  buildViewerQualityReport,
+  formatViewerChipTooltip,
+  type ViewerQualityInput,
+} from "~/lib/playback/viewerQuality";
 
 const mediaSourceSpec: RoomSourceSpec = {
   source: "mediaFile",
@@ -35,11 +39,13 @@ const mediaSourceSpec: RoomSourceSpec = {
   },
 };
 
+const directPlay = { method: "directPlay", label: null, chosen: false, detail: null } as const;
+
 describe("viewerQuality", () => {
   it("reports real video specs and method, switching to audioOnly/lowestVariant when Away", () => {
     const active = buildViewerQualityReport({
       sourceSpec: mediaSourceSpec,
-      hasPlayback: true,
+      playing: directPlay,
       videoDims: { width: 3840, height: 2160 },
       trackDecisions: [],
       isAway: false,
@@ -51,7 +57,7 @@ describe("viewerQuality", () => {
 
     const awayAudioOnly = buildViewerQualityReport({
       sourceSpec: mediaSourceSpec,
-      hasPlayback: true,
+      playing: directPlay,
       videoDims: { width: 3840, height: 2160 },
       trackDecisions: [],
       isAway: true,
@@ -64,7 +70,7 @@ describe("viewerQuality", () => {
 
     const awayServerLowest = buildViewerQualityReport({
       sourceSpec: { ...mediaSourceSpec, deliveryMode: "serverStream" },
-      hasPlayback: true,
+      playing: directPlay,
       videoDims: { width: 3840, height: 2160 },
       trackDecisions: [],
       isAway: true,
@@ -95,5 +101,26 @@ describe("viewerQuality", () => {
     expect(tooltip).toContain("720p SDR · 23.976 fps · Transcode hình");
     expect(tooltip).toContain("tạm hạ từ 2160p HDR10 · 23.976 fps · Direct Play");
     expect(tooltip).toContain("Mạng yếu");
+  });
+
+  it("báo đúng mức server mã hoá lại và Chỉ âm thanh, kèm lý do", () => {
+    const report = (playing: ViewerQualityInput["playing"]) =>
+      buildViewerQualityReport({
+        sourceSpec: mediaSourceSpec,
+        playing,
+        videoDims: null,
+        trackDecisions: [],
+        isAway: false,
+        awayFeatureEnabled: true,
+        awayMode: "audioOnly",
+      });
+    const transcoded = { method: "transcodeVideo", label: "720p · 24 fps · H.264" } as const;
+    expect(report({ ...transcoded, chosen: true, detail: null })?.reason).toBe("viewer");
+    expect(report({ ...transcoded, chosen: false, detail: "vượt trần" })).toMatchObject({
+      variantId: "720p · 24 fps · H.264 · Transcode hình",
+      reason: "degrade",
+      detail: "vượt trần",
+    });
+    expect(report({ method: "audioOnly", label: null, chosen: false, detail: null }).variantId).toBe("Chỉ âm thanh");
   });
 });

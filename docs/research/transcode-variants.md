@@ -19,7 +19,7 @@ Ràng buộc nghiệp vụ đã chốt ([quality.md](../product/quality.md)): m�
 3. **GPU trong Docker**: trên Windows host chỉ dùng được NVENC (NVIDIA Container Toolkit qua `/dev/dxg`) `[M5]`; QSV/VAAPI cần `/dev/dri` của Linux host `[M5][S3][S4]`; AMF không chạy trong container Linux `[S5]`. Trên Linux host, cả NVENC (khi có NVIDIA Container Toolkit) lẫn VAAPI/QSV (`/dev/dri/renderD*`) đều khả dụng.
 4. **Tone-map 4K HDR10 → SDR trên CPU chậm hơn realtime rất rõ** (**3 753 ms** cho 2 s = **0,53× realtime** với `zscale+hable`; **3 497 ms** = **0,57×** với `libplacebo`, SSIM = **0,974**) `[M6]` → không dùng được cho phát trực tiếp một luồng; chỉ dùng được khi tạo trước hoặc khi server có GPU.
 5. **Mặc định dùng Browser tone-mapping trên màn SDR nếu trình duyệt giải mã được 10-bit HDR; bày Server tone-mapping dạng tuỳ chọn tường minh** (khoá kèm lý do nếu server không có GPU và chưa tạo trước; tự rơi về Server tone-mapping nếu trình duyệt không giải mã được HDR/Dolby Vision), đồng nhất với [playback-method.md](playback-method.md) §4.3.
-6. **Variant dùng chung tách khoá hình và tiếng (`VideoVariantKey` có `fps` và `AudioVariantKey` riêng)**, chỉ Video Transcode chiếm Encode Slot; `media/` chỉ giữ `VariantRegistry` (ref-count, grace 15 s, báo slot), còn **Coordinator** (`ADR 0001`) nắm năng lực từng Viewer để khi hết slot trả Variant sẵn có **cao nhất ≤ năng lực Viewer** phát nền làm mờ kèm hộp thoại lựa chọn, không bao giờ bắt Viewer chờ (§6).
+6. **Variant dùng chung tách khoá hình và tiếng (`VideoVariantKey` có `fps` và `AudioVariantKey` riêng)**, chỉ Video Transcode chiếm Encode Slot; **Coordinator** suy slot từ playback ticket ([ADR 0004](../adr/0004-encode-slots-from-playback-tickets.md)) và nắm năng lực từng Viewer để khi hết slot trả Variant sẵn có **cao nhất ≤ năng lực Viewer** phát nền làm mờ kèm hộp thoại lựa chọn, không bao giờ bắt Viewer chờ (§6).
 
 ## 3. Phạm vi
 
@@ -168,6 +168,9 @@ services:
 `capabilities: [video]` là phần cần cho NVENC (`[S1]`): chỉ `gpu` (compute) là không đủ cho encoder. Trên Linux host, dùng `devices: ["/dev/dri:/dev/dri"]` cho VAAPI/QSV thay vì block trên.
 
 ## 6. Cơ chế dùng chung một Variant đang chạy
+
+> Đã làm ở #47, theo [ADR 0004](../adr/0004-encode-slots-from-playback-tickets.md). Phần "ref-count ở `media/`" bên dưới không còn đúng:
+> coordinator suy slot từ playback ticket, `VariantRegistry` đã xoá. Hành vi Viewer thấy thì giữ nguyên.
 
 Mục 11, 14, 17, 24 của [quality.md](../product/quality.md) và [ADR 0001](../adr/0001-coordinator-owns-room-state.md): tách riêng hình và tiếng, bảo toàn `fps` gốc, không bắt Viewer chờ vì server bận; khi hết Encode Slot thì dùng chung Variant sẵn có tốt nhất mà máy họ phát được.
 

@@ -32,6 +32,7 @@ func registerPlayback(mux *http.ServeMux, rooms *stream.Rooms) {
 			track := encode.Track{
 				ID: item.ID, Kind: encode.TrackKind(item.Kind), Codec: item.Codec, SourceCodec: item.SourceCodec,
 				AudioIndex: item.AudioTrackIndex, BitrateKbps: item.BitrateKbps,
+				Height: item.Height, MaxFps: item.MaxFps,
 			}
 			if err := track.Validate(); err != nil {
 				writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -40,6 +41,12 @@ func registerPlayback(mux *http.ServeMux, rooms *stream.Rooms) {
 			state.Tracks = append(state.Tracks, track)
 		}
 		rooms.Put(r.PathValue("roomId"), state)
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	// Coordinator vừa khởi động: quên mọi Room của lần chạy trước.
+	mux.HandleFunc("DELETE /v1/playback", func(w http.ResponseWriter, _ *http.Request) {
+		rooms.Clear()
 		w.WriteHeader(http.StatusNoContent)
 	})
 
@@ -112,6 +119,9 @@ func writeSegment(w http.ResponseWriter, segment *stream.Segment, err error) {
 	header.Set(headerStartMs, strconv.FormatInt(segment.StartMs, 10))
 	header.Set(headerEndMs, strconv.FormatInt(segment.EndMs, 10))
 	header.Set(headerKeyframe, strconv.FormatBool(segment.Keyframe))
+	if segment.Slow {
+		header.Set(headerSlow, "true")
+	}
 	if info, err := segment.File.Stat(); err == nil {
 		header.Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	}

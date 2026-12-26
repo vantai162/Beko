@@ -29,6 +29,7 @@ function setup(durationMs = 600_000) {
     errors: [] as string[],
     skips: 0,
     ends: 0,
+    gaps: 0,
     appendError: null as (() => Error) | null,
     appendGate: null as Promise<void> | null,
   };
@@ -45,6 +46,7 @@ function setup(durationMs = 600_000) {
           startMs,
           endMs: startMs + 1000,
           keyframe: startMs % 2000 === 0,
+          slow: false,
           data: encode(`${startMs}`),
         };
   };
@@ -90,7 +92,9 @@ function setup(durationMs = 600_000) {
     sleep: () => new Promise((resolve) => sleepers.push(resolve)),
     onOutOfWindow: () => state.skips++,
     onEnd: () => state.ends++,
-    onError: (reason) => state.errors.push(reason),
+    onGap: () => state.gaps++,
+    onError: (reason, decode) => state.errors.push(decode ? `giải mã: ${reason}` : reason),
+    onSlow: () => undefined,
   });
   const tick = async () => {
     sleepers.splice(0).forEach((wake) => wake());
@@ -111,6 +115,23 @@ describe("track feeder", () => {
     state.currentMs = 3000;
     await tick();
     expect(state.appended.at(-1)).toBe(`${BUFFER_AHEAD_MS + 2000}`);
+  });
+
+  it("sắp nhảy tới mép buffer thì nạp tiếp ngay, không ngủ hết nhịp", async () => {
+    const { state, feeder } = setup();
+    feeder.seekTo(0, 1);
+    await settle();
+    const loaded = state.appended.length;
+    expect(feeder.covers(BUFFER_AHEAD_MS)).toBe(true);
+    expect(feeder.buffered(BUFFER_AHEAD_MS)).toBe(false);
+    expect(feeder.buffered(BUFFER_AHEAD_MS / 2)).toBe(true);
+
+    state.focusMs = BUFFER_AHEAD_MS;
+    feeder.wake();
+    await settle();
+
+    expect(state.appended.length).toBeGreaterThan(loaded);
+    expect(feeder.buffered(BUFFER_AHEAD_MS)).toBe(true);
   });
 
   it("chỉ cắt buffer đã xem tại keyframe, giữ lại phần tua lùi ngắn", async () => {
@@ -245,5 +266,28 @@ describe("track feeder", () => {
     other.feeder.seekTo(0, 1);
     await settle();
     expect(other.state.errors).toEqual(["hỏng"]);
+  });
+
+  it("track vào muộn hơn chỗ xin thì báo chỗ trống tới đâu, và không xin lại", async () => {
+    const { state, feeder } = setup();
+    state.override = {
+      kind: "segment",
+      runId: "r0",
+      index: 0,
+      startMs: 2000,
+      endMs: 3000,
+      keyframe: true,
+      slow: false,
+      data: new ArrayBuffer(1),
+    };
+    state.startOf.set("r0", 2000);
+    feeder.seekTo(0, 1);
+    await settle();
+
+    expect(state.gaps).toBe(1);
+    expect(feeder.gapEndMs(500)).toBe(2000);
+    expect(feeder.gapEndMs(2000)).toBeNull();
+    expect(feeder.covers(500)).toBe(true);
+    expect(state.requests.filter((r) => r.startsWith("at"))).toEqual(["at 0 seq 1"]);
   });
 });

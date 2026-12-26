@@ -107,10 +107,33 @@ resume rộng nên chỉ bắt được khi resume tệ đi nhiều; giảm đư
   lượt chạy lại khi hai Room mở Chrome cùng lúc.
 
 
+## So lại sau #47
+
+2026-12-26, cùng máy, phòng toàn Direct Play từ server, 4 lượt mỗi ô. Seek, resume và Skew sau chúng nằm trong ngưỡng. `compare` báo late join và
+reconnect tệ đi 299–340 ms ở cả ba policy (3,3 s so với 3,0 s). Chạy lại code cũ cùng lúc, trên cùng máy, mỗi bản 2 lượt late join, để tìm
+chỗ tăng:
+
+| Bản | Late join p50 |
+|---|---|
+| `f5545ca`, bản của baseline | 3 001 |
+| `7ffe1ba`, ngay trước #47 | 3 229 |
+| `d9a56ed`, #47 bước 3 | 3 264 |
+| #47 bước 4 và 5 | 3 312 |
+
+Khoảng 230 ms có từ #136–#140, #47 thêm khoảng 80 ms (dưới ngưỡng 150 ms). Phần tăng nằm ở 8 mẫu clock: mẫu đầu tới muộn hơn khoảng 0,1 s, và mỗi mẫu
+cách nhau 290–300 ms thay vì 275 ms, vì `pingLoop` chỉ bắt đầu đếm 250 ms sau khi làm xong mọi việc của mẫu trước.
+
+Đã sửa: nhịp tính từ lúc bắt đầu mẫu trước (`nextPingDelayMs`). Đo lại phòng toàn Direct Play, 2 lượt mỗi ô: late join p50 2 884–2 901 ms,
+reconnect 2 859–2 866 ms ở cả ba policy; `compare` không còn báo gì.
+
+**Cửa sổ sát lệnh Pause có thể báo Skew 200–670 ms dù không ai lệch.** `interpolatedSkewMs` giới hạn khoảng cách theo thời gian media, không theo thời gian
+chiếu, nên nối frame cuối trước khi dừng với frame đầu sau 4 s dừng. Các giá trị lớn nhất của `pauseResume` trong baseline có cùng cỡ. Chưa sửa vì
+coordinator dùng cùng thuật toán và số của baseline sẽ đổi theo.
+
 ## Chạy lại
 
 ```bash
-scripts/lab.sh run --scenarios seek,pauseResume,lateJoin,reconnect --repeat 4 --parallel 2 --out lab-results/moi
+scripts/lab.sh run --playback direct --scenarios seek,pauseResume,lateJoin,reconnect --repeat 4 --parallel 2 --out lab-results/moi
 scripts/lab.sh compare lab-results/moi/summary.json      # so với baseline; thoát mã 1 khi tệ đi
 ```
 

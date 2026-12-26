@@ -67,7 +67,9 @@ type Segment struct {
 	StartMs  int64
 	EndMs    int64
 	Keyframe bool
-	File     *os.File
+	// Transcode hình không theo kịp thời gian thực: server quá tải.
+	Slow bool
+	File *os.File
 }
 
 type (
@@ -113,8 +115,13 @@ type encodeRun struct {
 	// Số đoạn đã xoá ở đầu: đoạn segments[i] có số thứ tự removed+i.
 	removed  int
 	finished bool
-	err      error
-	failedAt time.Time
+	// Lúc bắt đầu, và tổng thời gian đã ngừng đọc pipe vì đi trước đủ xa.
+	startedAt time.Time
+	throttled time.Duration
+	pace      paceWindow
+	slow      bool
+	err       error
+	failedAt  time.Time
 }
 
 // NewRooms dọn đoạn của lần chạy trước. Chỉ xoá thư mục con do chính nó tạo, vì cacheDir là đường dẫn người dùng đặt.
@@ -167,6 +174,16 @@ func (r *Rooms) Put(roomID string, state RoomState) {
 	}
 	current.state = state
 	r.reconcileLocked(roomID)
+	r.wakeLocked()
+}
+
+func (r *Rooms) Clear() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for id, current := range r.rooms {
+		stopRuns(current)
+		delete(r.rooms, id)
+	}
 	r.wakeLocked()
 }
 
@@ -322,7 +339,7 @@ func (r *Rooms) startLocked(roomID string, source Source, track encode.Track, st
 	id := rand.Text()
 	run := &encodeRun{
 		id: id, track: track, startMs: startMs,
-		dir: filepath.Join(r.dir, id), cancel: cancel, done: make(chan struct{}),
+		dir: filepath.Join(r.dir, id), cancel: cancel, done: make(chan struct{}), startedAt: r.now(),
 	}
 	log.Printf("Room %s: run %s cho %s từ %d ms", roomID, id, track.ID, startMs)
 	go func() {
@@ -333,7 +350,7 @@ func (r *Rooms) startLocked(roomID string, source Source, track encode.Track, st
 		if ctx.Err() != nil {
 			return
 		}
-		run.finished = err == nil
+		run.finished, run.slow = err == nil, false
 		if err != nil {
 			run.err, run.failedAt = err, r.now()
 			log.Printf("Room %s: run %s cho %s hỏng: %v", roomID, id, track.ID, err)
@@ -415,6 +432,12 @@ func (r *Rooms) publishAndThrottle(
 	run.segments = append(run.segments, heldSegment{
 		startMs: toMs(fragment.StartS - startS), endMs: toMs(fragment.EndS - startS), keyframe: fragment.Keyframe,
 	})
+	throttledAt := r.now()
+	activeMs := (throttledAt.Sub(run.startedAt) - run.throttled).Milliseconds()
+	if slow, ok := run.pace.slow(activeMs, run.producedToMs()-run.startMs); ok {
+		run.slow = slow && run.track.TranscodesVideo()
+	}
+	defer func() { run.throttled += r.now().Sub(throttledAt) }()
 	r.wakeLocked()
 	for {
 		if ctx.Err() != nil {
@@ -471,7 +494,7 @@ func (run *encodeRun) open(i int) (*Segment, error) {
 	}
 	return &Segment{
 		RunID: run.id, Index: run.removed + i,
-		StartMs: held.startMs, EndMs: held.endMs, Keyframe: held.keyframe, File: file,
+		StartMs: held.startMs, EndMs: held.endMs, Keyframe: held.keyframe, Slow: run.slow, File: file,
 	}, nil
 }
 

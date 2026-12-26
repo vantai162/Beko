@@ -40,6 +40,19 @@ Tự quyết trước, chỉ hỏi domain expert khi thật cần. Quy tắc đ�
   merge, không chờ approve. PR có mục "Tóm tắt cho domain expert" (template PR); domain expert đối chiếu tóm tắt với
   code thật sau, feedback thành issue mới. Không có buổi demo.
 
+## Ghi lại blocker
+
+Áp cho mọi agent và mọi phần của repo. Gặp blocker nào cũng ghi vào [`docs/blockers.md`](docs/blockers.md), để lúc báo cáo
+có sẵn nội dung thuyết trình.
+
+- Blocker là điều làm dừng hoặc chậm việc đang làm và phải tìm nguyên nhân hoặc đổi cách làm: bug khó, giới hạn của
+  trình duyệt hay thư viện, phép đo sai, môi trường, quy trình. Lỗi gõ hay lỗi sửa được ngay thì không ghi.
+- Ghi ngay trong nhánh đang làm, cùng PR; không để dồn tới cuối.
+- Mỗi mục có đủ: thấy gì, vì sao, cách giải quyết; có số đo trước và sau thì ghi kèm. Viết để người không làm phần đó
+  cũng hiểu.
+- Chưa giải quyết được thì ghi vào "Còn mở"; giải quyết xong thì chuyển sang đúng nhóm. Nguyên nhân mới là suy đoán
+  thì ghi rõ là suy đoán.
+
 ## Bố cục
 
 ```
@@ -47,7 +60,7 @@ server/   Coordinator ASP.NET Core (.NET 10): Beko.Server/, Beko.Server.Tests/ (
 media/    Media server Go (xem "Media server"; Pion thêm khi làm WebRTC)
 web/      React + Vite + TS
 scripts/  script dev (dev-smoke.sh, test-media.sh, lab.sh: lab nhiều Viewer)
-docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/; scenarios.md, lab.md
+docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/; scenarios.md, lab.md, blockers.md
 .github/  CI (web-ci, server-ci, media-ci), template issue (epic, user story, issue nghiên cứu)
 compose.yaml  docker compose cho dev
 Makefile  lệnh dev chạy thẳng trên máy (make help)
@@ -273,14 +286,14 @@ docker compose up --build -d     # cả ba service; mở http://localhost:5173
 scripts/dev-smoke.sh             # kiểm web → coordinator → media server, SignalR qua proxy; đo độ trễ C# → Go
 scripts/skew-report.sh <timeline.ndjson> [500,1000]   # phân tích timeline Skew tải ở trang chủ (admin)
 scripts/test-media.sh            # bộ file test dùng chung (cần ffmpeg); --verify kiểm đáp án; xem testdata/media/README.md
-scripts/lab.sh run               # lab 5 Viewer Chrome headless × kịch bản × Sync Policy, tự dựng service; xem docs/lab.md
+scripts/lab.sh run               # lab 5 Viewer Chrome headless × cách phát × kịch bản × Sync Policy, tự dựng service; xem docs/lab.md
 scripts/lab.sh compare [cũ/summary.json] <mới/summary.json>   # so hai lần chạy lab; bỏ trống "cũ" là so với baseline
 docker compose down              # thêm -v để xoá volume (mất beko.db)
 ```
 
 CI: `web-ci.yml` chạy cùng các bước như `npm run ci`, rồi `npm run build`; `server-ci.yml` chạy restore, format, build,
 test; `media-ci.yml` chạy gofmt, vet, test, build. `scripts/dev-smoke.sh` chạy tay sau `docker compose up`;
-`scripts/lab.sh` chạy tay (cần Chrome, khoảng 30 phút cho đủ tổ hợp), không chạy trong CI. Thêm bước vào
+`scripts/lab.sh` chạy tay (cần Chrome, khoảng 1 giờ cho đủ tổ hợp), không chạy trong CI. Thêm bước vào
 một bên thì thêm vào bên kia trong cùng thay đổi.
 
 ## Giữ quy tắc sống

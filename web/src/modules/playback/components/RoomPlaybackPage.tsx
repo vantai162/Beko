@@ -17,7 +17,9 @@ import { HostGraceBanner } from "~/modules/playback/components/HostGraceBanner";
 import { InviteLinkCard } from "~/modules/playback/components/InviteLinkCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
 import { MediaFileVideo } from "~/modules/playback/components/MediaFileVideo";
+import { OverloadedNotice } from "~/modules/playback/components/OverloadedNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
+import { QualitySelect } from "~/modules/playback/components/QualitySelect";
 import { RoomNoticeBar } from "~/modules/playback/components/RoomNoticeBar";
 import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard";
 import { RoomSourceCard } from "~/modules/playback/components/RoomSourceCard";
@@ -34,6 +36,7 @@ import {
   useRoomForecastContext,
   useRoomInviteLookup,
   useRoomNoticeToast,
+  useServerOverloadReport,
   useWaitCountdown,
 } from "~/modules/playback/playback.hooks";
 import { formatQualityCeilingSummary } from "~/lib/roomSettings";
@@ -108,10 +111,39 @@ export function RoomPlaybackPage() {
       : null,
   );
   const playerEvents = useMemo(
-    () => ({ start: sync.roomTarget, onOutOfWindow: sync.skipToRoom, onError: playback.onError }),
-    [playback.onError, sync.roomTarget, sync.skipToRoom],
+    () => ({
+      start: sync.roomTarget,
+      onOutOfWindow: sync.skipToRoom,
+      onError: playback.onError,
+      onSlow: playback.onSlow,
+    }),
+    [playback.onError, playback.onSlow, sync.roomTarget, sync.skipToRoom],
   );
-  const mediaUrl = playback.grant?.status === "ready" ? playback.grant.url : null;
+  const granted = playback.grant && playback.grant.status !== "unavailable" ? playback.grant : null;
+  const mediaUrl = granted?.url ?? null;
+  const playing = useMemo(
+    () =>
+      granted?.url
+        ? {
+            method: granted.method,
+            label: granted.options.find((o) => o.height === granted.videoHeight)?.label ?? null,
+            chosen: playback.choice.kind === "variant" && granted.status === "ready",
+            detail: playback.choice.kind === "fallback" ? playback.choice.reason : granted.reason,
+          }
+        : null,
+    [granted, playback.choice],
+  );
+  const hasAudio = (sync.sourceSpec.media?.audio.length ?? 0) > 0;
+  // Lý do cố định cho mỗi loại, để số Mbit/s thay đổi không thành một thông báo mới.
+  const overloadDetail =
+    granted?.status === "slot_exhausted"
+      ? "hết Encode Slot"
+      : granted?.status === "upload_exhausted"
+        ? "hết ngân sách upload"
+        : playback.slow
+          ? "mã hoá hình chậm hơn thời gian thực"
+          : null;
+  useServerOverloadReport(sync.reportServerDegrade, sync.sourceSeq, overloadDetail);
 
   const lastReportedCapKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -176,7 +208,7 @@ export function RoomPlaybackPage() {
     const budgetMessage = budgetDegraded ? (forecastCtx.overview?.budgetDegrade.message ?? null) : null;
     const report = buildViewerQualityReport({
       sourceSpec: sync.sourceSpec,
-      hasPlayback: mediaUrl !== null,
+      playing,
       videoDims: activeVideoDims,
       trackDecisions: playedTracks,
       isAway: sync.isAway || sync.breakSteppedAway,
@@ -196,7 +228,7 @@ export function RoomPlaybackPage() {
       }
     }
   }, [
-    mediaUrl,
+    playing,
     activeVideoDims,
     forecastCtx.overview?.budgetDegrade.degrade,
     forecastCtx.overview?.budgetDegrade.message,
@@ -406,7 +438,7 @@ export function RoomPlaybackPage() {
           />
         )}
 
-        {sync.joining && playback.grant?.status !== "unavailable" && <JoiningNotice phase={sync.joining.phase} />}
+        {sync.joining && (playback.grant === null || mediaUrl !== null) && <JoiningNotice phase={sync.joining.phase} />}
 
         <HostGraceBanner hostGrace={sync.hostGrace} secondsLeft={graceSecondsLeft} />
 
@@ -502,6 +534,32 @@ export function RoomPlaybackPage() {
                     action={<Button onClick={playback.retry}>Nạp lại</Button>}
                   />
                 )}
+                {playback.overloaded && (
+                  <OverloadedNotice
+                    {...playback.overloaded}
+                    choice={playback.choice}
+                    previewing={playback.player !== null}
+                    hasAudio={hasAudio}
+                    onChoose={playback.choose}
+                  />
+                )}
+                {playback.slow && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    data-testid="encode-slow"
+                    title="Server quá tải: mã hoá hình chậm hơn thời gian thực"
+                    description="Video có thể khựng. Chọn mức thấp hơn, hoặc Chỉ âm thanh, để theo kịp phòng."
+                  />
+                )}
+                {granted?.method === "audioOnly" && (
+                  <Alert
+                    type="info"
+                    showIcon
+                    data-testid="audio-only"
+                    title="Bạn đang chỉ nghe tiếng, vẫn khớp với phòng"
+                  />
+                )}
                 {mediaUrl && sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
                 <FilmEndedBanner
                   mediaEnded={sync.mediaEnded}
@@ -516,9 +574,19 @@ export function RoomPlaybackPage() {
                     player={playback.player.media}
                     events={playerEvents}
                     hidden={sync.joining?.hidden ?? false}
+                    blurred={playback.overloaded !== null}
                     onDimensions={(width, height) => setVideoMeta({ sourceKey: currentSourceKey, width, height })}
                     onLoadedData={sync.onVideoLoaded}
                     onEnded={sync.reportMediaEnded}
+                  />
+                )}
+                {playback.grant && !playback.overloaded && (
+                  <QualitySelect
+                    options={granted?.options ?? []}
+                    choice={playback.choice}
+                    hasAudio={hasAudio}
+                    onChoose={playback.choose}
+                    onRefresh={playback.refresh}
                   />
                 )}
               </>

@@ -26,7 +26,7 @@ public sealed class WaitForAllWorker(
             foreach (var expired in playback.ExpireHostGraces())
             {
                 var group = hub.Clients.Group(expired.RoomId);
-                await group.SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(expired.RoomId), stoppingToken);
+                await RoomBroadcast.SendViewersAsync(hub.Clients, playback, expired.RoomId, stoppingToken);
                 await group.SendAsync(RoomHubEvents.HostGraceChanged, expired.EndedHostGrace, stoppingToken);
                 await group.SendAsync(RoomHubEvents.HostChanged, expired.Change, stoppingToken);
             }

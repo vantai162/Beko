@@ -3,12 +3,18 @@
 
 export type RoomTarget = { positionMs: number; seq: number };
 
+// reason null: lỗi của chính thẻ video. decode: máy này không giải mã được, thử cách phát khác thì có thể được; "maybe" là
+// cũng có thể do mạng vừa chập chờn, phải nạp lại mới biết.
+export type PlayerFailure = { reason: string | null; decode: boolean | "maybe" };
+
 export type PlayerEvents = {
   // Vị trí Room lúc bắt đầu nạp, để vào giữa phim không phải tải từ đầu.
   start: () => RoomTarget;
   // Viewer tụt lại quá xa, server không còn giữ đoạn đó: phải nhảy tới vị trí Room.
   onOutOfWindow: () => void;
-  onError: (reason: string | null) => void;
+  onError: (failure: PlayerFailure) => void;
+  // Server mã hoá hình chậm hơn thời gian thực, hoặc đã theo kịp trở lại.
+  onSlow: (slow: boolean) => void;
 };
 
 export type MediaPlayer = {
@@ -34,6 +40,25 @@ export function createDirectPlayer(url: string): MediaPlayer {
       }
     },
   };
+}
+
+const MEDIA_ERR_DECODE = 3;
+const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+
+// Lỗi của thẻ <video>. Mã 4 gộp cả "không giải mã được" lẫn "không tải được" (404, mất mạng), nên phải hỏi lại server.
+export async function videoFailure(
+  error: Pick<MediaError, "code"> | null,
+  src: string,
+  http: typeof fetch,
+): Promise<PlayerFailure> {
+  if (error?.code === MEDIA_ERR_SRC_NOT_SUPPORTED && !src.startsWith("blob:")) {
+    const reachable = await http(src, { method: "HEAD" }).then(
+      (response) => response.ok,
+      () => false,
+    );
+    return { reason: null, decode: reachable && "maybe" };
+  }
+  return { reason: null, decode: error?.code === MEDIA_ERR_DECODE || error?.code === MEDIA_ERR_SRC_NOT_SUPPORTED };
 }
 
 // Đóng kết nối tải và bắn "emptied" để cú seek đang chờ không treo Joining.

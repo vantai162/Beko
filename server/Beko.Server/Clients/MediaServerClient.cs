@@ -15,7 +15,7 @@ public sealed class MediaServerClient(HttpClient http)
 
     public async Task<MediaHealth> GetHealthAsync(CancellationToken cancellationToken) =>
         await http.GetFromJsonAsync<MediaHealth>(new Uri("/v1/health", UriKind.Relative), cancellationToken)
-        ?? throw new InvalidOperationException("Media server trả health rỗng.");
+        ?? throw new JsonException("Media server trả health rỗng.");
 
     public async Task<MediaAnalyzeResponse> AnalyzeAsync(
         MediaAnalyzeRequest request,
@@ -91,6 +91,12 @@ public sealed class MediaServerClient(HttpClient http)
         }
 
         return await response.Content.ReadFromJsonAsync<MediaPreEncodeStatus>(cancellationToken);
+    }
+
+    public async Task ClearPlaybackAsync(CancellationToken cancellationToken)
+    {
+        using var response = await http.DeleteAsync(new Uri("/v1/playback", UriKind.Relative), cancellationToken);
+        response.EnsureSuccessStatusCode();
     }
 
     public async Task PutPlaybackAsync(string roomId, MediaPlaybackState state, CancellationToken cancellationToken)

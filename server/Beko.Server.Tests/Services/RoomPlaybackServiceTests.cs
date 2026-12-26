@@ -1,6 +1,8 @@
 using Beko.Server.Contracts;
 using Beko.Server.Domain;
+using Beko.Server.Hubs;
 using Beko.Server.Services;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -32,6 +34,53 @@ public sealed class RoomPlaybackServiceTests
         _hostToken = created.Payload.HostToken;
         _hostViewerId = created.Payload.Room.HostViewerId;
         _playback = new RoomPlaybackService(_rooms, _telemetry, _clock, NullLogger<RoomPlaybackService>.Instance);
+    }
+
+    // Hai lượt phát danh sách chồng nhau: Viewer đổi trạng thái sau khi lượt này đã lấy danh sách.
+    [Fact]
+    public async Task LastBroadcastViewersAreCurrentWhenTheyChangeDuringASend()
+    {
+        var host = _playback.Join("c1", _inviteCode, "An", _hostToken)!;
+        var clients = new RecordingClients(
+            () => _playback.ReportViewerEvent("c1", StateChanged(ViewerStates.InSync)));
+
+        await RoomBroadcast.SendViewersAsync(clients, _playback, host.RoomId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(_playback.Viewers(host.RoomId), clients.Sent[^1]);
+    }
+
+    private sealed class RecordingClients(Action duringFirstSend) : IHubClients<IClientProxy>, IClientProxy
+    {
+        public List<IReadOnlyList<RoomViewer>> Sent { get; } = [];
+
+        public IClientProxy All => this;
+
+        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+        {
+            Sent.Add((IReadOnlyList<RoomViewer>)args[0]!);
+            if (Sent.Count == 1)
+            {
+                duringFirstSend();
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => this;
+
+        public IClientProxy Client(string connectionId) => this;
+
+        public IClientProxy Clients(IReadOnlyList<string> connectionIds) => this;
+
+        public IClientProxy Group(string groupName) => this;
+
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => this;
+
+        public IClientProxy Groups(IReadOnlyList<string> groupNames) => this;
+
+        public IClientProxy User(string userId) => this;
+
+        public IClientProxy Users(IReadOnlyList<string> userIds) => this;
     }
 
     [Fact]
@@ -664,7 +713,7 @@ public sealed class RoomPlaybackServiceTests
     {
         var file = new PlaybackFile("/media/a.mp4", "video/mp4", 1, 1);
         _playback.Join("c1", _inviteCode, "Host", _hostToken);
-        var ticket = _playback.IssueTicket("c1", 1, file)!;
+        var ticket = _playback.OpenTicket("c1", 1, file, new PlaybackOffer(null, 1), [])!.Ticket!;
 
         _playback.Leave("c1");
         _clock.Advance(TimeSpan.FromMilliseconds(RoomPlaybackService.TicketGraceAfterLeaveMs));
@@ -787,8 +836,7 @@ public sealed class RoomPlaybackServiceTests
         var lan = _playback.Join("g1", _inviteCode, "Lan", null)!;
         var chi = _playback.Join("g2", _inviteCode, "Chi", null)!;
         _playback.Play("h1");
-        var file = new PlaybackFile("/media/a.mp4", "video/mp4", 10, 1);
-        var ticket = _playback.IssueTicket("g1", 1, file)!;
+        var ticket = Open("g1", new PlaybackOffer(null, 1)).Ticket!;
         _playback.ReportViewerEvent("g1", StateChanged(ViewerStates.Lagging));
 
         Assert.Equal(KickViewerResult.NotHost, _playback.KickViewer("g2", lan.ViewerId).Result);
@@ -927,5 +975,114 @@ public sealed class RoomPlaybackServiceTests
         Assert.Equal("awayReturn", ret.Result.Mode);
         Assert.Equal(151_000, ret.Result.MissedMs);
         Assert.Equal(ViewerStates.Joining, _playback.Viewers(host.RoomId).Single(v => v.ViewerId == lan.ViewerId).State);
+    }
+
+    private static PlaybackOffer Transcode(int height)
+    {
+        var variant = new VideoVariant(height, 0, height * 10, $"{height}p");
+        return new PlaybackOffer(new StreamTracks(variant.Track("hevc"), null), variant.BitrateKbps / 1_000.0, variant);
+    }
+
+    private OpenedTicket Open(string connectionId, PlaybackOffer offer) => _playback.OpenTicket(
+        connectionId, 1, new PlaybackFile("/media/a.mkv", "video/mp4", 1, 1), offer, [Transcode(1080), Transcode(720), Transcode(480)])!;
+
+    private void FillAllSlots()
+    {
+        for (var i = 0; i < _rooms.GetOverview().Ceiling.MaxConcurrentEncodeSlots; i++)
+        {
+            _playback.Join($"s{i}", _inviteCode, $"S{i}", null);
+            Assert.Equal(PlaybackGrantStatuses.Ready, Open($"s{i}", Transcode(700 + (i * 2))).Admission.Status);
+        }
+    }
+
+    [Fact]
+    public void ViewersAtTheSameHeightUseOneSlotAndFullSlotsStillLetThemIn()
+    {
+        FillAllSlots();
+        var max = _rooms.GetOverview().Ceiling.MaxConcurrentEncodeSlots;
+        Assert.Equal(max, _rooms.GetOverview().Usage.UsedEncodeSlots);
+
+        _playback.Join("late", _inviteCode, "Lan", null);
+        Assert.Equal(PlaybackGrantStatuses.Ready, Open("late", Transcode(700)).Admission.Status);
+        Assert.Equal(max, _rooms.GetOverview().Usage.UsedEncodeSlots);
+
+        // Remux không tốn slot nên không bao giờ bị chặn vì hết slot.
+        Assert.Equal(PlaybackGrantStatuses.Ready, Open("late", new PlaybackOffer(null, 1)).Admission.Status);
+    }
+
+    // Đổi mức khi hết slot: slot của chính người đó tính là trống, nếu không họ mắc kẹt ở mức cũ.
+    [Fact]
+    public void ViewerAloneOnAVariantCanSwitchWhenSlotsAreFull()
+    {
+        FillAllSlots();
+
+        Assert.Equal(PlaybackGrantStatuses.Ready, Open("s0", Transcode(480)).Admission.Status);
+        Assert.Equal(PlaybackGrantStatuses.SlotExhausted, OpenLate(1080).Admission.Status);
+    }
+
+    private OpenedTicket OpenLate(int height)
+    {
+        _playback.Join("late", _inviteCode, "Lan", null);
+        return Open("late", Transcode(height));
+    }
+
+    [Fact]
+    public void SlotOfAViewerWhoLeftIsFreedAfterItsOwnShortGrace()
+    {
+        FillAllSlots();
+        _playback.Leave("s0");
+        _clock.Advance(TimeSpan.FromMilliseconds(RoomPlaybackService.ResourceGraceAfterLeaveMs));
+        Assert.Equal(PlaybackGrantStatuses.SlotExhausted, OpenLate(1080).Admission.Status);
+
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+
+        Assert.Equal(PlaybackGrantStatuses.Ready, OpenLate(1080).Admission.Status);
+    }
+
+    // Không cấp được và cũng không có gì để xem tạm: ticket cũ phải chết, nếu không bản cũ (có thể vượt trần) phát tiếp.
+    [Fact]
+    public void RefusedViewerHoldsNothing()
+    {
+        _playback.Join("c1", _inviteCode, "Host", _hostToken);
+        var before = Open("c1", new PlaybackOffer(null, 1)).Ticket!;
+
+        var refused = Open("c1", new PlaybackOffer(null, 1_000));
+
+        Assert.Equal(PlaybackGrantStatuses.UploadExhausted, refused.Admission.Status);
+        Assert.Null(refused.Ticket);
+        Assert.Null(_playback.FindTicket(before));
+        Assert.Equal(0, _rooms.GetOverview().Usage.UsedUploadMbps);
+    }
+
+    [Fact]
+    public void AskingForMoreNeverTakesAwayTheVariantBeingWatched()
+    {
+        _playback.Join("c1", _inviteCode, "Host", _hostToken);
+        var watching = Open("c1", Transcode(720)).Ticket;
+
+        var refused = Open("c1", new PlaybackOffer(null, 1_000));
+
+        Assert.Equal((PlaybackGrantStatuses.UploadExhausted, watching), (refused.Admission.Status, refused.Ticket));
+    }
+
+    // Rớt mạng rồi vào lại: video vẫn đang tải bằng ticket cũ, nên upload chưa được đem cho người khác.
+    [Fact]
+    public void UploadOfADisconnectedViewerIsKeptBrieflyAndRejoiningKeepsThePicture()
+    {
+        var total = _rooms.GetOverview().Ceiling.TotalUploadMbps;
+        var heavy = new PlaybackOffer(null, total * 0.7);
+        _playback.Join("c1", _inviteCode, "Host", _hostToken);
+        _playback.Join("c2", _inviteCode, "Lan", null);
+        var ticket = Open("c1", heavy).Ticket;
+
+        _playback.Leave("c1");
+        Assert.Equal(PlaybackGrantStatuses.UploadExhausted, Open("c2", heavy).Admission.Status);
+
+        _clock.Advance(TimeSpan.FromMilliseconds(RoomPlaybackService.ResourceGraceAfterLeaveMs + 1));
+        Assert.Equal(PlaybackGrantStatuses.Ready, Open("c2", heavy).Admission.Status);
+
+        _playback.Join("c3", _inviteCode, "Host", _hostToken);
+        var again = Open("c3", heavy);
+        Assert.Equal((PlaybackGrantStatuses.Ready, ticket), (again.Admission.Status, again.Ticket));
     }
 }

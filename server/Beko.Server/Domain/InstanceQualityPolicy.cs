@@ -100,38 +100,7 @@ public static class InstanceQualityPolicy
         return CanAllocateUpload(instanceCeiling.TotalUploadMbps, currentUsedUploadMbps, newRoomReservedUploadMbps);
     }
 
-    public static ResourceAdmissionResult CanAllocateStreamResources(
-        QualityCeilingSpec instanceCeiling,
-        double currentUsedUploadMbps,
-        int currentUsedEncodeSlots,
-        double additionalUploadMbps,
-        int additionalEncodeSlots)
-    {
-        if (double.IsNaN(additionalUploadMbps) || double.IsInfinity(additionalUploadMbps) || additionalUploadMbps < 0 || additionalEncodeSlots < 0)
-        {
-            return new ResourceAdmissionResult(false, "invalid_request", "Giá trị tài nguyên yêu cầu không hợp lệ.");
-        }
-
-        var uploadCheck = CanAllocateUpload(instanceCeiling.TotalUploadMbps, currentUsedUploadMbps, additionalUploadMbps);
-        if (!uploadCheck.Allowed)
-        {
-            return uploadCheck;
-        }
-
-        if (currentUsedEncodeSlots + additionalEncodeSlots > instanceCeiling.MaxConcurrentEncodeSlots)
-        {
-            return new ResourceAdmissionResult(
-                false,
-                "instance_encode_slots_exceeded",
-                string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"Instance đang dùng {currentUsedEncodeSlots}/{instanceCeiling.MaxConcurrentEncodeSlots} luồng mã hoá lại; không đủ chỗ cho {additionalEncodeSlots} luồng mới."));
-        }
-
-        return new ResourceAdmissionResult(true, null, null);
-    }
-
-    private static ResourceAdmissionResult CanAllocateUpload(
+    public static ResourceAdmissionResult CanAllocateUpload(
         double totalUploadMbps,
         double currentUsedUploadMbps,
         double additionalUploadMbps)

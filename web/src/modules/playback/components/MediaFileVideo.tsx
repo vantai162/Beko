@@ -1,5 +1,5 @@
 import { useEffect, type RefObject } from "react";
-import type { MediaPlayer, PlayerEvents } from "~/lib/playback/mediaPlayer";
+import { videoFailure, type MediaPlayer, type PlayerEvents } from "~/lib/playback/mediaPlayer";
 
 type MediaFileVideoProps = {
   videoRef: RefObject<HTMLVideoElement | null>;
@@ -7,10 +7,15 @@ type MediaFileVideoProps = {
   player: MediaPlayer;
   events: PlayerEvents;
   hidden: boolean;
+  // Bản xem tạm trong lúc Viewer chưa chọn mức.
+  blurred: boolean;
   onDimensions: (width: number, height: number) => void;
   onLoadedData: () => void;
   onEnded?: () => void;
 };
+
+// Lựa chọn UX: nhận ra cảnh nhưng rõ là chưa phải bản để xem.
+const PREVIEW_BLUR_PX = 12;
 
 export function MediaFileVideo({
   videoRef,
@@ -18,6 +23,7 @@ export function MediaFileVideo({
   player,
   events,
   hidden,
+  blurred,
   onDimensions,
   onLoadedData,
   onEnded,
@@ -41,11 +47,18 @@ export function MediaFileVideo({
       preload="auto"
       playsInline
       data-testid="media-file-video"
-      style={{ width: "100%", visibility: hidden ? "hidden" : "visible" }}
+      style={{
+        width: "100%",
+        visibility: hidden ? "hidden" : "visible",
+        filter: blurred ? `blur(${PREVIEW_BLUR_PX}px)` : undefined,
+      }}
       onLoadedMetadata={(e) => onDimensions(e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
       onLoadedData={onLoadedData}
       onEnded={onEnded}
-      onError={() => events.onError(null)}
+      onError={(e) => {
+        const { error, currentSrc } = e.currentTarget;
+        void videoFailure(error, currentSrc, (input, init) => fetch(input, init)).then(events.onError);
+      }}
     />
   );
 }

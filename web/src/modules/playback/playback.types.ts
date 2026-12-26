@@ -25,12 +25,13 @@ import type {
   SyncPolicy,
   SyncPolicyChange,
   VariantChangeReason,
+  VariantOption,
   ViewerCapabilityReportRequest,
   ViewerCapabilitySnapshot,
   WaitTimeoutChange,
 } from "~/lib/contracts";
-import type { MediaPlayer, RoomTarget } from "~/lib/playback/mediaPlayer";
-import type { PlaybackRequest } from "~/lib/playback/playbackRequest";
+import type { MediaPlayer, PlayerFailure, RoomTarget } from "~/lib/playback/mediaPlayer";
+import type { PlaybackChoice, PlaybackRequest } from "~/lib/playback/playbackRequest";
 import type { FormattedRoomNotice } from "~/lib/roomNotices";
 import type { JoinPhase } from "~/lib/sync/joining";
 import type { SyncZone } from "~/lib/sync/zones";
@@ -80,8 +81,17 @@ export type MediaFilePlayback = {
   player: { key: string; media: MediaPlayer } | null;
   // Lý do server đưa ra khi không phát được; reason null là lỗi của chính thẻ video.
   failure: { reason: string | null } | null;
-  onError: (reason: string | null) => void;
+  onError: (failure: PlayerFailure) => void;
   retry: () => void;
+  // Hỏi lại các mức còn chỗ, không nạp lại video.
+  refresh: () => void;
+  // Hết Encode Slot hoặc hết upload, chờ Viewer chọn hoặc chờ có chỗ. Hình đang hiện (nếu có) chỉ là xem tạm.
+  overloaded: { reason: string; options: readonly VariantOption[] } | null;
+  // Server mã hoá hình chậm hơn thời gian thực.
+  slow: boolean;
+  onSlow: (slow: boolean) => void;
+  choice: PlaybackChoice;
+  choose: (choice: PlaybackChoice) => void;
 };
 
 export type PlaybackSync = {

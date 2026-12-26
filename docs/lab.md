@@ -10,24 +10,26 @@ Degrade then Skip ([#11](https://github.com/vantai162/Beko/issues/11)).
 ## Chạy
 
 ```bash
-scripts/lab.sh run                                   # mọi kịch bản × mọi Sync Policy, 5 Viewer, ~30 phút
+scripts/lab.sh run                                   # mọi cách phát × kịch bản × Sync Policy, 5 Viewer, ~1 giờ
+scripts/lab.sh run --playback mixed --scenarios steady     # chỉ phòng trộn Direct Play, Remux và Transcode
 scripts/lab.sh run --scenarios seek,reconnect --policies free --repeat 3
 scripts/lab.sh compare lab-results/<mới>/summary.json      # so với baseline thời gian hồi phục (#22)
 scripts/lab.sh compare lab-results/<cũ>/summary.json lab-results/<mới>/summary.json
 ```
 
 Cần Chrome hoặc Edge (`CHROME=<đường dẫn>` nếu không ở `PATH`), Node 22+, .NET 10 SDK, Go 1.27, `ffmpeg` và `ffprobe`,
-`npm install` trong `web/`. Media server chỉ dùng để phân tích file trước khi phát (Media Analysis).
+`npm install` trong `web/`. Máy không có Go: đặt `MEDIA_BIN` là đường dẫn media server đã build.
 
 Mặc định `lab.sh` tự dựng một media server và một coordinator riêng (file SQLite tạm, admin password ngẫu nhiên, cổng trống,
 `BEKO_MAX_ROOMS=1000` vì mỗi lượt một Room) và Vite dev, rồi dọn khi xong; không đụng `beko.db` hay service đang chạy.
-`--attach` dùng service có sẵn, cần `BASE_URL`, `API_URL`, `BEKO_ADMIN_PASSWORD`, `LAB_MEDIA_PATH` (đường dẫn của file lab
-trong thư mục media của instance) và đủ chỗ cho số Room sẽ tạo.
+`--attach` dùng service có sẵn, cần `BASE_URL`, `API_URL`, `BEKO_ADMIN_PASSWORD`, `LAB_MEDIA_PATH` và `LAB_MIXED_MEDIA_PATH` (đường dẫn của hai
+file lab trong thư mục media của instance) và đủ chỗ cho số Room sẽ tạo.
 
 | Tuỳ chọn | Mặc định | |
 |---|---|---|
 | `--scenarios` | mọi kịch bản | Danh sách cách nhau bởi dấu phẩy, tên ở bảng dưới |
 | `--policies` | `waitForAll,degradeThenSkip,free` | Free là nhóm đối chứng ([sync-policy.md](product/sync-policy.md) mục 3) |
+| `--playback` | `direct,mixed` | `direct`: mọi Viewer Direct Play. `mixed`: hai người đầu Direct Play, người cuối Transcode hình, còn lại Remux |
 | `--viewers` | 5 | Viewer đầu là Host |
 | `--repeat` | 1 | Số lượt mỗi tổ hợp × kịch bản; số đo các lượt được gộp |
 | `--parallel` | 1 | Số Room chạy cùng lúc trên cùng coordinator; 2 vừa sức máy 11 nhân, 3 làm hết CPU |
@@ -46,10 +48,19 @@ Lab canh CPU của máy trong lúc chạy kịch bản: lượt nào có hơn 2 
 
 ## Kịch bản
 
-Mọi tổ hợp (Delivery Mode, Source) có trong app chạy với mọi Sync Policy. Hiện chỉ có (Client Playback, Media File):
-mọi Viewer Direct Play cùng một file từ server (`web/lab/media/multi-viewer/source.mp4`, 90 s, 640×360 24 fps H.264 + AAC,
+Mọi tổ hợp (Delivery Mode, Source, cách phát) có trong app chạy với mọi Sync Policy. Hiện có (Client Playback, Media File) với
+hai cách phát.
+
+`direct`: mọi Viewer Direct Play cùng một file từ server (`web/lab/media/multi-viewer/source.mp4`, 90 s, 640×360 24 fps H.264 + AAC,
 ~900 kbit/s, tạo bằng `ffmpeg` cùng công thức với `playout-lab.sh`). Baseline cũ hơn #47 đo với file nằm sẵn trên máy
-từng Viewer. Khi có cặp mới (Server Stream, External URL) hay cách phát mới (Remux, Transcode), thêm vào `COMBINATIONS` trong `scripts/lab/lab.mjs` và cách vào Room tương ứng.
+từng Viewer.
+
+`mixed`: cùng một file nhưng mỗi người nhận một cách ([#47](https://github.com/vantai162/Beko/issues/47)). File này có số thứ tự
+frame in thành dải ô ở mép trên. Máy lab nào cũng Direct Play được, nên lab sửa cách phát trong yêu cầu `OpenPlayback` của trang;
+từ đó trở đi là đường thật. Mỗi Viewer cứ 6 frame đọc số in trong hình một lần rồi so với timestamp của chính frame đó. Cột "Frame lệch số
+in" phải là 0: khi đó Skew theo timestamp cũng là Skew theo số thứ tự frame, kể cả với người đang Transcode.
+
+Khi có cặp mới (Server Stream, External URL), thêm vào `COMBINATIONS` trong `scripts/lab/lab.mjs` và cách vào Room tương ứng.
 
 | Kịch bản | Làm gì | Đo |
 |---|---|---|
@@ -143,6 +154,44 @@ p50 / p95; "chưa về": percentile rơi vào lần chưa về In sync trước 
 - **Hồi phục theo In sync chậm hơn hồi phục theo Skew nhiều lần** (seek 2–4 s so với 0,3–0,5 s): mốc In sync gồm 1 s
   giữ lệch nhỏ và vòng Drift Correction, còn Skew giữa các Viewer về dưới 100 ms gần như ngay. Một lần resume dưới mỗi
   policy chưa về In sync trong 8 s trước lệnh kế tiếp; phân phối đầy đủ ở [recovery-baseline.md](research/recovery-baseline.md).
+
+### Phòng trộn ba cách phát (#47)
+
+2026-12-26, `scripts/lab.sh run --playback mixed --scenarios steady,seek,pauseResume,lateJoin,reconnect --repeat 4`: 2 Direct Play, 2 Remux,
+1 Transcode hình, Chrome 159 headless, FFmpeg 9.0.2, Apple M3 Pro 11 CPU. ms; hồi phục p50 / p95.
+
+| Sync Policy | Kịch bản | p50 ổn định | p99 ổn định | Frame lệch số in | Hồi phục (In sync) | Hồi phục (Skew < 100 ms) |
+|---|---|---|---|---|---|---|
+| Wait for All | steady | 34 | 60 | 0/4 774 |  |  |
+| Wait for All | seek | 29 | 60 | 0/4 620 | 3 180 / 4 540 | 239 / 456 |
+| Wait for All | pauseResume | 29 | 301 (*) | 0/3 411 | 0 / 6 979 | 305 / 481 |
+| Wait for All | lateJoin | 27 | 56 | 0/1 994 | 3 286 / 3 309 |  |
+| Wait for All | reconnect | 34 | 57 | 0/3 031 | 3 308 / 3 365 |  |
+| Degrade then Skip | steady | 27 | 59 | 0/4 853 |  |  |
+| Degrade then Skip | seek | 32 | 60 | 0/4 650 | 3 969 / 4 557 | 208 / 457 |
+| Degrade then Skip | pauseResume | 29 | 58 | 0/3 408 | 0 / 5 527 | 219 / 321 |
+| Degrade then Skip | lateJoin | 16 | 52 | 0/2 003 | 3 312 / 3 328 |  |
+| Degrade then Skip | reconnect | 31 | 55 | 0/3 041 | 3 322 / 3 350 |  |
+| Free | steady | 18 | 37 | 0/4 878 |  |  |
+| Free | seek | 19 | 33 | 0/4 741 | chưa về | 282 / 462 |
+| Free | pauseResume | 15 | 27 | 0/3 423 | chưa về | 372 / 452 |
+| Free | lateJoin | 114 | 138 | 0/2 010 | 3 310 / 3 332 |  |
+| Free | reconnect | 36 | 140 | 0/3 062 | 3 312 / 3 357 |  |
+
+(*) Không phải lệch hình. Hai cửa sổ sát lệnh Pause bị nội suy nối frame cuối trước khi dừng với frame đầu sau 4 s dừng; cùng lúc đó không
+Viewer nào lệch nhịp phòng quá 150 ms. Phòng toàn Direct Play cũng có loại cửa sổ này.
+
+Chạy lại seek và pauseResume sau khi sửa lệnh Seek tới trước mốc của Play (4 lượt, p50 / p99 ổn định, 0 frame lệch số in):
+Wait for All 34 / 58 và 29 / 58; Degrade then Skip 31 / 59 và 31 / 63. Có 1–2 lần seek hoặc resume mỗi ô không về In sync trước lệnh kế
+tiếp, như bảng trên; Skew vẫn về dưới 100 ms trong ≤ 0,5 s.
+
+- Late join và reconnect trong bảng đo trước khi sửa nhịp đo clock; sau khi sửa, phòng toàn Direct Play từ 3,3 còn 2,9 s
+  ([recovery-baseline](research/recovery-baseline.md)).
+- **Có người Transcode, Skew không vỡ**: 53 899 frame đã đọc, không frame nào lệch số in trong hình. Wait for All và Degrade then Skip có p99 ổn định
+  52–60 ms.
+- **p50 là 16–34 ms**, có ô hơi trên mục tiêu 30 ms. Đo xen kẽ cùng buổi, kịch bản `steady`: phòng toàn Direct Play p50 30, p99 58 ms; phòng trộn
+  31 và 56 ms. Chênh lệch này không đến từ Remux hay Transcode.
+- **Free vượt 100 ms sau late join và reconnect** (138–140 ms), như trước #47: không có gì kéo người vào sau về nhịp chung.
 
 ## Giới hạn
 

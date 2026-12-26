@@ -243,18 +243,12 @@ public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture
 
         // Kiểm tra tài nguyên phát và encode slot dùng chung giữa Room 1 và Room 2 trực tiếp qua Coordinator service.
         var coordinator = configuredFactory.Services.GetRequiredService<InstanceCoordinatorService>();
-        var allocRoom1 = coordinator.AllocateRoomResources(room1.Room.RoomId, additionalUploadMbps: 55, additionalEncodeSlots: 3);
-        Assert.True(allocRoom1.Succeeded);
+        coordinator.SetRoomUsage(room1.Room.RoomId, uploadMbps: 55, encodeSlots: 3);
 
-        // Đã dùng max(45,55)=55 + 35 = 90 Mbit/s upload và 3/4 encode slots.
-        var allocRoom2TooManySlots = coordinator.AllocateRoomResources(room2.Room.RoomId, additionalUploadMbps: 10, additionalEncodeSlots: 2);
-        Assert.False(allocRoom2TooManySlots.Succeeded);
-        Assert.Equal("instance_encode_slots_exceeded", allocRoom2TooManySlots.Error?.Code);
+        // Room 2 được dùng phần còn lại: 100 − max(45, 55) Mbit/s và 1/4 Encode Slot.
+        Assert.Equal(new RoomCapacity(4, 1, 100, 45), coordinator.CapacityFor(room2.Room.RoomId));
 
-        // Room 2 lấy đúng 1 slot và +5 Mbit/s còn lại -> thành công (tổng 95/100 Mbit/s, 4/4 slots).
-        var allocRoom2Ok = coordinator.AllocateRoomResources(room2.Room.RoomId, additionalUploadMbps: 40, additionalEncodeSlots: 1);
-        Assert.True(allocRoom2Ok.Succeeded);
-
+        coordinator.SetRoomUsage(room2.Room.RoomId, uploadMbps: 40, encodeSlots: 1);
         var overviewFull = coordinator.GetOverview();
         Assert.Equal(95, overviewFull.Usage.UsedUploadMbps);
         Assert.Equal(4, overviewFull.Usage.UsedEncodeSlots);
@@ -265,59 +259,6 @@ public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture
         Assert.Equal(1, overviewAfterClose.Usage.ActiveRoomCount);
         Assert.Equal(40, overviewAfterClose.Usage.UsedUploadMbps);
         Assert.Equal(1, overviewAfterClose.Usage.UsedEncodeSlots);
-    }
-
-    [Fact]
-    public async Task SingleExtraEncodeSlotSharesTheRunningVariantInsteadOfBlockingTheViewer()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var configuredFactory = CreateConfiguredFactory();
-        using var client = configuredFactory.CreateClient();
-
-        var roomRes = await client.PostAsJsonAsync(
-            new Uri("/api/rooms", UriKind.Relative),
-            new CreateRoomRequest("test-admin-secret", "Phòng Phim", "Minh", null, false, 1080, 60, 10),
-            ct);
-        var room = await roomRes.Content.ReadFromJsonAsync<CreateRoomResponse>(ct);
-        Assert.NotNull(room);
-
-        var coordinator = configuredFactory.Services.GetRequiredService<InstanceCoordinatorService>();
-        Assert.True(coordinator.AllocateRoomResources(room.Room.RoomId, additionalUploadMbps: 10, additionalEncodeSlots: 4).Succeeded);
-        Assert.Equal(0, coordinator.GetOverview().Usage.RemainingEncodeSlots);
-
-        // Hết slot: Viewer đến sau được dùng chung Variant đang chạy, không bị chặn, không phải chờ.
-        var shared = coordinator.AllocateRoomResources(room.Room.RoomId, additionalUploadMbps: 0, additionalEncodeSlots: 1);
-
-        Assert.True(shared.Succeeded);
-        Assert.NotNull(shared.Sharing);
-        Assert.Equal(EncodeSharingActions.ShareRunningVariant, shared.Sharing.Action);
-        Assert.Equal(EncodeSlotSharingPolicy.ReasonServerLoad, shared.Sharing.Reason);
-        Assert.Equal(4, coordinator.GetOverview().Usage.UsedEncodeSlots);
-    }
-
-    [Fact]
-    public async Task BulkEncodeSlotRequestStillFailsButExplainsWhatHappensInstead()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        using var configuredFactory = CreateConfiguredFactory();
-        using var client = configuredFactory.CreateClient();
-
-        var roomRes = await client.PostAsJsonAsync(
-            new Uri("/api/rooms", UriKind.Relative),
-            new CreateRoomRequest("test-admin-secret", "Phòng Phim", "Minh", null, false, 1080, 60, 10),
-            ct);
-        var room = await roomRes.Content.ReadFromJsonAsync<CreateRoomResponse>(ct);
-        Assert.NotNull(room);
-
-        var coordinator = configuredFactory.Services.GetRequiredService<InstanceCoordinatorService>();
-        Assert.True(coordinator.AllocateRoomResources(room.Room.RoomId, additionalUploadMbps: 10, additionalEncodeSlots: 4).Succeeded);
-
-        var tooMany = coordinator.AllocateRoomResources(room.Room.RoomId, additionalUploadMbps: 0, additionalEncodeSlots: 2);
-
-        Assert.False(tooMany.Succeeded);
-        Assert.Equal("instance_encode_slots_exceeded", tooMany.Error?.Code);
-        Assert.NotNull(tooMany.Sharing);
-        Assert.NotEqual(EncodeSharingActions.None, tooMany.Sharing.Action);
     }
 
     [Fact]

@@ -221,8 +221,8 @@ public sealed class PlaybackControllerTests : IDisposable
         var rooms = app.Services.GetRequiredService<RoomPlaybackService>();
         rooms.Join("c1", created.Room.InviteCode, "Host", created.HostToken);
         var info = new FileInfo(FilePath);
-        var ticket = rooms.IssueTicket("c1", 1, new PlaybackFile(
-            FilePath, "video/mp4", size, new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds()));
+        var ticket = rooms.OpenTicket("c1", 1, new PlaybackFile(
+            FilePath, "video/mp4", size, new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds()), new PlaybackOffer(null, 1), [])!.Ticket;
 
         using var response = await http.GetAsync($"/api/playback/{ticket}/file", HttpCompletionOption.ResponseHeadersRead, ct);
         await Task.Delay(TimeSpan.FromSeconds(4), ct);
@@ -245,7 +245,7 @@ public sealed class PlaybackControllerTests : IDisposable
         await using var host = await HostWithSourceAsync(ct);
         var grant = await host.InvokeAsync<PlaybackGrant>(
             "OpenPlayback", new OpenPlaybackRequest(2, PlaybackMethods.TranscodeAudio, AudioCodec: PlaybackAudioCodecs.Flac), ct);
-        Assert.Equal(new PlaybackSegments(60_000, 0, HasAudio: true), grant.Segments);
+        Assert.Equal(new PlaybackSegments(60_000, 0, HasVideo: true, AudioCodec: "flac"), grant.Segments);
 
         using var segment = await _http.GetAsync($"{grant.Url}/audio/segment?atMs=5000&seq=3", ct);
         Assert.Equal(FakeMedia.Segment, await segment.Content.ReadAsByteArrayAsync(ct));

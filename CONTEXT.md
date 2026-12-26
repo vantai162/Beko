@@ -75,6 +75,11 @@ How a Variant reaches a Viewer: Direct Play (the file as is), Remux (same pictur
 Transcode (picture or sound re-encoded; may be the sound alone).
 _Avoid_: Direct Stream (easily confused with Server Stream)
 
+**Encode Slot**:
+Permission for one live Transcode of the picture. Viewers of a Room who watch the same Variant share one slot; copying the
+picture or re-encoding only the sound needs none. When none is left, a Viewer may watch a Variant that is already running.
+_Avoid_: Encoder instance, transcode session
+
 **Media Analysis**:
 What Beko learns about a Media File when it is added: its true frame rate (constant, variable, telecined), codecs,
 HDR, audio tracks and subtitles, and warnings about what will be costly to play.

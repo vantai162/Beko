@@ -179,7 +179,7 @@ export type SourceChange = {
 };
 
 // Phát Media File từ server (#47): server/Beko.Server/Contracts/PlaybackContracts.cs.
-export type PlaybackMethodKind = "directPlay" | "remux" | "transcodeAudio" | "transcodeVideo";
+export type PlaybackMethodKind = "directPlay" | "remux" | "transcodeAudio" | "transcodeVideo" | "audioOnly";
 
 export type PlaybackAudioCodec = "copy" | "flac" | "aac";
 
@@ -188,19 +188,40 @@ export type OpenPlaybackRequest = {
   method: PlaybackMethodKind;
   audioTrackIndex: number;
   audioCodec: PlaybackAudioCodec;
+  // Mức Transcode hình Viewer chọn; null: mức cao nhất server cho phép.
+  videoHeight: number | null;
 };
 
-// Phát bằng MSE (Remux, Transcode; docs/adr/0003). timestampOffsetMs đưa PTS của file về thời gian media.
-export type PlaybackSegments = { durationMs: number; timestampOffsetMs: number; hasAudio: boolean };
+// Phát bằng MSE (Remux, Transcode; docs/adr/0003). timestampOffsetMs đưa PTS của file về thời gian media. audioCodec là
+// cách coordinator thật sự cấp, có thể khác yêu cầu; null: không có tiếng.
+export type PlaybackSegments = {
+  durationMs: number;
+  timestampOffsetMs: number;
+  hasVideo: boolean;
+  audioCodec: PlaybackAudioCodec | null;
+};
 
-// url là đường dẫn file khi segments null, là gốc của các đoạn khi có segments.
+// Một mức Transcode hình để chọn. running: có người trong Room đang xem.
+export type VariantOption = {
+  height: number;
+  label: string;
+  available: boolean;
+  running: boolean;
+  lockedReason: string | null;
+};
+
+// url là đường dẫn file khi segments null, là gốc của các đoạn khi có segments. videoHeight khác null: hình được mã hoá lại.
+// Hết Encode Slot hoặc hết upload: url là bản đang chạy để xem tạm, null là không có bản nào.
 export type PlaybackGrant =
   | {
-      status: "ready";
+      status: "ready" | "slot_exhausted" | "upload_exhausted";
       sourceSeq: number;
-      url: string;
+      url: string | null;
       method: PlaybackMethodKind;
       segments: PlaybackSegments | null;
+      videoHeight: number | null;
+      reason: string | null;
+      options: VariantOption[];
     }
   | { status: "unavailable"; sourceSeq: number; code: string; reason: string };
 
@@ -219,6 +240,8 @@ export const segmentApi = {
     startMs: "Beko-Start-Ms",
     endMs: "Beko-End-Ms",
     keyframe: "Beko-Keyframe",
+    // Có khi Transcode hình chạy chậm hơn thời gian thực.
+    slow: "Beko-Encode-Slow",
   },
 } as const;
 
