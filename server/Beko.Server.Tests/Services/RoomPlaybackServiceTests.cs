@@ -1002,6 +1002,96 @@ public sealed class RoomPlaybackServiceTests
         Assert.Equal(ViewerStates.Joining, _playback.Viewers(host.RoomId).Single(v => v.ViewerId == lan.ViewerId).State);
     }
 
+    [Fact]
+    public void SwitchingPolicyAwayFromWaitForAllAndBackReevaluatesLaggingViewersWithoutStaleFallback()
+    {
+        var binh = WatchingTogether();
+        var waitPause = _playback.ReportViewerEvent("c2", StateChanged(ViewerStates.Lagging)).Update!;
+        Assert.True(waitPause.Wait!.Active);
+
+        // Chuyển sang Degrade then Skip -> đợt chờ kết thúc ngay, Bình thôi bị chờ.
+        _clock.Advance(TimeSpan.FromSeconds(2));
+        var toDegrade = _playback.SetSyncPolicy("c1", SyncPolicies.DegradeThenSkip);
+        Assert.Equal(SyncPolicyResult.Changed, toDegrade.Result);
+        Assert.False(toDegrade.Update!.Wait!.Active);
+        Assert.Equal(WaitEndReasons.Cancelled, toDegrade.Update.Wait.EndReason);
+        Assert.Equal("Host", toDegrade.Update.Wait.EndedBy);
+        Assert.Equal(PlaybackCommandKind.Play, toDegrade.Update.Command!.Kind);
+
+        // Bật lại Wait for All ngay trong vòng 20 s khi Bình vẫn Lagging -> bắt đầu đợt chờ mới, không rơi fallback oan.
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        var backToWait = _playback.SetSyncPolicy("c1", SyncPolicies.WaitForAll);
+        Assert.Equal(SyncPolicyResult.Changed, backToWait.Result);
+        Assert.True(backToWait.Update!.Wait!.Active);
+        Assert.Equal([binh], backToWait.Update.Wait.Waiting.Select(v => v.ViewerId));
+        Assert.Equal(PlaybackCommandKind.Pause, backToWait.Update.Command!.Kind);
+    }
+
+    [Fact]
+    public void LiveRoomWaitAccumulatesDelayAndHostJumpsToLiveEndingAnyWait()
+    {
+        var liveRoom = _rooms.CreateRoom(
+            "test",
+            new CreateRoomRequest(
+                "test-admin-secret",
+                "Phòng Live",
+                "Host",
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                null,
+                SourceKinds.VirtualBrowser,
+                null,
+                PlayoutPriorities.Synchronized,
+                "https://example.com",
+                SyncPolicies.WaitForAll),
+            null).Payload!;
+        _playback.Join("h1", liveRoom.Room.InviteCode, "Host", liveRoom.HostToken);
+        _playback.Join("g1", liveRoom.Room.InviteCode, "Bình", null);
+
+        // Không phải live hoặc không phải Host hoặc không ở Wait for All đều bị từ chối rõ ràng.
+        WatchingTogether();
+        Assert.Equal(JumpToLiveResult.NotLive, _playback.JumpToLive("c1").Result);
+        Assert.Equal(JumpToLiveResult.NotHost, _playback.JumpToLive("g1").Result);
+
+        _playback.Play("h1");
+        _clock.Advance(TimeSpan.FromSeconds(10));
+
+        // Đợt chờ #1 dài 4 s -> cộng dồn 4 s, không tự đuổi về khi chạy tiếp.
+        var wait1 = _playback.ReportViewerEvent("g1", StateChanged(ViewerStates.Lagging)).Update!;
+        Assert.True(wait1.LiveState!.Paused);
+        _clock.Advance(TimeSpan.FromSeconds(4));
+        var resume1 = _playback.ReportViewerEvent("g1", StateChanged(ViewerStates.InSync)).Update!;
+        Assert.False(resume1.LiveState!.Paused);
+        Assert.Equal(4_000, resume1.LiveState.AccumulatedDelayMs);
+
+        // Quá cửa sổ re-wait (20 s) vào đợt chờ #2 dài 3 s (vẫn đang chờ), tổng trễ = 7 s -> Host đưa cả phòng về gần live.
+        _clock.Advance(TimeSpan.FromSeconds(25));
+        var wait2 = _playback.ReportViewerEvent("g1", StateChanged(ViewerStates.Lagging)).Update!;
+        Assert.True(wait2.Wait!.Active);
+        _clock.Advance(TimeSpan.FromSeconds(3));
+        _telemetry.Drain(0);
+
+        var jump = _playback.JumpToLive("h1");
+        Assert.Equal(JumpToLiveResult.Jumped, jump.Result);
+        Assert.Equal(7_000, jump.SkippedDelayMs);
+        Assert.Equal(PlaybackCommandKind.Seek, jump.Update!.Command!.Kind);
+        Assert.True(jump.Update.Command.Anchor.Playing);
+        Assert.Equal(0, jump.Update.LiveState!.AccumulatedDelayMs);
+        Assert.False(jump.Update.LiveState.Paused);
+        Assert.False(jump.Update.Wait!.Active);
+        Assert.Equal(WaitEndReasons.Cancelled, jump.Update.Wait.EndReason);
+        Assert.Equal(RoomNoticeKinds.ReturnedToLive, jump.Notice!.Kind);
+        Assert.Contains(_telemetry.Drain(0), r => r.Kind == TelemetryKinds.JumpedToLive);
+
+        // Khi đổi sang Degrade then Skip (hoặc Interactive) thì JumpToLive bị khoá theo rule.
+        Assert.Equal(SyncPolicyResult.Changed, _playback.SetSyncPolicy("h1", SyncPolicies.DegradeThenSkip).Result);
+        Assert.Equal(JumpToLiveResult.RequiresWaitForAll, _playback.JumpToLive("h1").Result);
+    }
+
     private static PlaybackOffer Transcode(int height)
     {
         var variant = new VideoVariant(height, 0, height * 10, $"{height}p");

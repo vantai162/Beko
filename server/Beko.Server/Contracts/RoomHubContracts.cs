@@ -126,7 +126,8 @@ public sealed record RoomSnapshot(
     RoomQualityCeiling Ceiling,
     HostGrace? HostGrace = null,
     RoomBreakState? BreakState = null,
-    bool MediaEnded = false);
+    bool MediaEnded = false,
+    RoomLiveState? LiveState = null);
 
 // Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
 public static class SyncPolicies
@@ -183,7 +184,19 @@ public static class RoomHubEvents
 
     public const string RoomNotice = "RoomNotice";
 
+    public const string LiveStateChanged = "LiveStateChanged";
     public const string MediaEndedChanged = "MediaEndedChanged";
+}
+
+// Trạng thái trễ live cộng dồn cho Source live (Virtual Browser / Host Screen) khi Synchronized + Wait for All
+// (sync-policy.md mục 4).
+public sealed record RoomLiveState(
+    bool IsLive,
+    long AccumulatedDelayMs,
+    bool Paused,
+    long? PausedAtServerMs)
+{
+    public static readonly RoomLiveState Inactive = new(false, 0, false, null);
 }
 
 public sealed record MediaEndedState(
@@ -266,6 +279,7 @@ public static class RoomNoticeKinds
     public const string BreakResumedEarly = "breakResumedEarly";
     public const string BreakSteppedAway = "breakSteppedAway";
     public const string BreakReturned = "breakReturned";
+    public const string ReturnedToLive = "returnedToLive";
     public const string MediaEnded = "mediaEnded";
 }
 

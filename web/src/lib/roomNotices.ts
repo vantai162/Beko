@@ -247,6 +247,23 @@ export function formatRoomNoticeEvent(notice: RoomNotice): FormattedRoomNotice {
         atServerMs: notice.atServerMs,
       };
     }
+    case "returnedToLive": {
+      const skippedMs = detail && /^\d+$/.test(detail) ? Number(detail) : 0;
+      const text =
+        skippedMs >= 1000
+          ? `${actor} đã đưa cả phòng về gần live (bỏ qua ${formatMediaPosition(skippedMs)} đã chờ)`
+          : `${actor} đã đưa cả phòng về gần live`;
+      return {
+        id: `notice-${notice.kind}-${notice.atServerMs}-${actor}`,
+        category: "playbackCommand",
+        severity: "info",
+        text,
+        actorName: actor,
+        durationSec,
+        isMajor: notice.isMajor,
+        atServerMs: notice.atServerMs,
+      };
+    }
     case "mediaEnded":
       return {
         id: `notice-${notice.kind}-${notice.atServerMs}`,

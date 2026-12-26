@@ -1,4 +1,4 @@
-import type { PlaybackControl, RoomWait } from "~/lib/contracts";
+import type { PlaybackControl, RoomLiveState, RoomWait } from "~/lib/contracts";
 
 // Cùng giá trị với WaitForAllRules của coordinator (server/Beko.Server/Domain/WaitForAll.cs); đều là lựa chọn UX.
 export const DEFAULT_WAIT_TIMEOUT_MS = 15_000;
@@ -50,3 +50,23 @@ export const IDLE_WAIT: RoomWait = {
   endedBy: null,
   fallenBack: [],
 };
+
+export const IDLE_LIVE_STATE: RoomLiveState = {
+  isLive: false,
+  accumulatedDelayMs: 0,
+  paused: false,
+  pausedAtServerMs: null,
+};
+
+export function liveDelayMsAt(live: RoomLiveState, serverNowMs: number): number {
+  if (!live.isLive) {
+    return 0;
+  }
+  const currentPause =
+    live.paused && live.pausedAtServerMs !== null ? Math.max(0, serverNowMs - live.pausedAtServerMs) : 0;
+  return Math.max(0, live.accumulatedDelayMs + currentPause);
+}
+
+export function liveDelaySeconds(live: RoomLiveState, serverNowMs: number): number {
+  return Math.floor(liveDelayMsAt(live, serverNowMs) / 1000);
+}

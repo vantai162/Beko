@@ -30,6 +30,7 @@ public static class TelemetryKinds
     public const string BreakStateChanged = "breakStateChanged";
     public const string ViewerSkipped = "viewerSkipped";
     public const string ServerDegraded = "serverDegraded";
+    public const string JumpedToLive = "jumpedToLive";
     public const string EmptyRoomPaused = "emptyRoomPaused";
     public const string MediaEnded = "mediaEnded";
     public const string RoomExpired = "roomExpired";

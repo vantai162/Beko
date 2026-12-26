@@ -161,10 +161,15 @@ describe("Free", () => {
   it("takes effect at once when the Host switches mid-playback", () => {
     const controller = createDriftController(driftCorrectionFor("waitForAll"), CLIENT_PLAYBACK_ZONES, 0);
     expect(play(controller, () => 120, 1_000).corrections.at(-1)).not.toEqual({ kind: "rate", rate: 1 });
+    expect(controller.currentZone()).toBe("correcting");
 
     controller.setConfig(driftCorrectionFor("free"));
 
+    expect(controller.currentZone()).toBe("lagging");
     expect(play(controller, () => 120, 1_000).corrections.at(-1)).toEqual({ kind: "rate", rate: 1 });
+
+    controller.setConfig(driftCorrectionFor("degradeThenSkip"));
+    expect(controller.currentZone()).toBe("correcting");
   });
 
   it("while the Room is paused, is In sync only at the pause position with enough data to play on", () => {

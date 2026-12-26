@@ -8,7 +8,7 @@ import { isSameStep } from "~/lib/playback/degradeSteps";
 import type { MediaPlayer } from "~/lib/playback/mediaPlayer";
 import { playbackRequestFor, type PlayedTrack } from "~/lib/playback/playbackRequest";
 import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
-import { DELIVERY_MODE_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
+import { DELIVERY_MODE_LABELS, SOURCE_LABELS, isLiveSourceKind } from "~/lib/source/sourceRules";
 import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
 import { BreakRequestBanner } from "~/modules/playback/components/BreakRequestBanner";
 import { ClaimHostModal } from "~/modules/playback/components/ClaimHostModal";
@@ -34,6 +34,7 @@ import {
   useBreakCountdown,
   useDeviceBaselineProbe,
   useHostGraceCountdown,
+  useLiveDelaySeconds,
   useMediaFilePlayback,
   usePlaybackSync,
   useRoomForecastContext,
@@ -43,7 +44,7 @@ import {
   useWaitCountdown,
 } from "~/modules/playback/playback.hooks";
 import type { DegradeHandle } from "~/modules/playback/playback.types";
-import { formatQualityCeilingSummary } from "~/lib/roomSettings";
+import { formatQualityCeilingSummary, jumpToLiveAccess } from "~/lib/roomSettings";
 import { useViewerCapabilities } from "~/modules/player/player.hooks";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
@@ -246,6 +247,7 @@ export function RoomPlaybackPage() {
   const secondsLeft = useWaitCountdown(sync.wait, sync.serverNowMs);
   const graceSecondsLeft = useHostGraceCountdown(sync.hostGrace, sync.serverNowMs);
   const breakSecondsLeft = useBreakCountdown(sync.breakState, sync.serverNowMs);
+  const liveDelaySec = useLiveDelaySeconds(sync.liveState, sync.serverNowMs);
 
   const handleConfirmName = () => {
     const trimmed = draftName.trim();
@@ -395,6 +397,13 @@ export function RoomPlaybackPage() {
   const joined = joinedRoom !== null;
   const roomTitle = joinedRoom ? joinedRoom.name : inviteLookup.room.name;
   const canControl = joined && canControlPlayback(sync.playbackControl, isHost);
+  const liveAccess = jumpToLiveAccess({
+    source: sync.sourceSpec.source,
+    syncPolicy: sync.syncPolicy,
+    playoutPriority: sync.sourceSpec.playoutPriority,
+    isHost,
+    joined,
+  });
   const controlsDisabledReason = !joined
     ? "Chưa vào Room"
     : baselineProbe.kind !== "ready"
@@ -629,6 +638,17 @@ export function RoomPlaybackPage() {
             <PlaybackControls
               disabled={!canControl || baselineProbe.kind !== "ready"}
               disabledReason={controlsDisabledReason}
+              allowSeek={!isLiveSourceKind(sync.sourceSpec.source)}
+              liveControls={
+                liveAccess.visible
+                  ? {
+                      liveDelaySeconds: liveDelaySec,
+                      jumpDisabled: !liveAccess.enabled,
+                      jumpDisabledReason: liveAccess.disabledReason,
+                      onJumpToLive: () => void sync.jumpToLive().catch(() => undefined),
+                    }
+                  : null
+              }
               onPlay={sync.play}
               onPause={sync.pause}
               onSeek={sync.seek}

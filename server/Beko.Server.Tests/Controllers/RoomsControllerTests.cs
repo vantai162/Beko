@@ -391,4 +391,38 @@ public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture
         Assert.Equal(PlaybackControls.HostOnly, customRoom.PlaybackControl);
         Assert.Equal(new RoomQualityCeiling(720, 30, 10), customRoom.Ceiling);
     }
+
+    [Theory]
+    [InlineData(SourceKinds.MediaFile, SyncPolicies.WaitForAll)]
+    [InlineData(SourceKinds.ExternalUrl, SyncPolicies.WaitForAll)]
+    [InlineData(SourceKinds.VirtualBrowser, SyncPolicies.DegradeThenSkip)]
+    [InlineData(SourceKinds.HostScreen, SyncPolicies.DegradeThenSkip)]
+    public async Task CreatesRoomsWithDefaultSyncPolicyMatchingEachSourceKind(string source, string expectedPolicy)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var configuredFactory = CreateConfiguredFactory();
+        using var client = configuredFactory.CreateClient();
+
+        var response = await client.PostAsJsonAsync(
+            new Uri("/api/rooms", UriKind.Relative),
+            new CreateRoomRequest(
+                "test-admin-secret",
+                $"Phòng {source}",
+                "Minh",
+                null,
+                false,
+                null,
+                null,
+                null,
+                null,
+                null,
+                source,
+                null,
+                null,
+                null),
+            ct);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var created = (await response.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+        Assert.Equal(expectedPolicy, created.Room.SyncPolicy);
+    }
 }
