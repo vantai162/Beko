@@ -1,0 +1,202 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>Cổng đo PTS (#47)</title>
+<script type="module">
+  // Trang đo của pts-gate-lab.mjs: phát một tổ hợp bằng Direct Play hoặc MSE, trả về frame thật đọc từ hình và tiếng thu
+  // được. Mọi phép so với file gốc làm ở phía Node.
+  const FRAME_BITS = 12; // dải ô mã hoá số thứ tự frame, giống playout-lab.sh
+  let video = null;
+  const canvas = new OffscreenCanvas(FRAME_BITS * 8, 8);
+  const pixels = canvas.getContext("2d", { willReadFrequently: true });
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  // VideoFrame chụp hình và timestamp của cùng một frame, nên không lệch khi main thread chạy trễ hơn compositor.
+  function readFrame(mediaTime) {
+    const frame = new VideoFrame(video);
+    const { displayWidth: w, displayHeight: h } = frame;
+    pixels.drawImage(frame, 0, 0, w, Math.floor(h / 15), 0, 0, canvas.width, canvas.height);
+    const timestampS = frame.timestamp / 1e6;
+    frame.close();
+    const { data } = pixels.getImageData(0, 4, canvas.width, 1);
+    let number = 0;
+    for (let bit = 0; bit < FRAME_BITS; bit++) {
+      number |= (data[(bit * 8 + 4) * 4] > 127 ? 1 : 0) << bit;
+    }
+    return { mediaTime, timestampS, number };
+  }
+
+  function timeout(promise, ms, what) {
+    return Promise.race([
+      promise,
+      sleep(ms).then(() => {
+        const buffered = [...Array(video.buffered.length).keys()].map((i) => [
+          video.buffered.start(i),
+          video.buffered.end(i),
+        ]);
+        throw new Error(`${what} quá ${ms} ms; buffered=${JSON.stringify(buffered)} readyState=${video.readyState}`);
+      }),
+    ]);
+  }
+
+  // Trước khi có metadata, gán currentTime không tạo ra một lần seek (không có sự kiện seeked).
+  async function metadata() {
+    if (video.readyState === 0) {
+      await timeout(new Promise((r) => video.addEventListener("loadedmetadata", r, { once: true })), 5_000, "metadata");
+    }
+  }
+
+  async function seekTo(targetS) {
+    await metadata();
+    const seeked = new Promise((resolve) => video.addEventListener("seeked", resolve, { once: true }));
+    video.currentTime = targetS;
+    await timeout(seeked, 5_000, "seek");
+  }
+
+  // Tối thiểu để phát một EncodeRun: hai SourceBuffer, mỗi seek ngoài buffer thay cả hai run.
+  async function openMse({ tracks, startTimeS, durationS }) {
+    const source = new MediaSource();
+    video.src = URL.createObjectURL(source);
+    await new Promise((resolve) => source.addEventListener("sourceopen", resolve, { once: true }));
+    // fMP4 từ stdout không khai thời lượng: duration thành Infinity và Chrome kẹp currentTime vào phần đã tải.
+    if (durationS) {
+      source.duration = durationS;
+    }
+    const buffers = tracks.map((track) => {
+      const buffer = source.addSourceBuffer(track.mime);
+      buffer.timestampOffset = -startTimeS;
+      return buffer;
+    });
+    const idle = (buffer) =>
+      buffer.updating ? new Promise((resolve) => buffer.addEventListener("updateend", resolve, { once: true })) : null;
+    let current = null;
+
+    async function pump(buffer, url, signal) {
+      const response = await fetch(url, { signal });
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done || signal.aborted) {
+          return;
+        }
+        buffer.appendBuffer(value);
+        await idle(buffer);
+        if (video.error) {
+          throw new Error(`MSE: ${video.error.message}`);
+        }
+      }
+    }
+
+    return async function startRun(runStartS) {
+      if (current) {
+        current.abort.abort();
+        await Promise.allSettled(current.pumps);
+        for (const buffer of buffers) {
+          await idle(buffer);
+          buffer.abort();
+          buffer.remove(0, Infinity);
+          await idle(buffer);
+        }
+      }
+      const abort = new AbortController();
+      const pumps = tracks.map((track, i) => pump(buffers[i], `${track.url}&startS=${runStartS}`, abort.signal));
+      const failed = Promise.all(pumps).then(() => new Promise(() => {}));
+      failed.catch(() => {});
+      current = { abort, pumps, failed };
+      return current;
+    };
+  }
+
+  const recorder = `registerProcessor("tap", class extends AudioWorkletProcessor {
+    process([input]) {
+      if (input[0]) this.port.postMessage({ frame: currentFrame, samples: input[0].slice() });
+      return true;
+    }
+  });`;
+
+  async function recordAudio(captureS) {
+    const context = new AudioContext({ sampleRate: 48_000 });
+    await context.audioWorklet.addModule(URL.createObjectURL(new Blob([recorder], { type: "text/javascript" })));
+    const tap = new AudioWorkletNode(context, "tap");
+    context.createMediaElementSource(video).connect(tap).connect(context.destination);
+    await context.resume();
+    const chunks = [];
+    const clockPairs = [];
+    return {
+      start() {
+        tap.port.onmessage = ({ data }) => chunks.push(data);
+      },
+      sampleClock: () => clockPairs.push(video.currentTime - context.currentTime),
+      async finish() {
+        tap.port.onmessage = null;
+        await context.close();
+        const first = chunks[0].frame;
+        const samples = new Int16Array(Math.round(captureS * 48_000));
+        for (const { frame, samples: part } of chunks) {
+          for (let i = 0; i < part.length && frame - first + i < samples.length; i++) {
+            samples[frame - first + i] = Math.max(-1, Math.min(1, part[i])) * 32767;
+          }
+        }
+        const bytes = new Uint8Array(samples.buffer);
+        let binary = "";
+        for (let i = 0; i < bytes.length; i += 32_768) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + 32_768));
+        }
+        return { contextStartS: first / 48_000, clockPairs, pcm: btoa(binary) };
+      },
+    };
+  }
+
+  // seeks: [{ runStartS, targetS, settle }]; settle=false thì seek tiếp ngay, không chờ seek trước xong.
+  globalThis.runCase = async ({ direct, tracks, startTimeS, durationS, seeks, playS }) => {
+    // createMediaElementSource chỉ gắn được một lần cho mỗi thẻ, nên mỗi lượt một thẻ mới.
+    if (video) {
+      video.removeAttribute("src");
+      video.load();
+      video.remove();
+    }
+    video = Object.assign(document.createElement("video"), { width: 640, height: 360 });
+    document.body.append(video);
+    let startRun = null;
+    if (direct) {
+      video.src = direct;
+    } else {
+      startRun = await openMse({ tracks, startTimeS, durationS });
+    }
+    let readyMs = 0;
+    let run = null;
+    for (const { runStartS, targetS, settle } of seeks) {
+      const startedAt = performance.now();
+      run = startRun ? await startRun(runStartS) : null;
+      if (!settle) {
+        await metadata();
+        video.currentTime = targetS;
+        await sleep(60);
+        continue;
+      }
+      await Promise.race([seekTo(targetS), ...(run ? [run.failed] : [])]);
+      readyMs = performance.now() - startedAt;
+    }
+    // Chrome phát sự kiện seeked trước khi frame mới tới compositor.
+    await sleep(150);
+    const paused = readFrame(video.currentTime);
+
+    const audio = await recordAudio(playS - 0.1);
+    const frames = [];
+    const onFrame = (_now, { mediaTime }) => {
+      frames.push(readFrame(mediaTime));
+      video.requestVideoFrameCallback(onFrame);
+    };
+    video.requestVideoFrameCallback(onFrame);
+    await timeout(video.play(), 5_000, "play");
+    await sleep(300);
+    audio.start();
+    const until = performance.now() + playS * 1000;
+    while (performance.now() < until) {
+      audio.sampleClock();
+      await sleep(10);
+    }
+    video.pause();
+    run?.abort.abort();
+    return { paused, frames, readyMs, audio: await audio.finish(), stalledAtS: video.currentTime };
+  };
+</script>
