@@ -11,6 +11,8 @@ import type {
   PlayoutPriority,
   PlayoutPriorityChange,
   QualityCeilingChange,
+  ReturnFromBreakResult,
+  RoomBreakState,
   RoomInfo,
   RoomQualityCeiling,
   RoomSnapshot,
@@ -86,6 +88,9 @@ export type PlaybackSync = {
   // Vùng của chính Viewer này (Drift Correction, #9) và trạng thái của mọi người trong Room.
   zone: SyncZone;
   isAway: boolean;
+  roomPlaying: boolean;
+  breakSteppedAway: boolean;
+  missedBreakBannerMs: number | null;
   viewers: RoomViewer[];
   syncPolicy: SyncPolicy;
   // Lần Host đổi Sync Policy gần nhất (để báo cả phòng); null khi chưa ai đổi từ lúc vào.
@@ -101,6 +106,7 @@ export type PlaybackSync = {
   waitTimeoutMs: number;
   waitTimeoutChange: WaitTimeoutChange | null;
   hostGrace: HostGrace;
+  breakState: RoomBreakState;
   playbackControl: PlaybackControl;
   playbackControlChange: PlaybackControlChange | null;
   playoutPriorityChange: PlayoutPriorityChange | null;
@@ -120,6 +126,11 @@ export type PlaybackSync = {
   claimHost: (request: ClaimHostRequest) => Promise<ClaimHostResponse>;
   kickViewer: (targetViewerId: string) => Promise<void>;
   requestBreak: (note?: string) => Promise<void>;
+  acknowledgeBreak: () => Promise<void>;
+  stepAwayFromBreak: () => Promise<void>;
+  returnFromBreak: () => Promise<ReturnFromBreakResult>;
+  cancelBreak: () => Promise<void>;
+  dismissMissedBreak: () => void;
   rejoinRoom: () => void;
   reportServerDegrade: (detail?: string) => Promise<void>;
   reportViewerCapabilities: (report: ViewerCapabilityReportRequest) => Promise<void>;

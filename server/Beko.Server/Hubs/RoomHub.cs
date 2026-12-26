@@ -161,6 +161,11 @@ public sealed class RoomHub(
                     await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.SyncPolicyChanged, outcome.SyncPolicyChange);
                 }
 
+                if (outcome.BreakState is not null)
+                {
+                    await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState);
+                }
+
                 break;
         }
     }
@@ -312,13 +317,125 @@ public sealed class RoomHub(
                         null,
                         clock.GetUtcNow().ToUnixTimeMilliseconds(),
                         IsMajor: true));
+                if (outcome.BreakState is not null)
+                {
+                    await Clients.Group(roomId).SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState);
+                }
+
                 await Broadcast(outcome.WaitUpdate);
                 break;
         }
     }
 
-    public async Task RequestBreak(string? note = null) =>
-        await BroadcastNotice(playback.CreateNotice(Context.ConnectionId, RoomNoticeKinds.BreakRequested, note, isMajor: true));
+    public async Task RequestBreak(string? note = null)
+    {
+        var outcome = playback.RequestBreak(Context.ConnectionId, note);
+        if (!outcome.Allowed)
+        {
+            throw new HubException("not_allowed");
+        }
+
+        if (!outcome.Succeeded)
+        {
+            throw new HubException(outcome.ErrorMessage ?? "break_already_active");
+        }
+
+        if (outcome.BreakState is not null)
+        {
+            await Clients.Group(outcome.RoomId!).SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState);
+        }
+
+        if (outcome.Notice is not null)
+        {
+            await BroadcastNotice(new RoomNoticeOutcome(outcome.RoomId!, outcome.Notice));
+        }
+    }
+
+    public async Task AcknowledgeBreak()
+    {
+        var outcome = playback.AcknowledgeBreak(Context.ConnectionId);
+        if (outcome.Succeeded && outcome.BreakState is not null && outcome.RoomId is { } roomId)
+        {
+            await Clients.Group(roomId).SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState);
+        }
+    }
+
+    public async Task StepAwayFromBreak()
+    {
+        var outcome = playback.StepAwayFromBreak(Context.ConnectionId);
+        if (!outcome.Succeeded || outcome.RoomId is not { } roomId)
+        {
+            return;
+        }
+
+        if (outcome.ViewersChanged)
+        {
+            await BroadcastViewers(roomId);
+        }
+
+        if (outcome.BreakState is not null)
+        {
+            await Clients.Group(roomId).SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState);
+        }
+
+        await Broadcast(outcome.Update);
+        if (outcome.Notice is not null)
+        {
+            await BroadcastNotice(new RoomNoticeOutcome(roomId, outcome.Notice));
+        }
+    }
+
+    public async Task<ReturnFromBreakResult> ReturnFromBreak()
+    {
+        var outcome = playback.ReturnFromBreak(Context.ConnectionId);
+        if (!outcome.Result.Succeeded || outcome.RoomId is not { } roomId)
+        {
+            return outcome.Result;
+        }
+
+        if (outcome.ViewersChanged)
+        {
+            await BroadcastViewers(roomId);
+        }
+
+        if (outcome.BreakState is not null)
+        {
+            await Clients.Group(roomId).SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState);
+        }
+
+        await Broadcast(outcome.Update);
+        if (outcome.Notice is not null)
+        {
+            await BroadcastNotice(new RoomNoticeOutcome(roomId, outcome.Notice));
+        }
+
+        return outcome.Result;
+    }
+
+    public async Task CancelBreak()
+    {
+        var outcome = playback.CancelBreak(Context.ConnectionId);
+        if (!outcome.Allowed)
+        {
+            throw new HubException("not_allowed");
+        }
+
+        if (!outcome.Succeeded || outcome.RoomId is not { } roomId)
+        {
+            return;
+        }
+
+        if (outcome.BreakState is not null)
+        {
+            await Clients.Group(roomId).SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState);
+        }
+
+        await Broadcast(outcome.Update);
+        if (outcome.Notice is not null)
+        {
+            await BroadcastNotice(new RoomNoticeOutcome(roomId, outcome.Notice));
+        }
+    }
 
     public async Task ReportSkip(string? detail = null) =>
         await BroadcastNotice(playback.CreateNotice(Context.ConnectionId, RoomNoticeKinds.ViewerSkipped, detail, isMajor: false));
@@ -380,8 +497,27 @@ public sealed class RoomHub(
     private Task BroadcastViewers(string roomId) =>
         Clients.Group(roomId).SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(roomId));
 
-    private Task BroadcastPlayback(PlaybackActionOutcome outcome) =>
-        outcome.Allowed ? Broadcast(outcome.Update) : throw new HubException("not_allowed");
+    private async Task BroadcastPlayback(PlaybackActionOutcome outcome)
+    {
+        if (!outcome.Allowed)
+        {
+            throw new HubException("not_allowed");
+        }
+
+        await Broadcast(outcome.Update);
+        if (outcome.Update?.RoomId is { } roomId)
+        {
+            if (outcome.BreakState is not null)
+            {
+                await Clients.Group(roomId).SendAsync(RoomHubEvents.BreakStateChanged, outcome.BreakState);
+            }
+
+            if (outcome.Notice is not null)
+            {
+                await BroadcastNotice(new RoomNoticeOutcome(roomId, outcome.Notice));
+            }
+        }
+    }
 
     // Người bấm cũng nhận lệnh qua cùng đường hẹn giờ với mọi người: Host không đi trước.
     private Task Broadcast(RoomUpdate? update) => RoomBroadcast.SendAsync(Clients, update);

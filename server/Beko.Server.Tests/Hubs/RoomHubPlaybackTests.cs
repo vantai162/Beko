@@ -864,6 +864,113 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         Assert.Contains("room_not_found", refused.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task BreakRequestBroadcastsWorkflowCountdownAndAwayMissedTimeOverSignalR()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var fakeClock = new FakeTimeProvider(DateTimeOffset.FromUnixTimeMilliseconds(1_765_000_000_000));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+            host.ConfigureServices(services => services.AddSingleton<TimeProvider>(fakeClock));
+        });
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Minh", null, false, null, null, null, null, PlaybackControls.HostOnly),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var lan = Connect(app);
+        await using var chi = Connect(app);
+
+        var requested = new TaskCompletionSource<RoomBreakState>();
+        var acknowledged = new TaskCompletionSource<RoomBreakState>();
+        var pausedWaiting = new TaskCompletionSource<RoomBreakState>();
+        var resuming = new TaskCompletionSource<RoomBreakState>();
+        var awayView = new TaskCompletionSource<RoomViewer[]>();
+        var pausedOrStoppedUnexpectedly = false;
+
+        host.On<PlaybackCommand>(RoomHubEvents.PlaybackCommand, c =>
+        {
+            if (c.Kind == PlaybackCommandKind.Pause && !requested.Task.IsCompleted)
+            {
+                // Chỉ trước Pause của Host; RequestBreak không được phát Pause.
+            }
+            else if (c.Kind == PlaybackCommandKind.Pause && requested.Task.IsCompleted && acknowledged.Task.IsCompleted == false)
+            {
+                pausedOrStoppedUnexpectedly = true;
+            }
+        });
+        chi.On<RoomBreakState>(RoomHubEvents.BreakStateChanged, b =>
+        {
+            if (b.Phase == BreakPhases.Requested && b.WillingViewers.Count == 0)
+            {
+                requested.TrySetResult(b);
+            }
+            else if (b.Phase == BreakPhases.Requested && b.WillingViewers.Count > 0)
+            {
+                acknowledged.TrySetResult(b);
+            }
+            else if (b.Phase == BreakPhases.PausedWaiting)
+            {
+                pausedWaiting.TrySetResult(b);
+            }
+            else if (b.Phase == BreakPhases.Resuming)
+            {
+                resuming.TrySetResult(b);
+            }
+        });
+        host.On<RoomViewer[]>(RoomHubEvents.RoomViewers, viewers =>
+        {
+            if (viewers.Any(v => v.DisplayName == "Lan" && v.State == ViewerStates.Away))
+            {
+                awayView.TrySetResult(viewers);
+            }
+        });
+
+        await host.StartAsync(ct);
+        await lan.StartAsync(ct);
+        await chi.StartAsync(ct);
+        await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", room.HostToken, ct);
+        await lan.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Lan", null, ct);
+        await chi.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Chi", null, ct);
+        await host.InvokeAsync("Play", ct);
+
+        // 1. Xin nghỉ: không tự dừng, cả phòng được báo, người khác bấm 👍 giữ nguyên HostOnly.
+        await lan.InvokeAsync("RequestBreak", "nghe chuông cửa", ct);
+        var reqState = await requested.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Lan", reqState.RequesterDisplayName);
+        await chi.InvokeAsync("AcknowledgeBreak", ct);
+        var ackState = await acknowledged.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Single(ackState.WillingViewers, v => v.DisplayName == "Chi");
+        Assert.False(pausedOrStoppedUnexpectedly);
+
+        // 2. Host dừng ở đoạn lắng -> PausedWaiting -> Lan báo quay lại -> đếm ngược >= 3 s.
+        await host.InvokeAsync("Pause", ct);
+        await pausedWaiting.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var resumeResult = await lan.InvokeAsync<ReturnFromBreakResult>("ReturnFromBreak", ct);
+        Assert.True(resumeResult.Succeeded);
+        Assert.Equal("countdown", resumeResult.Mode);
+        var resumingState = await resuming.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.True(resumingState.ResumeAtServerMs - fakeClock.GetUtcNow().ToUnixTimeMilliseconds() >= BreakRequestRules.ResumeCountdownMs);
+
+        fakeClock.Advance(TimeSpan.FromSeconds(4));
+
+        // 3. Lan xin rồi bấm Đi luôn -> sang Away, lỡ 2 phút 31 giây -> quay lại nhận đúng MissedMs.
+        await lan.InvokeAsync("RequestBreak", "đi luôn", ct);
+        await lan.InvokeAsync("StepAwayFromBreak", ct);
+        await awayView.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        fakeClock.Advance(TimeSpan.FromMilliseconds(151_000));
+        var backResult = await lan.InvokeAsync<ReturnFromBreakResult>("ReturnFromBreak", ct);
+        Assert.True(backResult.Succeeded);
+        Assert.Equal("awayReturn", backResult.Mode);
+        Assert.Equal(151_000, backResult.MissedMs);
+    }
+
     private static HubConnection Connect(WebApplicationFactory<Program> app) =>
         new HubConnectionBuilder()
             .WithUrl(new Uri(app.Server.BaseAddress, "/hubs/room"), options =>

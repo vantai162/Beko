@@ -57,6 +57,11 @@ export const roomHub = {
   kickViewer: "KickViewer",
   kicked: "Kicked",
   requestBreak: "RequestBreak",
+  acknowledgeBreak: "AcknowledgeBreak",
+  stepAwayFromBreak: "StepAwayFromBreak",
+  returnFromBreak: "ReturnFromBreak",
+  cancelBreak: "CancelBreak",
+  breakStateChanged: "BreakStateChanged",
   reportSkip: "ReportSkip",
   reportServerDegrade: "ReportServerDegrade",
   roomNotice: "RoomNotice",
@@ -271,6 +276,7 @@ export type RoomSnapshot = {
   viewerCapabilities: ViewerCapabilitySnapshot[];
   ceiling: RoomQualityCeiling;
   hostGrace?: HostGrace | null;
+  breakState?: RoomBreakState | null;
 };
 
 // Playback Control (CONTEXT.md); chọn được ở #37, tới lúc đó luôn everyone.
@@ -332,8 +338,48 @@ export type ClaimHostResponse = {
   hostChange?: HostChange | null;
 };
 
+export type BreakPhase = "none" | "requested" | "pausedWaiting" | "resuming";
+
+export type BreakEndReason = "returned" | "resumed" | "resumedEarly" | "cancelled" | "steppedAway";
+
+export type BreakAcknowledgeViewer = {
+  viewerId: string;
+  displayName: string;
+};
+
+export type RoomBreakState = {
+  active: boolean;
+  phase: BreakPhase;
+  requesterViewerId: string | null;
+  requesterDisplayName: string | null;
+  note: string | null;
+  willingViewers: BreakAcknowledgeViewer[];
+  requestedAtServerMs: number | null;
+  pausedAtServerMs: number | null;
+  resumeAtServerMs: number | null;
+  endReason?: BreakEndReason | null;
+  endedBy?: string | null;
+};
+
+export type ReturnFromBreakResult = {
+  succeeded: boolean;
+  mode: "countdown" | "awayReturn" | "endedEarly" | "none";
+  resumeAtServerMs?: number | null;
+  missedMs?: number | null;
+  message?: string | null;
+};
+
 export type RoomNoticeKind =
-  "viewerJoined" | "viewerLeft" | "viewerKicked" | "viewerSkipped" | "serverDegraded" | "breakRequested";
+  | "viewerJoined"
+  | "viewerLeft"
+  | "viewerKicked"
+  | "viewerSkipped"
+  | "serverDegraded"
+  | "breakRequested"
+  | "breakCancelled"
+  | "breakResumedEarly"
+  | "breakSteppedAway"
+  | "breakReturned";
 
 export type RoomNotice = {
   kind: RoomNoticeKind;

@@ -27,6 +27,7 @@ public static class TelemetryKinds
     public const string HostGraceCancelled = "hostGraceCancelled";
     public const string ViewerKicked = "viewerKicked";
     public const string BreakRequested = "breakRequested";
+    public const string BreakStateChanged = "breakStateChanged";
     public const string ViewerSkipped = "viewerSkipped";
     public const string ServerDegraded = "serverDegraded";
 }

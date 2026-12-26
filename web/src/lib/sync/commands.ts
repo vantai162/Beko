@@ -102,6 +102,9 @@ export async function runCommand(
     }
     case "seekPlaying":
       await target.seekTo(positionAtMs(plan.anchor, clock.serverNowMs() + seekLeadMs));
+      if (!target.advancing()) {
+        await target.play();
+      }
       break;
     case "seekPaused":
       await target.seekTo(plan.seekToMs);

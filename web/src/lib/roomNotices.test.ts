@@ -193,6 +193,38 @@ describe("roomNotices", () => {
         atServerMs: 17_000,
         isMajor: true,
       }),
+      formatRoomNoticeEvent({
+        kind: "breakReturned",
+        actorName: "Lan",
+        targetName: null,
+        detail: "151000",
+        atServerMs: 17_500,
+        isMajor: false,
+      }),
+      formatRoomNoticeEvent({
+        kind: "breakSteppedAway",
+        actorName: "Lan",
+        targetName: null,
+        detail: null,
+        atServerMs: 17_700,
+        isMajor: false,
+      }),
+      formatRoomNoticeEvent({
+        kind: "breakResumedEarly",
+        actorName: "Minh",
+        targetName: null,
+        detail: null,
+        atServerMs: 17_900,
+        isMajor: true,
+      }),
+      formatRoomNoticeEvent({
+        kind: "breakCancelled",
+        actorName: "Minh",
+        targetName: null,
+        detail: null,
+        atServerMs: 18_100,
+        isMajor: true,
+      }),
     ];
 
     const coveredCategories = new Set<RoomEventCategory>(events.map((e) => e.category));

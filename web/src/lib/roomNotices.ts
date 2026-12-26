@@ -194,6 +194,59 @@ export function formatRoomNoticeEvent(notice: RoomNotice): FormattedRoomNotice {
         isMajor: notice.isMajor,
         atServerMs: notice.atServerMs,
       };
+    case "breakCancelled":
+      return {
+        id: `notice-${notice.kind}-${notice.atServerMs}-${actor}`,
+        category: "breakRequest",
+        severity: "info",
+        text: `${actor} đã huỷ Break Request`,
+        actorName: actor,
+        durationSec,
+        isMajor: notice.isMajor,
+        atServerMs: notice.atServerMs,
+      };
+    case "breakResumedEarly":
+      return {
+        id: `notice-${notice.kind}-${notice.atServerMs}-${actor}`,
+        category: "breakRequest",
+        severity: "info",
+        text: `${actor} đã cho phòng chạy sớm sau Break Request`,
+        actorName: actor,
+        durationSec,
+        isMajor: notice.isMajor,
+        atServerMs: notice.atServerMs,
+      };
+    case "breakSteppedAway":
+      return {
+        id: `notice-${notice.kind}-${notice.atServerMs}-${actor}`,
+        category: "breakRequest",
+        severity: "info",
+        text: `${actor} chọn Đi luôn (chuyển sang như Away, phòng không chờ)`,
+        actorName: actor,
+        durationSec,
+        isMajor: notice.isMajor,
+        atServerMs: notice.atServerMs,
+      };
+    case "breakReturned": {
+      let text: string;
+      if (detail === "countdown") {
+        text = `${actor} đã quay lại — cả phòng bắt đầu chạy lại sau đếm ngược 3-2-1`;
+      } else if (detail && /^\d+$/.test(detail)) {
+        text = `${actor} đã quay lại xem tiếp (bỏ lỡ ${formatMediaPosition(Number(detail))})`;
+      } else {
+        text = `${actor} đã quay lại`;
+      }
+      return {
+        id: `notice-${notice.kind}-${notice.atServerMs}-${actor}`,
+        category: "breakRequest",
+        severity: "info",
+        text,
+        actorName: actor,
+        durationSec,
+        isMajor: notice.isMajor,
+        atServerMs: notice.atServerMs,
+      };
+    }
   }
 }
 
