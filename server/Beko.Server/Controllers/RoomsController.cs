@@ -8,7 +8,10 @@ namespace Beko.Server.Controllers;
 
 [ApiController]
 [Route("api/rooms")]
-public sealed class RoomsController(InstanceCoordinatorService coordinator, MediaAnalysisService analysis) : ControllerBase
+public sealed class RoomsController(
+    InstanceCoordinatorService coordinator,
+    MediaAnalysisService analysis,
+    RoomPersistenceService? persistence = null) : ControllerBase
 {
     [HttpPost]
     public async Task<ActionResult<CreateRoomResponse>> Create([FromBody] CreateRoomRequest request, CancellationToken ct)
@@ -28,6 +31,11 @@ public sealed class RoomsController(InstanceCoordinatorService coordinator, Medi
         var result = coordinator.CreateRoom(callerKey, request, adminToken, mediaSummary);
         if (result.Payload is not null)
         {
+            if (persistence is not null)
+            {
+                await persistence.FlushRoomAsync(result.Payload.Room.RoomId, ct);
+            }
+
             return Created($"/api/rooms/{result.Payload.Room.InviteCode}", result.Payload);
         }
 
@@ -43,9 +51,14 @@ public sealed class RoomsController(InstanceCoordinatorService coordinator, Medi
     [HttpGet("{inviteCode}")]
     public ActionResult<RoomInfo> GetByInviteCode(string inviteCode)
     {
-        var room = coordinator.FindRoomByInviteCode(inviteCode);
-        return room is null
-            ? NotFound(new ApiErrorResponse("room_not_found", "Room không tồn tại hoặc đã hết hạn."))
-            : Ok(room);
+        var lookup = coordinator.LookupRoomByInviteCode(inviteCode);
+        return lookup.Status switch
+        {
+            RoomInviteLookupStatus.Found => Ok(lookup.Room),
+            RoomInviteLookupStatus.Expired => StatusCode(
+                StatusCodes.Status410Gone,
+                new ApiErrorResponse("room_expired", "Room đã hết hạn.")),
+            _ => NotFound(new ApiErrorResponse("room_not_found", "Link mời không hợp lệ hoặc Room không tồn tại.")),
+        };
     }
 }

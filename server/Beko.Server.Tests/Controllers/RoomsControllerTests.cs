@@ -36,8 +36,10 @@ public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture
             }
         }
 
+        var dbPath = factory.CreateTempDbPath();
         return factory.WithWebHostBuilder(host =>
         {
+            host.UseSetting("BEKO_DB_PATH", dbPath);
             host.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(envValues));
             if (clock is not null)
             {

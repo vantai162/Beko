@@ -65,6 +65,8 @@ export const roomHub = {
   reportSkip: "ReportSkip",
   reportServerDegrade: "ReportServerDegrade",
   roomNotice: "RoomNotice",
+  reportMediaEnded: "ReportMediaEnded",
+  mediaEndedChanged: "MediaEndedChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -85,6 +87,13 @@ export type PlaybackCommandKind = "play" | "pause" | "seek";
 
 // issuedBy của lệnh coordinator tự phát khi dừng/chạy vì đợt chờ của Wait for All (#10).
 export const WAIT_FOR_ALL_ISSUER = "waitForAll";
+
+export type MediaEndedState = {
+  ended: boolean;
+  positionMs: number;
+  anchor: Anchor;
+  seq: number;
+};
 
 // seq tăng dần trong một Room: bỏ lệnh cũ tới sau lệnh mới. issuedBy: ViewerId người bấm, hoặc WAIT_FOR_ALL_ISSUER.
 export type PlaybackCommand = {
@@ -277,6 +286,7 @@ export type RoomSnapshot = {
   ceiling: RoomQualityCeiling;
   hostGrace?: HostGrace | null;
   breakState?: RoomBreakState | null;
+  mediaEnded?: boolean;
 };
 
 // Playback Control (CONTEXT.md); chọn được ở #37, tới lúc đó luôn everyone.
@@ -379,7 +389,8 @@ export type RoomNoticeKind =
   | "breakCancelled"
   | "breakResumedEarly"
   | "breakSteppedAway"
-  | "breakReturned";
+  | "breakReturned"
+  | "mediaEnded";
 
 export type RoomNotice = {
   kind: RoomNoticeKind;
@@ -525,6 +536,7 @@ export type InstanceOverview = {
   rooms: ActiveRoomSummary[];
   encodeBackend: string;
   hasGpu: boolean;
+  roomExpiryMs?: number;
 };
 
 export type AdminSessionStatus = {

@@ -260,6 +260,7 @@ cd web && npm run dev            # Vite ở :5173, proxy /api và /hubs tới co
 cd web && npm run ci             # format:check + lint + type-check + test; chạy trước khi xin commit
 cd web && npm run build          # build production vào web/dist
 cd web && npm run test:e2e       # E2E Away trên Chrome/Edge thật (sau npm run build)
+cd web && npm run test:e2e:persistence  # E2E persistence qua restart container (thêm --local chạy cục bộ)
 
 cd server && dotnet test Beko.slnx                              # .NET 10 SDK
 cd server && dotnet format Beko.slnx --verify-no-changes        # format; build bật TreatWarningsAsErrors

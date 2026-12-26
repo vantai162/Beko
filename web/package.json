@@ -13,6 +13,7 @@
     "type-check": "tsc -b",
     "test": "vitest run --passWithNoTests",
     "test:e2e": "node e2e/away.e2e.mjs",
+    "test:e2e:persistence": "node e2e/persistence.e2e.mjs",
     "ci": "npm run format:check && npm run lint && npm run type-check && npm run test"
   },
   "dependencies": {

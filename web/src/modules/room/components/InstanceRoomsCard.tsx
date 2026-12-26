@@ -138,6 +138,17 @@ export function InstanceRoomsCard({
                 {overview.usage.usedEncodeSlots} / {overview.ceiling.maxConcurrentEncodeSlots}
               </Typography.Text>
             </Descriptions.Item>
+            {overview.roomExpiryMs !== undefined && (
+              <Descriptions.Item label="Hết hạn khi không có người">
+                <Typography.Text style={tabularNums}>
+                  {overview.roomExpiryMs <= 0
+                    ? "Tắt"
+                    : overview.roomExpiryMs >= 3_600_000
+                      ? `${Math.round(overview.roomExpiryMs / 3_600_000)} giờ`
+                      : `${Math.max(1, Math.round(overview.roomExpiryMs / 1000))} giây`}
+                </Typography.Text>
+              </Descriptions.Item>
+            )}
           </Descriptions>
 
           <UploadBudgetCard

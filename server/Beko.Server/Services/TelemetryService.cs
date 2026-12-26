@@ -30,6 +30,9 @@ public static class TelemetryKinds
     public const string BreakStateChanged = "breakStateChanged";
     public const string ViewerSkipped = "viewerSkipped";
     public const string ServerDegraded = "serverDegraded";
+    public const string EmptyRoomPaused = "emptyRoomPaused";
+    public const string MediaEnded = "mediaEnded";
+    public const string RoomExpired = "roomExpired";
 }
 
 // Timeline Skew và sự kiện của mỗi Room (#20). Giữ trong RAM rồi TelemetryWriter ghi xuống bảng telemetry theo lô, để

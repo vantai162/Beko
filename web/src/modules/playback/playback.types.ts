@@ -53,7 +53,11 @@ export type PlaybackConnection =
   | { kind: "error"; message: string };
 
 export type InviteLookupState =
-  { kind: "checking" } | { kind: "valid"; room: RoomInfo } | { kind: "notFound" } | { kind: "error"; message: string };
+  | { kind: "checking" }
+  | { kind: "valid"; room: RoomInfo }
+  | { kind: "expired" }
+  | { kind: "notFound" }
+  | { kind: "error"; message: string };
 
 export type DeviceBaselineProbeState =
   { kind: "probing" } | { kind: "ready"; summary: string; displayHdr: boolean | null };
@@ -89,6 +93,7 @@ export type PlaybackSync = {
   zone: SyncZone;
   isAway: boolean;
   roomPlaying: boolean;
+  mediaEnded: boolean;
   breakSteppedAway: boolean;
   missedBreakBannerMs: number | null;
   viewers: RoomViewer[];
@@ -117,6 +122,7 @@ export type PlaybackSync = {
   play: () => void;
   pause: () => void;
   seek: (positionMs: number) => void;
+  reportMediaEnded: () => void;
   changeSyncPolicy: (policy: SyncPolicy) => Promise<void>;
   changePlaybackControl: (control: PlaybackControl) => Promise<void>;
   changePlayoutPriority: (priority: PlayoutPriority) => Promise<void>;
