@@ -7,6 +7,8 @@ public sealed class BekoDbContext(DbContextOptions<BekoDbContext> options) : DbC
 {
     public DbSet<TelemetryRow> Telemetry => Set<TelemetryRow>();
     public DbSet<MediaAnalysisRow> MediaAnalyses => Set<MediaAnalysisRow>();
+    public DbSet<ViewerRow> Viewers => Set<ViewerRow>();
+    public DbSet<RoomRow> Rooms => Set<RoomRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -31,6 +33,46 @@ public sealed class BekoDbContext(DbContextOptions<BekoDbContext> options) : DbC
         analyses.Property(a => a.ResultJson).HasColumnName("result_json").IsRequired();
         analyses.Property(a => a.AnalyzedAtMs).HasColumnName("analyzed_at_ms");
         analyses.HasIndex(a => a.Path).HasDatabaseName("ix_media_analysis_path");
+
+        var viewers = modelBuilder.Entity<ViewerRow>();
+        viewers.ToTable("viewers");
+        viewers.HasKey(v => v.Id);
+        viewers.Property(v => v.Id).HasColumnName("id");
+        viewers.Property(v => v.RoomId).HasColumnName("room_id").IsRequired();
+        viewers.Property(v => v.ViewerId).HasColumnName("viewer_id").IsRequired();
+        viewers.Property(v => v.TokenHash).HasColumnName("token_hash").IsRequired();
+        viewers.Property(v => v.DisplayName).HasColumnName("display_name").IsRequired();
+        viewers.Property(v => v.JoinedAtMs).HasColumnName("joined_at_ms");
+        viewers.Property(v => v.JoinSeq).HasColumnName("join_seq");
+        viewers.HasIndex(v => new { v.RoomId, v.TokenHash })
+            .IsUnique()
+            .HasDatabaseName("ix_viewers_room_token_hash");
+        viewers.HasIndex(v => new { v.RoomId, v.ViewerId }).HasDatabaseName("ix_viewers_room_viewer_id");
+
+        // ADR 0002 / state-persistence.md: Room và playhead sống qua restart; Room hết hạn giữ tombstone qua expired_at_ms.
+        var rooms = modelBuilder.Entity<RoomRow>();
+        rooms.ToTable("rooms");
+        rooms.HasKey(r => r.Id);
+        rooms.Property(r => r.Id).HasColumnName("id");
+        rooms.Property(r => r.InviteCode).HasColumnName("invite_code").IsRequired();
+        rooms.Property(r => r.Name).HasColumnName("name").IsRequired();
+        rooms.Property(r => r.HostViewerRowId).HasColumnName("host_viewer_row_id");
+        rooms.Property(r => r.SourceKind).HasColumnName("source_kind").IsRequired();
+        rooms.Property(r => r.SourceRef).HasColumnName("source_ref");
+        rooms.Property(r => r.AnchorPositionMs).HasColumnName("anchor_position_ms");
+        rooms.Property(r => r.AnchorAtServerMs).HasColumnName("anchor_at_server_ms");
+        rooms.Property(r => r.Playing).HasColumnName("playing");
+        rooms.Property(r => r.LastAliveMs).HasColumnName("last_alive_ms");
+        rooms.Property(r => r.SettingsJson).HasColumnName("settings_json").IsRequired();
+        rooms.Property(r => r.CreatedAtMs).HasColumnName("created_at_ms");
+        rooms.Property(r => r.LastOccupiedAtMs).HasColumnName("last_occupied_at_ms");
+        rooms.Property(r => r.ExpiredAtMs).HasColumnName("expired_at_ms");
+        rooms.HasIndex(r => r.InviteCode).IsUnique().HasDatabaseName("ix_rooms_invite_code");
+        rooms.HasIndex(r => r.ExpiredAtMs).HasDatabaseName("ix_rooms_expired_at_ms");
+        rooms.HasOne(r => r.HostViewer)
+            .WithMany()
+            .HasForeignKey(r => r.HostViewerRowId)
+            .OnDelete(DeleteBehavior.SetNull);
     }
 }
 
@@ -53,4 +95,34 @@ public sealed class TelemetryRow
     public long AtServerMs { get; init; }
     public required string Kind { get; init; }
     public required string PayloadJson { get; init; }
+}
+
+public sealed class ViewerRow
+{
+    public long Id { get; set; }
+    public required string RoomId { get; init; }
+    public required string ViewerId { get; set; }
+    public required string TokenHash { get; init; }
+    public required string DisplayName { get; set; }
+    public long JoinedAtMs { get; set; }
+    public long JoinSeq { get; set; }
+}
+
+public sealed class RoomRow
+{
+    public required string Id { get; init; }
+    public required string InviteCode { get; set; }
+    public required string Name { get; set; }
+    public long? HostViewerRowId { get; set; }
+    public ViewerRow? HostViewer { get; set; }
+    public required string SourceKind { get; set; }
+    public string? SourceRef { get; set; }
+    public long AnchorPositionMs { get; set; }
+    public long AnchorAtServerMs { get; set; }
+    public bool Playing { get; set; }
+    public long LastAliveMs { get; set; }
+    public required string SettingsJson { get; set; }
+    public long CreatedAtMs { get; set; }
+    public long LastOccupiedAtMs { get; set; }
+    public long? ExpiredAtMs { get; set; }
 }

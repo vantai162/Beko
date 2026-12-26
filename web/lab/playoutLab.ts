@@ -569,7 +569,7 @@ async function viewerExperiment() {
       if (merging) {
         return;
       }
-      const plan = planCommand(previous, command, seekLeadMs);
+      const plan = planCommand(previous, command, seekLeadMs, !video.paused);
       events.push({ kind: `${command.kind}Arrived`, atMs: serverMs(), detail: command.anchor.atServerMs - serverMs() });
       pending.push(
         runCommand(plan, target, commandClock, seekLeadMs, () => seq === command.seq).then((outcome) => {

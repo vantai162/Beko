@@ -39,15 +39,28 @@ export type TrackFeederOptions = {
   sleep: (ms: number) => Promise<void>;
   onOutOfWindow: () => void;
   onEnd: () => void;
-  onError: (reason: string) => void;
+  // Chỗ xin không có dữ liệu, xem gapEndMs.
+  onGap: () => void;
+  // decode: trình duyệt từ chối dữ liệu, khác với server không gửi được.
+  onError: (reason: string, decode: boolean) => void;
+  onSlow: (slow: boolean) => void;
 };
 
 export type TrackFeeder = {
   seekTo: (positionMs: number, seq: number) => void;
   covers: (positionMs: number) => boolean;
+  // Đã nạp đủ để phát ngay từ chỗ này. covers đúng cả ở mép buffer, nơi chưa có gì để phát.
+  buffered: (positionMs: number) => boolean;
+  // focusMs vừa đổi: xét lại ngay thay vì ngủ hết nhịp.
+  wake: () => void;
+  // Chỗ này nằm trước dữ liệu đầu tiên của track (track vào muộn, đoạn hỏng): dữ liệu bắt đầu từ đâu. null: không có chỗ trống.
+  gapEndMs: (positionMs: number) => number | null;
   ended: () => boolean;
   stop: () => void;
 };
+
+// currentTime tính bằng giây: 1003 ms đọc lại thành 1002,9999 ms.
+const ROUNDING_MS = 1;
 
 const isQuotaExceeded = (error: unknown) => error instanceof Error && error.name === "QuotaExceededError";
 
@@ -60,6 +73,8 @@ export function createTrackFeeder(options: TrackFeederOptions): TrackFeeder {
   let target: number | null = null;
   let run: { id: string; next: number } | null = null;
   let covered = { fromMs: 0, toMs: 0 };
+  // Đoạn đầu tiên trong phần đang phủ.
+  let firstMs = 0;
   // Keyframe trong phần đang phủ, chỗ duy nhất được cắt buffer.
   let keyframes: number[] = [];
   // Còn buffer của chỗ cũ nằm ngoài phần đang phủ.
@@ -171,6 +186,7 @@ export function createTrackFeeder(options: TrackFeederOptions): TrackFeeder {
       leftovers = covered.toMs > covered.fromMs;
       // Track vào muộn hơn chỗ xin (file không có gì sớm hơn) vẫn tính là phủ từ chỗ xin.
       covered = { fromMs: Math.min(reply.startMs, requested), toMs: reply.endMs };
+      firstMs = reply.startMs;
       keyframes = [];
     } else {
       covered = { ...covered, toMs: reply.endMs };
@@ -181,6 +197,9 @@ export function createTrackFeeder(options: TrackFeederOptions): TrackFeeder {
     }
     if (isCurrent()) {
       target = null;
+      if (requested !== null && requested < firstMs) {
+        options.onGap();
+      }
     }
   };
 
@@ -204,6 +223,7 @@ export function createTrackFeeder(options: TrackFeederOptions): TrackFeeder {
     }
     switch (reply.kind) {
       case "segment":
+        options.onSlow(reply.slow);
         await take(reply, isCurrent);
         break;
       case "end":
@@ -232,7 +252,7 @@ export function createTrackFeeder(options: TrackFeederOptions): TrackFeeder {
         failures++;
         if (reply.permanent || failures >= FAILED_RUN_ATTEMPTS) {
           stopped = true;
-          options.onError(reply.reason);
+          options.onError(reply.reason, false);
           return;
         }
         await pause(FAILED_RUN_RETRY_MS);
@@ -249,7 +269,7 @@ export function createTrackFeeder(options: TrackFeederOptions): TrackFeeder {
       // SourceBuffer từ chối dữ liệu; sau stop() thì chỉ là buffer đã bị gỡ.
       if (!stopped) {
         stopped = true;
-        options.onError(error instanceof Error ? error.message : String(error));
+        options.onError(error instanceof Error ? error.message : String(error), true);
       }
     }
   };
@@ -269,6 +289,10 @@ export function createTrackFeeder(options: TrackFeederOptions): TrackFeeder {
       }
     },
     covers,
+    buffered: (positionMs) =>
+      target === null && covers(positionMs) && (ended || positionMs + BUFFER_AHEAD_MIN_MS <= covered.toMs),
+    wake: () => wake(),
+    gapEndMs: (positionMs) => (positionMs >= covered.fromMs && positionMs < firstMs - ROUNDING_MS ? firstMs : null),
     ended: () => ended,
     stop: () => {
       stopped = true;

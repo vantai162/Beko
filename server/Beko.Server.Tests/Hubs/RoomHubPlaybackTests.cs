@@ -18,8 +18,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task EveryViewerIncludingTheIssuerReceivesTheSameScheduledCommand()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -52,8 +56,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task ZoneReportedByOneViewerReachesTheWholeRoom()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -90,8 +98,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task WholeRoomSeesWhoItIsWaitingForAndThatViewerCanSayDoNotWait()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -147,8 +159,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task HostSwitchToFreeIsAnnouncedToTheWholeRoomAndGuestsCannotChangeIt()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -176,8 +192,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task ChangingWaitTimeoutDuringAWaitBroadcastsUpdatedRoomWaitChanged()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -228,8 +248,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task DisconnectingMidPlaybackBroadcastsPauseAndOfflineWaitBanner()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -278,8 +302,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task HostOnlyRejectsGuestPlayPauseAndSeekOverHub()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -321,8 +349,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task HostRotatingInviteInvalidatesOldLinkWithoutDisconnectingCurrentViewers()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -386,8 +418,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task HostChangingSourceMidRoomNotifiesWholeRoomPutsViewersThroughJoiningAndHandlesInteractiveLock()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -475,14 +511,18 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task HostCanUpdateAllRoomSettingsMidRoomWithImmediateEffectAndWholeRoomNoticesWhileGuestsAreBlocked()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret",
-                ["BEKO_MAX_HEIGHT"] = "1080",
-                ["BEKO_MAX_FPS"] = "60",
-                ["BEKO_SERVER_UPLOAD_MBPS"] = "50",
-            })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret",
+                    ["BEKO_MAX_HEIGHT"] = "1080",
+                    ["BEKO_MAX_FPS"] = "60",
+                    ["BEKO_SERVER_UPLOAD_MBPS"] = "50",
+                }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -571,8 +611,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task SetPlayoutPriorityIsRejectedWhenSourceIsNotLive()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -593,8 +637,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task RoomBroadcastsEachViewersRealtimeStateAndActiveQualityToEveryone()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -646,8 +694,12 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
     public async Task RoomBroadcastsJoinLeaveHostTransferBreakSkipAndServerDegradeNotices()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",
@@ -734,6 +786,7 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         var fakeClock = new FakeTimeProvider(DateTimeOffset.FromUnixTimeMilliseconds(1_765_000_000_000));
         await using var app = factory.WithWebHostBuilder(host =>
         {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
             host.ConfigureAppConfiguration((_, cfg) =>
                 cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
             host.ConfigureServices(services => services.AddSingleton<TimeProvider>(fakeClock));
@@ -822,7 +875,10 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         Assert.False(returnedGrace.Active);
 
         // 3. Host thoát hẳn và hết grace -> WaitForAllWorker tự chuyển quyền cho Lan (ở trong Room lâu nhất).
+        // Đồng hồ giả chỉ được đẩy sau khi server đã thấy Host rời, nếu không hạn grace tính từ sau cú đẩy và không bao giờ tới.
+        graceStarted = new TaskCompletionSource<HostGrace>();
         await hostReturned.DisposeAsync();
+        await graceStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         fakeClock.Advance(TimeSpan.FromMilliseconds(HostGraceRules.DefaultGraceMs + 200));
         var autoChange = await graceExpiredTransfer.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
         Assert.Equal(lanSnap.ViewerId, autoChange.NewHostViewerId);
@@ -871,6 +927,7 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         var fakeClock = new FakeTimeProvider(DateTimeOffset.FromUnixTimeMilliseconds(1_765_000_000_000));
         await using var app = factory.WithWebHostBuilder(host =>
         {
+            host.UseSetting("BEKO_DB_PATH", factory.CreateTempDbPath());
             host.ConfigureAppConfiguration((_, cfg) =>
                 cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
             host.ConfigureServices(services => services.AddSingleton<TimeProvider>(fakeClock));

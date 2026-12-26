@@ -11,12 +11,8 @@ public sealed record CreateRoomOperationResult(
     CreateRoomResponse? Payload,
     ApiErrorResponse? Error);
 
-public sealed record StreamAllocationOperationResult(
-    bool Succeeded,
-    int HttpStatusCode,
-    RoomInfo? Room,
-    ApiErrorResponse? Error,
-    EncodeSharingSpec? Sharing = null);
+// Phần một Room được dùng: tổng của instance trừ phần các Room khác đang dùng hoặc giữ chỗ.
+public sealed record RoomCapacity(int MaxEncodeSlots, int EncodeSlots, double TotalUploadMbps, double UploadMbps);
 
 public sealed record RoomCeilingUpdateResult(
     bool Succeeded,
@@ -30,6 +26,43 @@ public sealed record AdminAccessCheckResult(
     AdminSessionTicket? AdminSession,
     ApiErrorResponse? Error);
 
+public enum RoomInviteLookupStatus
+{
+    NotFound,
+    Found,
+    Expired,
+}
+
+public sealed record RoomInviteLookup(RoomInviteLookupStatus Status, RoomInfo? Room);
+
+public sealed record CoordinatorRoomSnapshot(
+    string RoomId,
+    string InviteCode,
+    string Name,
+    string HostViewerId,
+    string HostDisplayName,
+    string HostTokenHash,
+    RoomQualityCeiling Ceiling,
+    long CreatedAtMs,
+    long WaitTimeoutMs,
+    string PlaybackControl,
+    string SyncPolicy,
+    RoomSourceSpec SourceSpec);
+
+public sealed record RestoredCoordinatorRoom(
+    string RoomId,
+    string InviteCode,
+    string Name,
+    string HostViewerId,
+    string HostDisplayName,
+    string HostTokenHash,
+    RoomQualityCeiling Ceiling,
+    long CreatedAtMs,
+    long WaitTimeoutMs,
+    string PlaybackControl,
+    string SyncPolicy,
+    RoomSourceSpec SourceSpec);
+
 public sealed class InstanceCoordinatorService
 {
     private readonly Lock _gate = new();
@@ -39,7 +72,13 @@ public sealed class InstanceCoordinatorService
     private readonly int _maxConcurrentRooms;
     private readonly AdminAttemptTracker _attemptTracker;
     private readonly List<MutableRoomState> _rooms = [];
+    private readonly HashSet<string> _expiredInviteCodes = new(StringComparer.Ordinal);
     private readonly string _encodeBackend;
+    private readonly long _roomExpiryMs;
+    private readonly long _roomExpirySweepIntervalMs;
+    private readonly long _playheadCheckpointIntervalMs;
+
+    public event Action<string>? RoomChanged;
 
     // Đo on-demand / override của admin sống trong RAM; restart về env (ADR 0002: instance config không vào SQLite).
     private double? _measuredUploadMbps;
@@ -52,7 +91,7 @@ public sealed class InstanceCoordinatorService
         public required string InviteCode { get; set; }
         public required string Name { get; set; }
         public required string HostViewerId { get; set; }
-        public required string HostToken { get; set; }
+        public required string HostTokenHash { get; set; }
         public required string HostDisplayName { get; set; }
         public required RoomQualityCeiling Ceiling { get; set; }
         public required long CreatedAtMs { get; init; }
@@ -93,7 +132,20 @@ public sealed class InstanceCoordinatorService
         var windowMs = ReadPositiveLong(configuration, "BEKO_ADMIN_WINDOW_MS", InstanceDefaults.AdminFailureWindowMs);
         var lockoutMs = ReadPositiveLong(configuration, "BEKO_ADMIN_LOCKOUT_MS", InstanceDefaults.AdminLockoutDurationMs);
         _attemptTracker = new AdminAttemptTracker(maxFailed, windowMs, lockoutMs);
+        _roomExpiryMs = ReadNonNegativeLong(configuration, "BEKO_ROOM_EXPIRY_MS", RoomLifecycleRules.DefaultRoomExpiryMs);
+        _roomExpirySweepIntervalMs = ReadPositiveLong(
+            configuration,
+            "BEKO_ROOM_EXPIRY_SWEEP_MS",
+            RoomLifecycleRules.RoomExpirySweepIntervalMs);
+        _playheadCheckpointIntervalMs = ReadPositiveLong(
+            configuration,
+            "BEKO_PLAYHEAD_CHECKPOINT_MS",
+            RoomLifecycleRules.PlayheadCheckpointIntervalMs);
     }
+
+    public long RoomExpiryMs => _roomExpiryMs;
+    public long RoomExpirySweepIntervalMs => _roomExpirySweepIntervalMs;
+    public long PlayheadCheckpointIntervalMs => _playheadCheckpointIntervalMs;
 
     public InstanceOverview GetOverview()
     {
@@ -111,7 +163,7 @@ public sealed class InstanceCoordinatorService
                     r.CreatedAtMs))
                 .ToArray();
 
-            // Variant registry chưa có (#57/#11): chưa biết có bản nhẹ đang chạy, nên luôn để Degrade then Skip lo.
+            // Bản nhẹ hơn được đề nghị cho từng Viewer lúc họ xin phát (ADR 0004); ở mức instance thì để Degrade then Skip lo.
             var budgetDegrade = UploadBudgetPolicy.ResolveBudgetDegrade(
                 EffectiveUploadMbpsLocked(),
                 usage.UsedUploadMbps,
@@ -143,7 +195,8 @@ public sealed class InstanceCoordinatorService
                     InstanceDefaults.AdminLockoutDurationMs),
                 Rooms: summaries,
                 EncodeBackend: _encodeBackend,
-                HasGpu: _encodeBackend != "libx264");
+                HasGpu: _encodeBackend != "libx264",
+                RoomExpiryMs: _roomExpiryMs);
         }
     }
 
@@ -211,6 +264,7 @@ public sealed class InstanceCoordinatorService
 
         var normalizedCaller = string.IsNullOrWhiteSpace(callerKey) ? "unknown" : callerKey;
         var nowMs = _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        CreateRoomResponse response;
 
         lock (_gate)
         {
@@ -321,11 +375,19 @@ public sealed class InstanceCoordinatorService
             }
 
             var roomId = CreateRandomToken(12);
-            var inviteCode = CreateRandomToken(RoomIdentity.InviteCodeRandomBytes);
+            string inviteCode;
+            do
+            {
+                inviteCode = CreateRandomToken(RoomIdentity.InviteCodeRandomBytes);
+            }
+            while (_rooms.Any(r => string.Equals(r.InviteCode, inviteCode, StringComparison.Ordinal)) ||
+                   _expiredInviteCodes.Contains(inviteCode));
+
             var hostViewerId = $"v-{CreateRandomToken(8)}";
             var hostToken = string.IsNullOrWhiteSpace(request.HostToken)
                 ? CreateRandomToken(24)
                 : request.HostToken.Trim();
+            var hostTokenHash = RoomIdentity.HashViewerToken(hostToken);
             var hostDisplayName = string.IsNullOrWhiteSpace(request.HostDisplayName)
                 ? "Host"
                 : request.HostDisplayName.Trim();
@@ -339,7 +401,7 @@ public sealed class InstanceCoordinatorService
                 InviteCode = inviteCode,
                 Name = roomName,
                 HostViewerId = hostViewerId,
-                HostToken = hostToken,
+                HostTokenHash = hostTokenHash,
                 HostDisplayName = hostDisplayName,
                 Ceiling = ceilingResult.RoomCeiling,
                 CreatedAtMs = nowMs,
@@ -350,12 +412,11 @@ public sealed class InstanceCoordinatorService
                 SourceSpec = sourceResolution.Spec,
             };
             _rooms.Add(roomState);
-
-            return new CreateRoomOperationResult(
-                StatusCodes.Status201Created,
-                new CreateRoomResponse(ToRoomInfo(roomState), hostToken, auth.AdminSession),
-                null);
+            response = new CreateRoomResponse(ToRoomInfo(roomState), hostToken, auth.AdminSession);
         }
+
+        RoomChanged?.Invoke(response.Room.RoomId);
+        return new CreateRoomOperationResult(StatusCodes.Status201Created, response, null);
     }
 
     public AdminAccessCheckResult VerifyAdminAccess(
@@ -439,94 +500,30 @@ public sealed class InstanceCoordinatorService
         return new AdminAccessCheckResult(true, StatusCodes.Status200OK, sessionTicket, null);
     }
 
-    public StreamAllocationOperationResult AllocateRoomResources(
-        string roomId,
-        double additionalUploadMbps,
-        int additionalEncodeSlots)
+    public RoomCapacity CapacityFor(string roomId)
     {
         lock (_gate)
         {
-            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
-            if (room is null)
-            {
-                return new StreamAllocationOperationResult(
-                    false,
-                    StatusCodes.Status404NotFound,
-                    null,
-                    new ApiErrorResponse("room_not_found", $"Không tìm thấy Room '{roomId}'."));
-            }
-
-            var usage = ComputeUsageLocked();
-            var previousRoomCommitment = room.TotalCommittedUploadMbps;
-            var projectedRoomUpload = room.AllocatedStreamUploadMbps + additionalUploadMbps;
-            var newRoomCommitment = Math.Max(room.ReservedUploadMbps, projectedRoomUpload);
-            var deltaUpload = Math.Max(0, newRoomCommitment - previousRoomCommitment);
-
-            var admission = InstanceQualityPolicy.CanAllocateStreamResources(
-                EffectiveCeilingLocked(),
-                usage.UsedUploadMbps,
-                usage.UsedEncodeSlots,
-                deltaUpload,
-                additionalEncodeSlots);
-            if (!admission.Allowed)
-            {
-                // Hết slot mã hoá: một Viewer không bao giờ bị chặn vì server bận, họ dùng chung Variant đang chạy
-                // (#56, quality.md mục 24). Xin nhiều slot một lúc thì vẫn là lỗi, nhưng kèm lý do và phương án.
-                if (string.Equals(admission.ErrorCode, "instance_encode_slots_exceeded", StringComparison.Ordinal))
-                {
-                    var sharing = EncodeSlotSharingPolicy.Resolve(
-                        usage.RemainingEncodeSlots,
-                        roomHasRunningVariant: room.UsedEncodeSlots > 0,
-                        viewerCanUseRunningVariant: null,
-                        degradeAllowed: true);
-                    if (additionalEncodeSlots == 1 && sharing.Action != EncodeSharingActions.None)
-                    {
-                        return new StreamAllocationOperationResult(
-                            true,
-                            StatusCodes.Status200OK,
-                            ToRoomInfo(room),
-                            null,
-                            new EncodeSharingSpec(sharing.Action, sharing.Reason, sharing.Message));
-                    }
-
-                    return new StreamAllocationOperationResult(
-                        false,
-                        StatusCodes.Status409Conflict,
-                        null,
-                        new ApiErrorResponse(
-                            admission.ErrorCode ?? "instance_capacity_exceeded",
-                            admission.ErrorMessage ?? "Tài nguyên instance không đủ."),
-                        new EncodeSharingSpec(sharing.Action, sharing.Reason, sharing.Message));
-                }
-
-                return new StreamAllocationOperationResult(
-                    false,
-                    StatusCodes.Status409Conflict,
-                    null,
-                    new ApiErrorResponse(
-                        admission.ErrorCode ?? "instance_capacity_exceeded",
-                        admission.ErrorMessage ?? "Tài nguyên instance không đủ."));
-            }
-
-            room.AllocatedStreamUploadMbps = projectedRoomUpload;
-            room.UsedEncodeSlots += additionalEncodeSlots;
-            return new StreamAllocationOperationResult(true, StatusCodes.Status200OK, ToRoomInfo(room), null);
+            var ceiling = EffectiveCeilingLocked();
+            var others = _rooms.Where(r => r.RoomId != roomId).ToList();
+            return new RoomCapacity(
+                ceiling.MaxConcurrentEncodeSlots,
+                ceiling.MaxConcurrentEncodeSlots - others.Sum(r => r.UsedEncodeSlots),
+                ceiling.TotalUploadMbps,
+                ceiling.TotalUploadMbps - others.Sum(r => r.TotalCommittedUploadMbps));
         }
     }
 
-    public bool ReleaseRoomResources(string roomId, double uploadMbps, int encodeSlots)
+    // Số mới nhất suy từ playback ticket của Room, không phải số cộng thêm: gọi lại bao nhiêu lần cũng đúng.
+    public void SetRoomUsage(string roomId, double uploadMbps, int encodeSlots)
     {
         lock (_gate)
         {
-            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
-            if (room is null)
+            if (_rooms.FirstOrDefault(r => r.RoomId == roomId) is { } room)
             {
-                return false;
+                room.AllocatedStreamUploadMbps = uploadMbps;
+                room.UsedEncodeSlots = encodeSlots;
             }
-
-            room.AllocatedStreamUploadMbps = Math.Max(0, room.AllocatedStreamUploadMbps - Math.Max(0, uploadMbps));
-            room.UsedEncodeSlots = Math.Max(0, room.UsedEncodeSlots - Math.Max(0, encodeSlots));
-            return true;
         }
     }
 
@@ -548,28 +545,57 @@ public sealed class InstanceCoordinatorService
     // Token trình duyệt của Host gửi lúc tạo Room (CreateRoomRequest.HostToken): vào Room bằng token này là Host.
     public bool IsHostToken(string roomId, string viewerToken)
     {
+        if (string.IsNullOrWhiteSpace(viewerToken))
+        {
+            return false;
+        }
+
+        var candidateHash = RoomIdentity.HashViewerToken(viewerToken);
         lock (_gate)
         {
             var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
-            return room is not null && CryptographicOperations.FixedTimeEquals(
-                Encoding.UTF8.GetBytes(room.HostToken),
-                Encoding.UTF8.GetBytes(viewerToken));
+            return room is not null && RoomIdentity.FixedTimeHashEquals(room.HostTokenHash, candidateHash);
         }
     }
 
-    public RoomInfo? FindRoomByInviteCode(string inviteCode)
+    public RoomInviteLookup LookupRoomByInviteCode(string inviteCode)
     {
         if (string.IsNullOrWhiteSpace(inviteCode))
         {
-            return null;
+            return new RoomInviteLookup(RoomInviteLookupStatus.NotFound, null);
         }
 
+        var trimmed = inviteCode.Trim();
         lock (_gate)
         {
-            var room = _rooms.FirstOrDefault(r => string.Equals(r.InviteCode, inviteCode.Trim(), StringComparison.Ordinal));
-            return room is null ? null : ToRoomInfo(room);
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.InviteCode, trimmed, StringComparison.Ordinal));
+            if (room is not null)
+            {
+                return new RoomInviteLookup(RoomInviteLookupStatus.Found, ToRoomInfo(room));
+            }
+
+            return _expiredInviteCodes.Contains(trimmed)
+                ? new RoomInviteLookup(RoomInviteLookupStatus.Expired, null)
+                : new RoomInviteLookup(RoomInviteLookupStatus.NotFound, null);
         }
     }
+
+    public bool IsExpiredInviteCode(string inviteCode)
+    {
+        if (string.IsNullOrWhiteSpace(inviteCode))
+        {
+            return false;
+        }
+
+        var trimmed = inviteCode.Trim();
+        lock (_gate)
+        {
+            return _expiredInviteCodes.Contains(trimmed);
+        }
+    }
+
+    public RoomInfo? FindRoomByInviteCode(string inviteCode) =>
+        LookupRoomByInviteCode(inviteCode).Room;
 
     // Đổi bí mật trong link mời của Room: link cũ hết hiệu lực ngay, RoomId và Viewer đang ở trong không đổi.
     public string? RotateInviteCode(string roomId)
@@ -587,7 +613,8 @@ public sealed class InstanceCoordinatorService
             {
                 nextCode = CreateRandomToken(RoomIdentity.InviteCodeRandomBytes);
             }
-            while (_rooms.Any(r => string.Equals(r.InviteCode, nextCode, StringComparison.Ordinal)));
+            while (_rooms.Any(r => string.Equals(r.InviteCode, nextCode, StringComparison.Ordinal)) ||
+                   _expiredInviteCodes.Contains(nextCode));
 
             room.InviteCode = nextCode;
             return nextCode;
@@ -669,12 +696,8 @@ public sealed class InstanceCoordinatorService
             var newCommitment = Math.Max(resolved.RoomCeiling.ReservedUploadMbps, room.AllocatedStreamUploadMbps);
             var deltaUpload = Math.Max(0, newCommitment - previousCommitment);
             var usage = ComputeUsageLocked();
-            var budgetCheck = InstanceQualityPolicy.CanAllocateStreamResources(
-                effectiveCeiling,
-                usage.UsedUploadMbps,
-                usage.UsedEncodeSlots,
-                deltaUpload,
-                additionalEncodeSlots: 0);
+            var budgetCheck = InstanceQualityPolicy.CanAllocateUpload(
+                effectiveCeiling.TotalUploadMbps, usage.UsedUploadMbps, deltaUpload);
             if (!budgetCheck.Allowed)
             {
                 return new RoomCeilingUpdateResult(false, null, budgetCheck.ErrorCode, budgetCheck.ErrorMessage);
@@ -686,12 +709,12 @@ public sealed class InstanceCoordinatorService
         }
     }
 
-    public bool TransferRoomHost(string roomId, string newHostViewerId, string newHostDisplayName, string newHostToken)
+    public bool TransferRoomHost(string roomId, string newHostViewerId, string newHostDisplayName, string newHostTokenHash)
     {
         if (string.IsNullOrWhiteSpace(roomId) ||
             string.IsNullOrWhiteSpace(newHostViewerId) ||
             string.IsNullOrWhiteSpace(newHostDisplayName) ||
-            string.IsNullOrWhiteSpace(newHostToken))
+            string.IsNullOrWhiteSpace(newHostTokenHash))
         {
             return false;
         }
@@ -706,8 +729,113 @@ public sealed class InstanceCoordinatorService
 
             room.HostViewerId = newHostViewerId;
             room.HostDisplayName = newHostDisplayName;
-            room.HostToken = newHostToken;
+            room.HostTokenHash = newHostTokenHash;
             return true;
+        }
+    }
+
+    public CoordinatorRoomSnapshot? GetRoomPersistenceInfo(string roomId)
+    {
+        lock (_gate)
+        {
+            var room = _rooms.FirstOrDefault(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            return room is null
+                ? null
+                : new CoordinatorRoomSnapshot(
+                    room.RoomId,
+                    room.InviteCode,
+                    room.Name,
+                    room.HostViewerId,
+                    room.HostDisplayName,
+                    room.HostTokenHash,
+                    room.Ceiling,
+                    room.CreatedAtMs,
+                    room.WaitTimeoutMs,
+                    room.PlaybackControl,
+                    room.SyncPolicy,
+                    room.SourceSpec);
+        }
+    }
+
+    public IReadOnlyList<string> GetActiveRoomIds()
+    {
+        lock (_gate)
+        {
+            return _rooms.Select(r => r.RoomId).ToList();
+        }
+    }
+
+    public void RestorePersistedRooms(
+        IReadOnlyList<RestoredCoordinatorRoom> activeRooms,
+        IReadOnlyList<string> expiredInviteCodes)
+    {
+        ArgumentNullException.ThrowIfNull(activeRooms);
+        ArgumentNullException.ThrowIfNull(expiredInviteCodes);
+
+        lock (_gate)
+        {
+            foreach (var expiredCode in expiredInviteCodes)
+            {
+                if (!string.IsNullOrWhiteSpace(expiredCode))
+                {
+                    _expiredInviteCodes.Add(expiredCode);
+                }
+            }
+
+            foreach (var item in activeRooms)
+            {
+                if (_rooms.Any(r => string.Equals(r.RoomId, item.RoomId, StringComparison.Ordinal)))
+                {
+                    continue;
+                }
+
+                _rooms.Add(new MutableRoomState
+                {
+                    RoomId = item.RoomId,
+                    InviteCode = item.InviteCode,
+                    Name = item.Name,
+                    HostViewerId = item.HostViewerId,
+                    HostTokenHash = item.HostTokenHash,
+                    HostDisplayName = item.HostDisplayName,
+                    Ceiling = item.Ceiling,
+                    CreatedAtMs = item.CreatedAtMs,
+                    ReservedUploadMbps = item.Ceiling.ReservedUploadMbps,
+                    WaitTimeoutMs = item.WaitTimeoutMs,
+                    PlaybackControl = item.PlaybackControl,
+                    SyncPolicy = item.SyncPolicy,
+                    SourceSpec = item.SourceSpec,
+                });
+            }
+        }
+    }
+
+    public CoordinatorRoomSnapshot? ExpireRoom(string roomId)
+    {
+        lock (_gate)
+        {
+            var idx = _rooms.FindIndex(r => string.Equals(r.RoomId, roomId, StringComparison.Ordinal));
+            if (idx < 0)
+            {
+                return null;
+            }
+
+            var room = _rooms[idx];
+            var snapshot = new CoordinatorRoomSnapshot(
+                room.RoomId,
+                room.InviteCode,
+                room.Name,
+                room.HostViewerId,
+                room.HostDisplayName,
+                room.HostTokenHash,
+                room.Ceiling,
+                room.CreatedAtMs,
+                room.WaitTimeoutMs,
+                room.PlaybackControl,
+                room.SyncPolicy,
+                room.SourceSpec);
+            _expiredInviteCodes.Add(room.InviteCode);
+            _rooms.RemoveAt(idx);
+            return snapshot;
         }
     }
 
@@ -771,6 +899,14 @@ public sealed class InstanceCoordinatorService
     {
         var raw = config[key];
         return long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed > 0
+            ? parsed
+            : defaultValue;
+    }
+
+    private static long ReadNonNegativeLong(IConfiguration config, string key, long defaultValue)
+    {
+        var raw = config[key];
+        return long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed >= 0
             ? parsed
             : defaultValue;
     }

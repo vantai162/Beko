@@ -48,10 +48,12 @@ public sealed class LibraryControllerTests(BekoAppFactory factory) : IClassFixtu
     {
         var dir = Path.Combine(Path.GetTempPath(), $"beko-media-{Guid.NewGuid():N}");
         Directory.CreateDirectory(dir);
+        var dbPath = factory.CreateTempDbPath();
         var fake = new FakeMedia();
         var app = factory
             .WithWebHostBuilder(host =>
             {
+                host.UseSetting("BEKO_DB_PATH", dbPath);
                 host.UseSetting("BEKO_MEDIA_ROOT", dir);
                 host.ConfigureAppConfiguration((_, cfg) =>
                     cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = AdminPassword }));

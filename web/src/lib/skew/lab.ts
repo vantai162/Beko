@@ -91,6 +91,8 @@ export function skewRecoveryMs(
 export type LabResult = {
   deliveryMode: string;
   source: string;
+  // Không có: mọi Viewer Direct Play.
+  playback?: string;
   syncPolicy: string;
   scenario: string;
   steadyAbsSkewMs: Distribution;
@@ -121,7 +123,8 @@ export const RECOVERY_INCREASE_LIMITS_MS: Readonly<Record<string, number>> = {
   resumeSkew: 350,
 };
 
-export const labResultKey = (r: LabResult) => `${r.deliveryMode}/${r.source}/${r.syncPolicy}/${r.scenario}`;
+export const labResultKey = (r: LabResult) =>
+  [r.deliveryMode, r.source, r.playback, r.syncPolicy, r.scenario].filter(Boolean).join("/");
 
 // So hai lần chạy theo từng tổ hợp: p99 Skew lúc ổn định, p95 (để đọc) và trung bình (để gác) từng loại hồi phục. Chỉ
 // đánh dấu tệ đi khi có giới hạn; mất hẳn một số đo (có ở lần trước, lần này null) luôn là tệ đi khi có giới hạn tương ứng.

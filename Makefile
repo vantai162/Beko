@@ -54,6 +54,9 @@ test-web:
 test-e2e: ## E2E Away trên Chrome/Edge thật (cần npm run build trước)
 	cd web && npm run test:e2e
 
+test-e2e-persistence: ## E2E persistence qua restart container (thêm --local chạy cục bộ)
+	cd web && npm run test:e2e:persistence
+
 build: build-media build-server build-web ## Build cả ba
 
 build-media: ## Binary ở media/media

@@ -21,24 +21,33 @@ const (
 	CodecCopy = "copy"
 	CodecFlac = "flac"
 	CodecAac  = "aac"
+	CodecH264 = "h264"
 )
 
-// Track là một track cần có dưới dạng fMP4: chép nguyên, hoặc tiếng mã hoá lại.
+// Track là một track cần có dưới dạng fMP4: chép nguyên hoặc mã hoá lại.
 type Track struct {
 	ID          string
 	Kind        TrackKind
 	Codec       string
 	SourceCodec string
 	// AudioIndex đếm trong các track tiếng của file.
-	AudioIndex  int
+	AudioIndex int
+	// Tiếng AAC: bitrate đích; Transcode hình: trần bitrate.
 	BitrateKbps int
+	// Chỉ dùng cho Transcode hình. MaxFps 0: giữ mọi frame của file gốc.
+	Height int
+	MaxFps int
 }
+
+func (t Track) TranscodesVideo() bool { return t.Kind == KindVideo && t.Codec == CodecH264 }
 
 func (t Track) Validate() error {
 	switch {
 	case t.ID == "":
 		return fmt.Errorf("track thiếu id")
 	case t.Kind == KindVideo && t.Codec == CodecCopy:
+		return nil
+	case t.TranscodesVideo() && t.Height > 0 && t.Height%2 == 0 && t.MaxFps >= 0 && t.BitrateKbps > 0:
 		return nil
 	case t.Kind == KindAudio && t.AudioIndex >= 0 && (t.Codec == CodecCopy || t.Codec == CodecFlac):
 		return nil
@@ -54,7 +63,13 @@ func (t Track) Validate() error {
 func TrackArgs(track Track, path string, seekMs int64) []string {
 	seek := strconv.FormatFloat(float64(seekMs)/1000, 'f', 3, 64)
 	args := []string{"-v", "error", "-nostdin", "-ss", seek, "-copyts", "-i", path}
-	if track.Kind == KindVideo {
+	if track.TranscodesVideo() {
+		args = append(args, "-map", "0:v:0", "-vf", videoFilter(track),
+			"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-bf", "0",
+			"-maxrate", strconv.Itoa(track.BitrateKbps)+"k", "-bufsize", strconv.Itoa(2*track.BitrateKbps)+"k",
+			"-fps_mode", "passthrough", "-enc_time_base", "1:90000", "-video_track_timescale", "90000",
+			"-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+1))")
+	} else if track.Kind == KindVideo {
 		args = append(args, "-map", "0:v:0", "-c:v", "copy")
 		if track.SourceCodec == "hevc" {
 			args = append(args, "-tag:v", "hvc1")
@@ -80,6 +95,17 @@ func TrackArgs(track Track, path string, seekMs int64) []string {
 		"-movflags", "+frag_keyframe+delay_moov+default_base_moof+frag_discont",
 		"-frag_duration", "1000000",
 		"pipe:1")
+}
+
+// videoFilter hạ fps bằng cách bỏ bớt frame chứ không dùng bộ lọc fps, vì bộ lọc đó đặt lại timestamp: frame còn lại phải
+// giữ PTS gốc. Mỗi ô 1/MaxFps giây lấy một frame; 0,25 đẩy ranh giới ô ra khỏi chỗ frame rơi khi fps chia hết.
+func videoFilter(track Track) string {
+	filter := fmt.Sprintf("scale=-2:%d,format=yuv420p", track.Height)
+	if track.MaxFps == 0 {
+		return filter
+	}
+	return fmt.Sprintf("select='if(isnan(prev_selected_t),1,gt(floor(t*%[1]d+0.25),floor(prev_selected_t*%[1]d+0.25)))',%[2]s",
+		track.MaxFps, filter)
 }
 
 // maxStderrBytes: đủ để đọc lý do lỗi, không để file hỏng làm log phình.

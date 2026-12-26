@@ -26,6 +26,8 @@ public sealed class MediaPlaybackWorkerTests : IDisposable
     {
         public string BootId { get; set; } = "boot-1";
         public bool Down { get; set; }
+        public string? BrokenHealth { get; set; }
+        public int Clears { get; private set; }
         public List<(string Method, MediaPlaybackState? State)> Calls { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -35,8 +37,19 @@ public sealed class MediaPlaybackWorkerTests : IDisposable
                 throw new HttpRequestException("tắt");
             }
 
-            if (request.RequestUri!.AbsolutePath == "/v1/health")
+            if (request.RequestUri!.AbsolutePath == "/v1/playback")
             {
+                Clears++;
+                return new HttpResponseMessage(HttpStatusCode.NoContent);
+            }
+
+            if (request.RequestUri.AbsolutePath == "/v1/health")
+            {
+                if (BrokenHealth is not null)
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(BrokenHealth) };
+                }
+
                 return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new MediaHealth(BootId, "test")) };
             }
 
@@ -75,18 +88,19 @@ public sealed class MediaPlaybackWorkerTests : IDisposable
         _factory.Dispose();
     }
 
-    private static PlaybackFile File(string audioCodec) => new(
-        "/media/a.mkv", "video/mp4", 10, 20, new StreamTracks(
+    private void Open(string connectionId, string audioCodec) => _rooms.OpenTicket(
+        connectionId, 2, new PlaybackFile("/media/a.mkv", "video/mp4", 10, 20),
+        new PlaybackOffer(new StreamTracks(
             new MediaPlaybackTrack("video-copy", "video", "copy", "h264"),
-            new MediaPlaybackTrack($"audio-0-{audioCodec}", "audio", audioCodec, "dts")));
+            new MediaPlaybackTrack($"audio-0-{audioCodec}", "audio", audioCodec, "dts")), 1), []);
 
     private Task SyncAsync(bool checkHealth = false) => _worker.SyncAsync(checkHealth, TestContext.Current.CancellationToken);
 
     [Fact]
     public async Task ViewersOfOneRoomShareTracksAndCommandsAreForwarded()
     {
-        _rooms.IssueTicket("host", 2, File("flac"));
-        _rooms.IssueTicket("guest", 2, File("aac"));
+        Open("host", "flac");
+        Open("guest", "aac");
         await SyncAsync();
         await SyncAsync();
 
@@ -105,7 +119,7 @@ public sealed class MediaPlaybackWorkerTests : IDisposable
     [Fact]
     public async Task RestartedMediaServerGetsEverythingAgain()
     {
-        _rooms.IssueTicket("host", 2, File("flac"));
+        Open("host", "flac");
         await SyncAsync(checkHealth: true);
         _media.Down = true;
         _rooms.Seek("host", 60_000);
@@ -121,10 +135,40 @@ public sealed class MediaPlaybackWorkerTests : IDisposable
         Assert.Equal(before + 1, _media.Calls.Count);
     }
 
+    // Coordinator restart mà media server thì không: Room cũ không còn ai nhận, phải dọn dù chưa có Room mới nào.
+    [Fact]
+    public async Task FirstContactClearsRoomsOfThePreviousRunOnce()
+    {
+        _media.Down = true;
+        await SyncAsync();
+        _media.Down = false;
+        await SyncAsync();
+        Open("host", "flac");
+        await SyncAsync();
+
+        Assert.Equal(1, _media.Clears);
+        Assert.Equal("PUT", Assert.Single(_media.Calls).Method);
+    }
+
+    [Theory]
+    [InlineData("<html>")]
+    [InlineData("null")]
+    public async Task StrangeHealthAnswerIsJustUnreachable(string body)
+    {
+        Open("host", "flac");
+        _media.BrokenHealth = body;
+        await SyncAsync(checkHealth: true);
+        Assert.Empty(_media.Calls);
+
+        _media.BrokenHealth = null;
+        await SyncAsync(checkHealth: true);
+        Assert.Single(_media.Calls);
+    }
+
     [Fact]
     public async Task RoomNobodyWatchesIsReleased()
     {
-        _rooms.IssueTicket("host", 2, File("flac"));
+        Open("host", "flac");
         await SyncAsync();
         _rooms.Leave("host");
         await SyncAsync();

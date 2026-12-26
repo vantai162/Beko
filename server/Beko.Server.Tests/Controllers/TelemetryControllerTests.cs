@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Beko.Server.Contracts;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http.Connections;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -15,8 +16,13 @@ public sealed class TelemetryControllerTests(BekoAppFactory factory) : IClassFix
     public async Task TimelineRecordsReportsAndCommandsAndIsExportedAsNdjsonForAdmins()
     {
         var ct = TestContext.Current.CancellationToken;
-        await using var app = factory.WithWebHostBuilder(host => host.ConfigureAppConfiguration((_, cfg) =>
-            cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" })));
+        var dbPath = factory.CreateTempDbPath();
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_DB_PATH", dbPath);
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+        });
         using var http = app.CreateClient();
         var created = await http.PostAsJsonAsync(
             "/api/rooms",

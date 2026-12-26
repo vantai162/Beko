@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Beko.Server.Clients;
 using Beko.Server.Contracts;
 
@@ -16,6 +17,8 @@ public sealed partial class MediaPlaybackWorker(
 
     private readonly Dictionary<string, MediaPlaybackState> _sent = new(StringComparer.Ordinal);
     private string? _bootId;
+    // Room của lần chạy trước còn trên media server thì không ai xoá, và ffmpeg của chúng chạy tới hết phim.
+    private bool _leftoversCleared;
     private bool _reachable = true;
 
     // Bắt đầu từ giờ hiện tại để coordinator restart vẫn lớn hơn mọi bản media server đang giữ.
@@ -33,13 +36,19 @@ public sealed partial class MediaPlaybackWorker(
     public async Task SyncAsync(bool checkHealth, CancellationToken ct)
     {
         var wanted = rooms.MediaStates();
-        if (wanted.Count == 0 && _sent.Count == 0)
+        if (wanted.Count == 0 && _sent.Count == 0 && _leftoversCleared)
         {
             return;
         }
 
         try
         {
+            if (!_leftoversCleared)
+            {
+                await media.ClearPlaybackAsync(ct);
+                _leftoversCleared = true;
+            }
+
             if (checkHealth || _bootId is null)
             {
                 var bootId = (await media.GetHealthAsync(ct)).BootId;
@@ -67,7 +76,7 @@ public sealed partial class MediaPlaybackWorker(
 
             SetReachable(true, null);
         }
-        catch (Exception ex) when (ex is HttpRequestException or MediaServerException ||
+        catch (Exception ex) when (ex is HttpRequestException or MediaServerException or JsonException or NotSupportedException ||
                                    (ex is OperationCanceledException && !ct.IsCancellationRequested))
         {
             SetReachable(false, ex);

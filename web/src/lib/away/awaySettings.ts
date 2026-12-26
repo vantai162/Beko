@@ -45,7 +45,7 @@ export function saveAwayPreferences(
   }
 }
 
-function safeLocalStorage(): StorageLike | null {
+export function safeLocalStorage(): StorageLike | null {
   try {
     return typeof window !== "undefined" ? window.localStorage : null;
   } catch {

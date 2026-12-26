@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Beko.Server.Contracts;
 using Beko.Server.Controllers;
 using Beko.Server.Domain;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
@@ -17,8 +18,10 @@ public sealed class InstanceUploadBudgetControllerTests(BekoAppFactory factory) 
     private WebApplicationFactory<Program> CreateConfiguredFactory(string uploadMbps = "100")
     {
         var clock = new FakeTimeProvider(DateTimeOffset.FromUnixTimeMilliseconds(1_765_000_000_000));
+        var dbPath = factory.CreateTempDbPath();
         return factory.WithWebHostBuilder(host =>
         {
+            host.UseSetting("BEKO_DB_PATH", dbPath);
             host.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(
                 new Dictionary<string, string?>(StringComparer.Ordinal)
                 {

@@ -1,5 +1,5 @@
 import type { AwayModeSetting } from "~/lib/away/away";
-import type { RoomSourceSpec, RoomViewer, VariantChangeReason, ViewerState } from "~/lib/contracts";
+import type { PlaybackMethodKind, RoomSourceSpec, RoomViewer, VariantChangeReason, ViewerState } from "~/lib/contracts";
 import { DELIVERY_MODE_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import type { ViewerTrackDecision } from "~/modules/player/player.hooks";
 
@@ -25,16 +25,25 @@ export type ActiveViewerQualityReport = {
   detail: string | null;
 };
 
+// label khác null khi hình được mã hoá lại. chosen: Viewer tự chọn mức này. detail: vì sao không phải bản gốc.
+export type PlayingMedia = {
+  method: PlaybackMethodKind;
+  label: string | null;
+  chosen: boolean;
+  detail: string | null;
+  // Đang bị tạm hạ vì lag: mức Viewer chọn, label null là bản gốc; null: không bị hạ.
+  laggedFrom?: { label: string | null } | null;
+};
+
 export type ViewerQualityInput = {
   sourceSpec: RoomSourceSpec;
-  // Viewer đã được cấp file để phát từ server.
-  hasPlayback: boolean;
+  // Thứ server đã cấp để phát; null: chưa có gì.
+  playing: PlayingMedia | null;
   videoDims: { width: number; height: number } | null;
   trackDecisions: readonly ViewerTrackDecision[];
   isAway: boolean;
   awayFeatureEnabled: boolean;
   awayMode: AwayModeSetting;
-  serverBudgetMessage?: string | null;
 };
 
 function resolveBaseMediaQuality(input: ViewerQualityInput): {
@@ -43,7 +52,7 @@ function resolveBaseMediaQuality(input: ViewerQualityInput): {
   reason: VariantChangeReason;
   detail: string | null;
 } {
-  const { sourceSpec, hasPlayback, videoDims, trackDecisions } = input;
+  const { sourceSpec, playing, videoDims, trackDecisions } = input;
   if (sourceSpec.source !== "mediaFile") {
     const modeLabel = DELIVERY_MODE_LABELS[sourceSpec.deliveryMode];
     const extra = sourceSpec.deliveryMode === "serverStream" ? " · WebRTC Opus stereo" : "";
@@ -62,12 +71,25 @@ function resolveBaseMediaQuality(input: ViewerQualityInput): {
     : (videoTrack?.methodLabel ??
       (sourceSpec.deliveryMode === "serverStream" ? "Server Stream · Opus stereo" : "Direct Play"));
 
-  if (!hasPlayback) {
+  if (!playing) {
     return {
       label: "Chưa phát",
       hasVideo: false,
       reason: "auto",
       detail: degradedTrack?.reason ?? null,
+    };
+  }
+
+  if (playing.method === "audioOnly") {
+    return { label: "Chỉ âm thanh", hasVideo: false, reason: "viewer", detail: playing.detail };
+  }
+
+  if (playing.label !== null) {
+    return {
+      label: `${playing.label} · Transcode hình`,
+      hasVideo: true,
+      reason: playing.chosen ? "viewer" : "degrade",
+      detail: playing.detail ?? degradedTrack?.reason ?? null,
     };
   }
 
@@ -132,12 +154,14 @@ export function buildViewerQualityReport(input: ViewerQualityInput): ActiveViewe
     }
   }
 
-  if (input.serverBudgetMessage && input.serverBudgetMessage.trim().length > 0) {
+  const { playing } = input;
+  if (playing?.laggedFrom) {
+    const chosen = { ...playing, method: "directPlay", label: playing.laggedFrom.label } as const;
     return {
       variantId: base.label,
       reason: "degrade",
-      degradedFrom: base.hasVideo ? base.label : null,
-      detail: input.serverBudgetMessage.trim(),
+      degradedFrom: resolveBaseMediaQuality({ ...input, playing: chosen }).label,
+      detail: playing.detail,
     };
   }
 

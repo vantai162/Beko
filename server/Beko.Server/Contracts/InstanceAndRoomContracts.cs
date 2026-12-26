@@ -35,13 +35,6 @@ public sealed record SetUploadOverrideRequest(double? Mbps);
 
 public sealed record RecordUploadMeasurementRequest(double Mbps, long? MeasuredAtMs);
 
-// Viewer xin một luồng mã hoá nhưng server đã hết slot (#56, quality.md mục 24): không chờ, dùng chung Variant đang
-// chạy hoặc Degrade then Skip, luôn kèm lý do.
-public sealed record EncodeSharingSpec(
-    string Action,
-    string Reason,
-    string Message);
-
 public sealed record SourceMediaSummary(
     string Path,
     string FormatName,
@@ -88,7 +81,8 @@ public sealed record InstanceOverview(
     AdminAuthPolicySpec AuthPolicy,
     IReadOnlyList<ActiveRoomSummary> Rooms,
     string EncodeBackend = "libx264",
-    bool HasGpu = false);
+    bool HasGpu = false,
+    long RoomExpiryMs = 86_400_000);
 
 public sealed record AdminSessionStatus(
     bool Valid,
@@ -135,10 +129,6 @@ public sealed record CreateRoomResponse(
     RoomInfo Room,
     string HostToken,
     AdminSessionTicket? AdminSession);
-
-public sealed record RoomStreamAllocationRequest(
-    double AdditionalUploadMbps,
-    int AdditionalEncodeSlots);
 
 public sealed record ApiErrorResponse(
     string Code,

@@ -28,6 +28,13 @@ type fakeFile struct {
 	// Sớm nhất mà lần seek thứ i có thể rơi vào, để giả file không có index.
 	landsAt []int64
 	fail    error
+	// Thời gian để tạo một fragment 1 s.
+	pace time.Duration
+	// Từ đoạn này trở đi thì theo laterPace.
+	laterFromMs int64
+	laterPace   time.Duration
+	// Thời gian ffmpeg mở file trước khi ra fragment đầu tiên.
+	startup time.Duration
 }
 
 func (f *fakeFile) open(_ context.Context, _ encode.Track, _ string, seekMs int64) (io.ReadCloser, error) {
@@ -48,6 +55,8 @@ type fakeStream struct {
 	file   *fakeFile
 	nextMs int64
 	buffer []byte
+
+	started bool
 }
 
 func (s *fakeStream) Close() error { return nil }
@@ -57,6 +66,15 @@ func (s *fakeStream) Read(out []byte) (int, error) {
 		if s.nextMs >= s.file.durationMs {
 			return 0, io.EOF
 		}
+		pace := s.file.pace
+		if s.file.laterPace > 0 && s.nextMs >= s.file.laterFromMs {
+			pace = s.file.laterPace
+		}
+		if !s.started {
+			s.started = true
+			pace += s.file.startup
+		}
+		time.Sleep(pace)
 		s.buffer = testFragment(uint32(s.nextMs), 1000, 0, s.nextMs%5000 == 0)
 		s.nextMs += 1000
 		s.file.mu.Lock()
@@ -86,6 +104,7 @@ func newTestRooms(t *testing.T, file *fakeFile) *Rooms {
 	t.Cleanup(func() {
 		rooms.Delete("r")
 		cancel()
+		time.Sleep(max(file.pace, file.laterPace) + file.startup)
 		synctest.Wait()
 	})
 	return rooms
@@ -289,6 +308,7 @@ func TestTimelineCheckRejectsAShiftedStart(t *testing.T) {
 	find := func(context.Context, string, string, float64, float64) ([]analysis.Packet, error) { return source, nil }
 	audioCopy := encode.Track{Kind: encode.KindAudio, Codec: encode.CodecCopy}
 	flac := encode.Track{Kind: encode.KindAudio, Codec: encode.CodecFlac}
+	h264 := encode.Track{Kind: encode.KindVideo, Codec: encode.CodecH264}
 	cases := []struct {
 		name          string
 		track         encode.Track
@@ -304,6 +324,9 @@ func TestTimelineCheckRejectsAShiftedStart(t *testing.T) {
 		{"FLAC sớm hơn điểm seek", flac, 12, 11.5, false},
 		{"tiếng vào muộn", flac, 12, 15.05, true},
 		{"FLAC muộn mà file không có gì ở đó", flac, 12, 13, false},
+		{"hình mã hoá lại trúng một frame gốc", h264, 10.05, 10.083, true},
+		{"hình mã hoá lại lệch nửa frame", h264, 10.05, 10.062, false},
+		{"hình mã hoá lại sớm hơn điểm seek", h264, 12, 10.083, false},
 	}
 	for _, c := range cases {
 		err := CheckTimeline(t.Context(), find, c.track, "a", c.seekS, c.firstS)
@@ -326,6 +349,70 @@ func TestSegmentBytesReachTheViewerUnchanged(t *testing.T) {
 		init, err := rooms.Init("r", "video", segment.RunID)
 		if err != nil || !bytes.Equal(init, testInit()) || !bytes.Equal(data, testFragment(0, 1000, 0, true)) {
 			t.Errorf("init hoặc đoạn bị đổi: %v", err)
+		}
+	})
+}
+
+func TestClearForgetsEveryRoom(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rooms := newTestRooms(t, &fakeFile{durationMs: 7_200_000})
+		rooms.Put("r", stateAt(5, 0, true))
+		segmentAt(t, rooms, 0, 5)
+
+		rooms.Clear()
+
+		if _, err := rooms.SegmentAt(t.Context(), "r", "video", 0, 0); !errors.Is(err, ErrPending) {
+			t.Errorf("Room cũ vẫn còn: %v", err)
+		}
+		// Coordinator mới đếm revision lại từ đầu cũng không bị coi là bản cũ.
+		rooms.Put("r", stateAt(1, 0, true))
+		segmentAt(t, rooms, 0, 1)
+	})
+}
+
+func TestOnlyAVideoTranscodeBelowRealtimeIsReportedSlow(t *testing.T) {
+	h264 := encode.Track{ID: "video", Kind: encode.KindVideo, Codec: encode.CodecH264}
+	cases := []struct {
+		name  string
+		track encode.Track
+		pace  time.Duration
+		later time.Duration
+		want  bool
+	}{
+		{"chậm hơn thời gian thực", h264, 1200 * time.Millisecond, 0, true},
+		{"nhanh lúc đầu rồi chậm dần", h264, 100 * time.Millisecond, 1200 * time.Millisecond, true},
+		// Đi trước đủ xa rồi bị hãm: thời gian chờ không tính là chậm.
+		{"đủ nhanh", h264, 100 * time.Millisecond, 0, false},
+		{"Remux trên ổ đĩa chậm", testTrack, 1200 * time.Millisecond, 0, false},
+	}
+	for _, c := range cases {
+		synctest.Test(t, func(t *testing.T) {
+			rooms := newTestRooms(t, &fakeFile{
+				durationMs: 7_200_000, pace: c.pace, laterFromMs: 40_000, laterPace: c.later,
+			})
+			state := stateAt(1, 0, true)
+			state.Tracks = []encode.Track{c.track}
+			rooms.Put("r", state)
+			time.Sleep(30 * time.Second)
+			if segment := segmentAt(t, rooms, 15_000, 1); segment.Slow != c.want {
+				t.Errorf("%s: Slow = %v", c.name, segment.Slow)
+			}
+		})
+	}
+}
+
+// Nguồn 4K mất ~3,3 s mới ra đoạn đầu (docs/research/media-delivery.md mục 9) nhưng sau đó theo kịp.
+func TestSlowStartupIsNotReportedAsSlowEncoding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rooms := newTestRooms(t, &fakeFile{
+			durationMs: 7_200_000, pace: 800 * time.Millisecond, startup: 3300 * time.Millisecond,
+		})
+		state := stateAt(1, 0, true)
+		state.Tracks = []encode.Track{{ID: "video", Kind: encode.KindVideo, Codec: encode.CodecH264}}
+		rooms.Put("r", state)
+		time.Sleep(12 * time.Second)
+		if segmentAt(t, rooms, 5_000, 1).Slow {
+			t.Error("tính cả thời gian ffmpeg khởi động vào tốc độ mã hoá")
 		}
 	})
 }

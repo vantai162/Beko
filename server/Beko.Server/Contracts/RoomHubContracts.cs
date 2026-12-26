@@ -22,6 +22,7 @@ public sealed record PlaybackCommand(string Kind, Anchor Anchor, string IssuedBy
 public static class PlaybackIssuers
 {
     public const string WaitForAll = "waitForAll";
+    public const string System = "system";
 }
 
 // Playback Control của Room (CONTEXT.md). Chọn trong Room Settings thuộc #37; tới lúc đó mọi Room là Everyone
@@ -125,6 +126,7 @@ public sealed record RoomSnapshot(
     RoomQualityCeiling Ceiling,
     HostGrace? HostGrace = null,
     RoomBreakState? BreakState = null,
+    bool MediaEnded = false,
     RoomLiveState? LiveState = null);
 
 // Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
@@ -183,6 +185,7 @@ public static class RoomHubEvents
     public const string RoomNotice = "RoomNotice";
 
     public const string LiveStateChanged = "LiveStateChanged";
+    public const string MediaEndedChanged = "MediaEndedChanged";
 }
 
 // Trạng thái trễ live cộng dồn cho Source live (Virtual Browser / Host Screen) khi Synchronized + Wait for All
@@ -195,6 +198,12 @@ public sealed record RoomLiveState(
 {
     public static readonly RoomLiveState Inactive = new(false, 0, false, null);
 }
+
+public sealed record MediaEndedState(
+    bool Ended,
+    long PositionMs,
+    Anchor Anchor,
+    long Seq);
 
 public sealed record BreakAcknowledgeViewer(string ViewerId, string DisplayName);
 
@@ -271,6 +280,7 @@ public static class RoomNoticeKinds
     public const string BreakSteppedAway = "breakSteppedAway";
     public const string BreakReturned = "breakReturned";
     public const string ReturnedToLive = "returnedToLive";
+    public const string MediaEnded = "mediaEnded";
 }
 
 // Thông báo sự kiện cấp Room (kèm người gây ra) cho breadcrumb/toast (user-journey.md mục 2, 3).
@@ -291,14 +301,16 @@ public sealed record ViewerQuality(
     string? Detail = null);
 
 // Trạng thái của một Viewer cho cả phòng thấy (sync-policy.md mục 18). State: inSync, correcting, lagging, joining, away.
-// Online = false khi mất kết nối; vào lại bằng token giữ nguyên ViewerId.
+// Online = false khi mất kết nối; vào lại bằng token giữ nguyên ViewerId. FallenBack: Room là Wait for All nhưng thôi chờ
+// người này, họ theo Degrade then Skip (sync-policy.md mục 7).
 public sealed record RoomViewer(
     string ViewerId,
     string DisplayName,
     bool IsHost,
     string State,
     bool Online,
-    ViewerQuality? Quality = null);
+    ViewerQuality? Quality = null,
+    bool FallenBack = false);
 
 public sealed record CoordinatorHealth(MediaHealth? Media, double? MediaRttMs, string? MediaError);
 

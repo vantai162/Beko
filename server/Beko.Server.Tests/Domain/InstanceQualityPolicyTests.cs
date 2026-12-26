@@ -33,7 +33,7 @@ public sealed class InstanceQualityPolicyTests
     }
 
     [Fact]
-    public void EnforcesSharedUploadBudgetAndEncodeSlotsAcrossConcurrentRooms()
+    public void EnforcesSharedUploadBudgetAcrossConcurrentRooms()
     {
         var createRoom1 = InstanceQualityPolicy.CanCreateRoom(DefaultInstanceCeiling, 4, 0, 0, 50);
         Assert.True(createRoom1.Allowed);
@@ -44,14 +44,5 @@ public sealed class InstanceQualityPolicyTests
         var createRoom3ExceedsUpload = InstanceQualityPolicy.CanCreateRoom(DefaultInstanceCeiling, 4, 2, 75, 10);
         Assert.False(createRoom3ExceedsUpload.Allowed);
         Assert.Equal("instance_upload_budget_exceeded", createRoom3ExceedsUpload.ErrorCode);
-
-        var slotsExceeded = InstanceQualityPolicy.CanAllocateStreamResources(
-            DefaultInstanceCeiling,
-            currentUsedUploadMbps: 50,
-            currentUsedEncodeSlots: 3,
-            additionalUploadMbps: 10,
-            additionalEncodeSlots: 2);
-        Assert.False(slotsExceeded.Allowed);
-        Assert.Equal("instance_encode_slots_exceeded", slotsExceeded.ErrorCode);
     }
 }

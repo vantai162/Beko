@@ -4,6 +4,7 @@ import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
 import { loadAwayPreferences } from "~/lib/away/awaySettings";
 import { isPlayedTrack, tracksFromMediaAnalysis } from "~/lib/playback/analysisTracks";
+import { isSameStep } from "~/lib/playback/degradeSteps";
 import type { MediaPlayer } from "~/lib/playback/mediaPlayer";
 import { playbackRequestFor, type PlayedTrack } from "~/lib/playback/playbackRequest";
 import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
@@ -12,11 +13,16 @@ import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
 import { BreakRequestBanner } from "~/modules/playback/components/BreakRequestBanner";
 import { ClaimHostModal } from "~/modules/playback/components/ClaimHostModal";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
+import { DegradeSetting } from "~/modules/playback/components/DegradeSetting";
+import { FilmEndedBanner } from "~/modules/playback/components/FilmEndedBanner";
 import { HostGraceBanner } from "~/modules/playback/components/HostGraceBanner";
 import { InviteLinkCard } from "~/modules/playback/components/InviteLinkCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
+import { LagNotice } from "~/modules/playback/components/LagNotice";
 import { MediaFileVideo } from "~/modules/playback/components/MediaFileVideo";
+import { OverloadedNotice } from "~/modules/playback/components/OverloadedNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
+import { QualitySelect } from "~/modules/playback/components/QualitySelect";
 import { RoomNoticeBar } from "~/modules/playback/components/RoomNoticeBar";
 import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard";
 import { RoomSourceCard } from "~/modules/playback/components/RoomSourceCard";
@@ -34,8 +40,10 @@ import {
   useRoomForecastContext,
   useRoomInviteLookup,
   useRoomNoticeToast,
+  useServerOverloadReport,
   useWaitCountdown,
 } from "~/modules/playback/playback.hooks";
+import type { DegradeHandle } from "~/modules/playback/playback.types";
 import { formatQualityCeilingSummary, jumpToLiveAccess } from "~/lib/roomSettings";
 import { useViewerCapabilities } from "~/modules/player/player.hooks";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
@@ -56,9 +64,11 @@ export function RoomPlaybackPage() {
   const baselineProbe = useDeviceBaselineProbe();
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<MediaPlayer>(null);
+  const degradeRef = useRef<DegradeHandle>(null);
+  const sourceCardRef = useRef<HTMLDivElement>(null);
   const [videoMeta, setVideoMeta] = useState<{ sourceKey: string; width: number; height: number } | null>(null);
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
-  const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef, playerRef);
+  const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef, playerRef, degradeRef);
 
   const currentSourceKey = `${sync.sourceSpec.source}:${sync.sourceSpec.target ?? ""}`;
   const activeVideoDims = useMemo(
@@ -100,17 +110,57 @@ export function RoomPlaybackPage() {
       ? playbackRequestFor(sync.sourceSpec.media, video, played("audio-0"))
       : null;
   }, [playedTracks, probed, sourceTracks, sync.sourceSpec.media]);
+  const sourceHeight = sync.sourceSpec.media?.video?.height ?? 0;
   const playback = useMediaFilePlayback(
     sync.openPlayback,
     joinedSnapshot && isMediaFile && sync.sourceSpec.target && playbackRequest
-      ? { room: joinedSnapshot, sourceSeq: sync.sourceSeq, playback: playbackRequest, ceilingKey }
+      ? { room: joinedSnapshot, sourceSeq: sync.sourceSeq, playback: playbackRequest, ceilingKey, sourceHeight }
       : null,
+    degradeRef,
   );
   const playerEvents = useMemo(
-    () => ({ start: sync.roomTarget, onOutOfWindow: sync.skipToRoom, onError: playback.onError }),
-    [playback.onError, sync.roomTarget, sync.skipToRoom],
+    () => ({
+      start: sync.roomTarget,
+      onOutOfWindow: sync.skipToRoom,
+      onError: playback.onError,
+      onSlow: playback.onSlow,
+    }),
+    [playback.onError, playback.onSlow, sync.roomTarget, sync.skipToRoom],
   );
-  const mediaUrl = playback.grant?.status === "ready" ? playback.grant.url : null;
+  const granted = playback.grant && playback.grant.status !== "unavailable" ? playback.grant : null;
+  const mediaUrl = granted?.url ?? null;
+  const lagDetail = playback.degraded?.detail ?? null;
+  const lagFromLabel = playback.degraded?.fromLabel ?? null;
+  const playing = useMemo(
+    () =>
+      granted?.url
+        ? {
+            method: granted.method,
+            label:
+              granted.videoHeight === null
+                ? null
+                : (granted.options.find((o) =>
+                    isSameStep(o, { height: granted.videoHeight!, maxFps: granted.videoMaxFps ?? 0 }),
+                  )?.label ?? `${granted.videoHeight}p`),
+            chosen: playback.choice.kind === "variant" && granted.status === "ready",
+            detail: lagDetail ?? (playback.choice.kind === "fallback" ? playback.choice.reason : granted.reason),
+            laggedFrom: lagDetail === null ? null : { label: lagFromLabel },
+          }
+        : null,
+    [granted, lagDetail, lagFromLabel, playback.choice],
+  );
+  const hasAudio = (sync.sourceSpec.media?.audio.length ?? 0) > 0;
+  // Lý do cố định cho mỗi loại, để số Mbit/s thay đổi không thành một thông báo mới.
+  const shortage = granted?.code ?? granted?.status;
+  const overloadDetail =
+    shortage === "slot_exhausted"
+      ? "hết Encode Slot"
+      : shortage === "upload_exhausted"
+        ? "hết ngân sách upload"
+        : playback.slow
+          ? "mã hoá hình chậm hơn thời gian thực"
+          : null;
+  useServerOverloadReport(sync.reportServerDegrade, sync.sourceSeq, overloadDetail);
 
   const lastReportedCapKeyRef = useRef<string | null>(null);
   useEffect(() => {
@@ -165,40 +215,24 @@ export function RoomPlaybackPage() {
     playedTracks,
   ]);
 
-  const lastServerDegradeKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (sync.connection.kind !== "joined" || trackCapabilities.pending) {
       return;
     }
     const awayPrefs = loadAwayPreferences();
-    const budgetDegraded = forecastCtx.overview?.budgetDegrade.degrade ?? false;
-    const budgetMessage = budgetDegraded ? (forecastCtx.overview?.budgetDegrade.message ?? null) : null;
     const report = buildViewerQualityReport({
       sourceSpec: sync.sourceSpec,
-      hasPlayback: mediaUrl !== null,
+      playing,
       videoDims: activeVideoDims,
       trackDecisions: playedTracks,
       isAway: sync.isAway || sync.breakSteppedAway,
       awayFeatureEnabled: awayPrefs.featureEnabled,
       awayMode: awayPrefs.mode,
-      serverBudgetMessage: budgetMessage,
     });
     sync.reportVariant(report.variantId, report.reason, report.degradedFrom, report.detail);
-
-    if (budgetDegraded && report.reason === "degrade" && budgetMessage) {
-      const serverDegradeKey = `${sync.sourceSeq}|${budgetMessage}`;
-      if (lastServerDegradeKeyRef.current !== serverDegradeKey) {
-        lastServerDegradeKeyRef.current = serverDegradeKey;
-        void sync.reportServerDegrade(budgetMessage).catch(() => {
-          lastServerDegradeKeyRef.current = null;
-        });
-      }
-    }
   }, [
-    mediaUrl,
+    playing,
     activeVideoDims,
-    forecastCtx.overview?.budgetDegrade.degrade,
-    forecastCtx.overview?.budgetDegrade.message,
     sync,
     sync.connection.kind,
     sync.isAway,
@@ -239,6 +273,25 @@ export function RoomPlaybackPage() {
         <Card size="small" title="Kiểm tra Room">
           <LoadingStageNote stage="inviteLookup" />
         </Card>
+      </Layout.Content>
+    );
+  }
+
+  if (inviteLookup.kind === "expired") {
+    return (
+      <Layout.Content style={{ padding: 24, maxWidth: 640, margin: "0 auto", width: "100%" }}>
+        <Flex vertical gap="middle">
+          <Alert
+            type="warning"
+            showIcon
+            data-testid="expired-room-alert"
+            title="Room đã hết hạn"
+            description="Room không có người vào trong thời gian quy định nên đã hết hạn."
+          />
+          <Link to="/">
+            <Button>Về trang chủ</Button>
+          </Link>
+        </Flex>
       </Layout.Content>
     );
   }
@@ -394,7 +447,7 @@ export function RoomPlaybackPage() {
           />
         )}
 
-        {sync.joining && playback.grant?.status !== "unavailable" && <JoiningNotice phase={sync.joining.phase} />}
+        {sync.joining && (playback.grant === null || mediaUrl !== null) && <JoiningNotice phase={sync.joining.phase} />}
 
         <HostGraceBanner hostGrace={sync.hostGrace} secondsLeft={graceSecondsLeft} />
 
@@ -440,19 +493,21 @@ export function RoomPlaybackPage() {
           onRequestBreak={sync.requestBreak}
         />
 
-        <RoomSourceCard
-          key={sync.sourceSeq}
-          roomSource={sync.sourceSpec}
-          sourceSeq={sync.sourceSeq}
-          isHost={isHost}
-          joined={joined}
-          overview={forecastCtx.overview}
-          skewSummary={forecastCtx.skewSummary}
-          libraryFiles={forecastCtx.libraryFiles}
-          viewers={sync.viewers}
-          viewerCapabilities={sync.viewerCapabilities}
-          onChangeSource={sync.changeSource}
-        />
+        <div ref={sourceCardRef}>
+          <RoomSourceCard
+            key={sync.sourceSeq}
+            roomSource={sync.sourceSpec}
+            sourceSeq={sync.sourceSeq}
+            isHost={isHost}
+            joined={joined}
+            overview={forecastCtx.overview}
+            skewSummary={forecastCtx.skewSummary}
+            libraryFiles={forecastCtx.libraryFiles}
+            viewers={sync.viewers}
+            viewerCapabilities={sync.viewerCapabilities}
+            onChangeSource={sync.changeSource}
+          />
+        </div>
 
         <Card
           size="small"
@@ -488,7 +543,48 @@ export function RoomPlaybackPage() {
                     action={<Button onClick={playback.retry}>Nạp lại</Button>}
                   />
                 )}
+                {playback.overloaded && (
+                  <OverloadedNotice
+                    {...playback.overloaded}
+                    choice={playback.choice}
+                    previewing={playback.player !== null}
+                    hasAudio={hasAudio}
+                    onChoose={playback.choose}
+                  />
+                )}
+                {playback.slow && (
+                  <Alert
+                    type="warning"
+                    showIcon
+                    data-testid="encode-slow"
+                    title="Server quá tải: mã hoá hình chậm hơn thời gian thực"
+                    description="Video có thể khựng. Chọn mức thấp hơn, hoặc Chỉ âm thanh, để theo kịp phòng."
+                  />
+                )}
+                <LagNotice
+                  allowDegrade={playback.allowDegrade}
+                  choose={playback.choose}
+                  degraded={playback.degraded}
+                  dismissSkipped={playback.dismissSkipped}
+                  restoreChosen={playback.restoreChosen}
+                  skipped={playback.skipped}
+                  sourceHeight={sourceHeight}
+                  hasAudio={hasAudio}
+                />
+                {granted?.method === "audioOnly" && (
+                  <Alert
+                    type="info"
+                    showIcon
+                    data-testid="audio-only"
+                    title="Bạn đang chỉ nghe tiếng, vẫn khớp với phòng"
+                  />
+                )}
                 {mediaUrl && sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
+                <FilmEndedBanner
+                  mediaEnded={sync.mediaEnded}
+                  isHost={isHost}
+                  onPickNextSource={() => sourceCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                />
                 {playback.player && (
                   <MediaFileVideo
                     key={playback.player.key}
@@ -497,8 +593,26 @@ export function RoomPlaybackPage() {
                     player={playback.player.media}
                     events={playerEvents}
                     hidden={sync.joining?.hidden ?? false}
+                    blurred={playback.overloaded !== null}
                     onDimensions={(width, height) => setVideoMeta({ sourceKey: currentSourceKey, width, height })}
                     onLoadedData={sync.onVideoLoaded}
+                    onEnded={sync.reportMediaEnded}
+                  />
+                )}
+                {playback.grant && !playback.overloaded && (
+                  <QualitySelect
+                    options={granted?.options ?? []}
+                    choice={playback.choice}
+                    hasAudio={hasAudio}
+                    onChoose={playback.choose}
+                    onRefresh={playback.refresh}
+                  />
+                )}
+                {playback.grant && (
+                  <DegradeSetting
+                    allow={playback.allowDegrade}
+                    lockedReason={playback.noLowerLevel}
+                    onChange={playback.setAllowDegrade}
                   />
                 )}
               </>
@@ -514,6 +628,13 @@ export function RoomPlaybackPage() {
                 }
               />
             )}
+            {sync.sourceSpec.source === "externalUrl" && (
+              <DegradeSetting
+                allow={playback.allowDegrade}
+                lockedReason="Beko không đổi được chất lượng của link ngoài, nên khi lag bạn được nhảy tới vị trí của phòng."
+                onChange={playback.setAllowDegrade}
+              />
+            )}
             <PlaybackControls
               disabled={!canControl || baselineProbe.kind !== "ready"}
               disabledReason={controlsDisabledReason}
@@ -521,11 +642,11 @@ export function RoomPlaybackPage() {
               liveControls={
                 liveAccess.visible
                   ? {
-                    liveDelaySeconds: liveDelaySec,
-                    jumpDisabled: !liveAccess.enabled,
-                    jumpDisabledReason: liveAccess.disabledReason,
-                    onJumpToLive: () => void sync.jumpToLive().catch(() => undefined),
-                  }
+                      liveDelaySeconds: liveDelaySec,
+                      jumpDisabled: !liveAccess.enabled,
+                      jumpDisabledReason: liveAccess.disabledReason,
+                      onJumpToLive: () => void sync.jumpToLive().catch(() => undefined),
+                    }
                   : null
               }
               onPlay={sync.play}

@@ -25,4 +25,7 @@ public sealed record MediaPlaybackTrack(
     string Codec,
     string SourceCodec,
     int AudioTrackIndex = 0,
-    int BitrateKbps = 0);
+    int BitrateKbps = 0,
+    // Chỉ dùng cho Transcode hình; MaxFps 0: giữ mọi frame.
+    int Height = 0,
+    int MaxFps = 0);

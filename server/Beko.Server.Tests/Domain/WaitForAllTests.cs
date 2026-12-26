@@ -40,6 +40,27 @@ public sealed class WaitForAllTests
         Assert.Equal(["an", "binh"], end.FallenBack.Order());
     }
 
+    // sync-policy.md mục 7: ổn định ở bản đã hạ chưa phải ổn định ở chất lượng đầy đủ.
+    [Fact]
+    public void TimeSpentAtALowerQualityDoesNotEarnTheRoomsPatienceBack()
+    {
+        const long restoredMs = 200_000;
+        Report("an", ViewerStates.Lagging, 0);
+        _wait.Expire(TimeoutMs);
+        _wait.ReportQuality("an", degraded: true, TimeoutMs);
+        Report("an", ViewerStates.InSync, 20_000);
+
+        Assert.Equal(WaitStepKind.None, Report("an", ViewerStates.Lagging, restoredMs - 1_000).Kind);
+        Report("an", ViewerStates.InSync, restoredMs - 500);
+        _wait.ReportQuality("an", degraded: false, restoredMs);
+
+        Assert.True(_wait.IsFallenBack("an"));
+        Assert.Equal(
+            WaitStepKind.Started,
+            Report("an", ViewerStates.Lagging, restoredMs + WaitForAllRules.FallbackStableMs).Kind);
+        Assert.False(_wait.IsFallenBack("an"));
+    }
+
     [Fact]
     public void TimedOutViewerIsNotWaitedForAgainUntilStableForAMinute()
     {

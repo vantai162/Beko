@@ -9,6 +9,8 @@ export type SegmentReply =
       startMs: number;
       endMs: number;
       keyframe: boolean;
+      // Server mã hoá hình chậm hơn thời gian thực.
+      slow: boolean;
       data: ArrayBuffer;
     }
   | { kind: "end" }
@@ -59,6 +61,7 @@ export function createSegmentClient(root: string, track: SegmentTrack, http: typ
         startMs: number(headers.startMs),
         endMs: number(headers.endMs),
         keyframe: response.headers.get(headers.keyframe) === "true",
+        slow: response.headers.get(headers.slow) === "true",
         data: await response.arrayBuffer(),
       };
     } catch {

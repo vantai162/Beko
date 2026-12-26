@@ -11,6 +11,8 @@ const (
 	RunCatchUpMs = 15_000
 	// Lựa chọn: file hỏng một chỗ thì thử lại, nhưng không chạy ffmpeg liên tục.
 	RunRetryMs = 5_000
+	// Lựa chọn: đủ dài để thời gian ra đoạn đầu (tới 3,3 s với nguồn 4K, media-delivery.md mục 9) không bị hiểu là chậm.
+	SlowEncodeAfterMs = 10_000
 )
 
 // Anchor là mốc playhead của Room (ADR 0001).
@@ -46,6 +48,20 @@ func KeepRun(span RunSpan, playheadMs int64) bool {
 
 // RunStartMs là điểm bắt đầu của run mới.
 func RunStartMs(playheadMs int64) int64 { return max(0, playheadMs-RunPrerollMs) }
+
+// paceWindow đo tốc độ mã hoá theo từng khoảng SlowEncodeAfterMs, để phần chạy nhanh lúc đầu không che lúc chậm về sau.
+// activeMs không tính lúc bị hãm.
+type paceWindow struct{ activeMs, producedMs int64 }
+
+// slow trả về false ở ok khi khoảng đang đo chưa đủ dài.
+func (w *paceWindow) slow(activeMs, producedMs int64) (slow, ok bool) {
+	active, produced := activeMs-w.activeMs, producedMs-w.producedMs
+	if active < SlowEncodeAfterMs {
+		return false, false
+	}
+	*w = paceWindow{activeMs, producedMs}
+	return produced < active, true
+}
 
 // ShouldProduce: ngừng đọc pipe khi đã đi trước đủ xa, ffmpeg tự dừng theo.
 func ShouldProduce(producedToMs, playheadMs int64) bool { return producedToMs < playheadMs+RunAheadMs }

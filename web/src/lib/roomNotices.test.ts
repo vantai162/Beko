@@ -259,6 +259,18 @@ describe("roomNotices", () => {
     const seekNotice = events.find((e) => e.id.startsWith("cmd-3-"));
     expect(seekNotice?.text).toBe("Minh đã tua tới 1:02:10");
 
+    const endedNotice = formatRoomNoticeEvent({
+      kind: "mediaEnded",
+      actorName: "Hệ thống",
+      targetName: null,
+      detail: null,
+      atServerMs: 19_000,
+      isMajor: true,
+    });
+    expect(endedNotice.category).toBe("playbackCommand");
+    expect(endedNotice.text).toContain("dừng ở cuối");
+    expect(endedNotice.durationSec).toBe(MAJOR_EVENT_NOTICE_DURATION_SEC);
+
     expect(
       hostGraceSecondsLeft(
         {

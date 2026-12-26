@@ -14,35 +14,53 @@ public sealed class PlaybackAccessService(RoomPlaybackService rooms, MediaAnalys
             return Unavailable(request, "source_changed", "Source vừa đổi.");
         }
 
-        var decision = PlaybackMethodPolicy.Decide(source.Spec, source.Ceiling, request);
+        var file = source.Spec.Media is { } known && analysis.ResolveInsideRoot(known.Path) is { } path
+            ? Describe(path, PlaybackMethodPolicy.ContentType(known) ?? "video/mp4", null)
+            : null;
+        var decision = PlaybackMethodPolicy.Decide(source.Spec, source.Ceiling, request, file?.SizeBytes ?? 0);
         if (decision.Refusal is { } refusal)
         {
             rooms.RevokeTicket(connectionId);
             return Unavailable(request, refusal.Code, refusal.Reason);
         }
 
-        var media = source.Spec.Media!;
-        var contentType = PlaybackMethodPolicy.ContentType(media) ?? "video/mp4";
-        if (analysis.ResolveInsideRoot(media.Path) is not { } path || Describe(path, contentType, decision.Tracks) is not { } file)
+        if (file is null)
         {
             rooms.RevokeTicket(connectionId);
             return Unavailable(request, "file_not_found", "Không thấy file trong thư mục media của server.");
         }
 
-        if (rooms.IssueTicket(connectionId, request.SourceSeq, file) is not { } ticket)
+        if (rooms.OpenTicket(
+                connectionId, request.SourceSeq, file, decision.Wanted!, decision.Variants!, decision.MayKeepOriginal, request.Automatic)
+            is not { } opened)
         {
             return Unavailable(request, "source_changed", "Source vừa đổi.");
         }
 
-        var root = $"/api/playback/{ticket}";
-        return decision.Tracks is { } tracks
-            ? new PlaybackGrant(
-                PlaybackGrantStatuses.Ready,
-                request.SourceSeq,
-                root,
-                request.Method,
-                Segments: new PlaybackSegments(media.DurationMs, -media.StartTimeMs!.Value, tracks.Audio is not null))
-            : new PlaybackGrant(PlaybackGrantStatuses.Ready, request.SourceSeq, $"{root}/file", request.Method);
+        var admission = opened.Admission;
+        var grant = new PlaybackGrant(
+            admission.Status,
+            request.SourceSeq,
+            Method: admission.Granted?.Method ?? decision.Method,
+            Code: admission.Shortage,
+            Reason: admission.Reason ?? decision.Why,
+            VideoHeight: admission.Granted?.Variant?.Height,
+            VideoMaxFps: admission.Granted?.Variant?.MaxFps,
+            Options: admission.Options);
+        if (opened.Ticket is null)
+        {
+            return grant;
+        }
+
+        var root = $"/api/playback/{opened.Ticket}";
+        return admission.Granted!.Tracks is { } tracks
+            ? grant with
+            {
+                Url = root,
+                Segments = new PlaybackSegments(
+                    source.Spec.Media!.DurationMs, -source.Spec.Media.StartTimeMs!.Value, tracks.Video is not null, tracks.Audio?.Codec),
+            }
+            : grant with { Url = $"{root}/file" };
     }
 
     public static bool IsUnchanged(PlaybackFile file) => Describe(file.Path, file.ContentType, file.Tracks) == file;

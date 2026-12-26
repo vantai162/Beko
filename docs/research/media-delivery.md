@@ -132,6 +132,7 @@ ffmpeg -nostdin -ss S -copyts -i FILE -map <track> <phần riêng> -avoid_negati
 
 # Hình, Transcode (-map 0:v:0)
   -vf "scale=-2:720,format=yuv420p" -c:v libx264 -preset veryfast -crf 23 -bf 0 \
+  -maxrate 5000k -bufsize 10000k \
   -fps_mode passthrough -enc_time_base 1:90000 -video_track_timescale 90000 \
   -force_key_frames "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+1))"
 
@@ -140,6 +141,9 @@ ffmpeg -nostdin -ss S -copyts -i FILE -map <track> <phần riêng> -avoid_negati
   -af asetnsamples=n=4096:p=0 -c:a flac
   -af "aformat=channel_layouts=5.1|stereo|mono" -c:a aac -b:a 640k
 ```
+
+`-maxrate` là trần của mức đang tạo, để con số đã trừ vào ngân sách upload là thật. Khi fps của file vượt trần thì đặt thêm bộ
+lọc `select` trước `scale`: mỗi ô `1/trần` giây giữ một frame. Không dùng bộ lọc `fps`, vì nó đặt lại timestamp.
 
 Lần đo làm đổi năm chỗ so với lệnh dự kiến ban đầu. Mỗi chỗ là một lỗi đã thấy:
 
@@ -168,6 +172,9 @@ Ba điều bước 3 phải làm theo, cũng thấy khi đo:
 > Bước 3 đã làm phần Remux và Transcode tiếng theo [ADR 0003](../adr/0003-client-playback-segments-through-coordinator.md).
 > Chỗ nào mục 6 và 8 khác ADR thì theo ADR: không có grace 15 s riêng (ticket sống thêm 2 phút thay cho nó), `PUT` gửi track
 > đã gộp thay cho danh sách Viewer, `bootId` hỏi qua `GET /v1/health`.
+>
+> Bước 4 đã làm Transcode hình và Encode Slot theo [ADR 0004](../adr/0004-encode-slots-from-playback-tickets.md): slot suy từ playback
+> ticket, ticket giữ slot sống thêm 15 s.
 
 Khoá Variant giữ như đã chốt ở #56: `VideoVariantKey` và `AudioVariantKey` tách riêng. Thêm một khái niệm nội bộ của media
 server:
@@ -191,8 +198,7 @@ một hàm thuần nhận `now()`:
 | Media server tự đếm tham chiếu qua Acquire/Release | Suy ra từ danh sách Viewer trong `PUT` | Gửi lại vẫn đúng; media server restart không làm lệch số đếm |
 | HLS-fMP4 | fMP4 đánh địa chỉ theo thời gian, không playlist | Lý do ở mục 5; vẫn là fMP4 qua MSE với hai `SourceBuffer` |
 
-Phần còn lại của #56 giữ nguyên: grace 15 s, GOP 1 s, `previewVariant`, không bắt ai chờ. Cần báo người giữ phần #56
-(curyhao123) trước khi thay `VariantRegistry`.
+Phần còn lại của #56 giữ nguyên: grace 15 s, GOP 1 s, bản xem tạm, không bắt ai chờ. `VariantRegistry` đã xoá.
 
 ## 7. Trục thời gian: chỗ dễ hỏng nhất
 
@@ -219,31 +225,30 @@ Tên là đề xuất. Mỗi thay đổi sửa cả hai phía trong cùng PR.
 
 Hub method `OpenPlayback(request)` trả `PlaybackGrant`; gọi khi vào Room, vào lại, đổi Source hoặc đổi Variant.
 
-Đang có trong code (bước 3): yêu cầu gồm `sourceSeq, method, audioTrackIndex, audioCodec`; grant `ready` trả `url` (có ticket
-trong đó) và `segments { durationMs, timestampOffsetMs, hasAudio }`, `null` với Direct Play; còn lại là `unavailable`. MIME do
-web tự dựng từ Media Analysis. Chưa tính upload từng Viewer. Hình dạng đầy đủ cho các bước sau:
+MIME do web tự dựng từ Media Analysis và `segments`. Bản đang chạy ở `PlaybackContracts.cs` và `web/src/lib/contracts.ts`:
 
 ```ts
 type OpenPlaybackRequest = {
   sourceSeq: number;
-  method: "directPlay" | "remux" | "transcodeAudio" | "transcodeVideo";
+  method: "directPlay" | "remux" | "transcodeAudio" | "transcodeVideo" | "audioOnly";
   audioTrackIndex: number;
   audioCodec: "copy" | "flac" | "aac";
-  // Variant hình cao nhất máy này phát được; coordinator không vượt quá.
-  maxHeight: number;
-  hdrMode: "passthrough" | "server-tonemap-sdr";
+  videoHeight: number | null; // mức Viewer chọn; null: cao nhất server cho phép
+  videoMaxFps: number | null; // bậc fps ở chiều cao đó; null: fps cao nhất
+  automatic: boolean; // Degrade then Skip tự xin (#11): không bao giờ nhận slot_exhausted khi còn thứ để phát
 };
 
 type PlaybackGrant =
-  | { status: "ready"; ticket: string; method: string; durationMs: number; timestampOffsetMs: number;
-      video: TrackGrant; audio: TrackGrant | null }
-  | { status: "slot_exhausted" | "upload_exhausted"; reason: string;
-      previewVariant: PlaybackGrant | null; options: VariantOption[] }
-  | { status: "unavailable"; code: string; reason: string };
+  // Hết slot hoặc hết upload: url là bản đang chạy để xem tạm, null là không có bản nào.
+  | { status: "ready" | "slot_exhausted" | "upload_exhausted"; sourceSeq: number; url: string | null; method: string;
+      segments: { durationMs: number; timestampOffsetMs: number; hasVideo: boolean; audioCodec: string | null } | null;
+      videoHeight: number | null; videoMaxFps: number | null; code: string | null; reason: string | null;
+      options: { height: number; maxFps: number; label: string; available: boolean; running: boolean; lockedReason: string | null }[] }
+  | { status: "unavailable"; sourceSeq: number; code: string; reason: string };
 ```
 
-`TrackGrant` có khoá Variant, chuỗi `mime` cho `addSourceBuffer` và nhãn thông số thật. `VariantOption` có nhãn,
-`available` và `lockedReason`.
+`method` và `segments` là thứ được cấp thật, có thể khác yêu cầu: file vượt Quality Ceiling thì thành `transcodeVideo`, `reason`
+nói vì sao.
 
 | HTTP (`/api/playback/{ticket}`) | Trả về |
 |---|---|
@@ -252,7 +257,8 @@ type PlaybackGrant =
 | `GET /{video\|audio}/{runId}/{n}` | Đoạn tiếp theo; chờ tối đa 10 s nếu đang tạo |
 | `GET /{video\|audio}/{runId}/init` | `init` của run |
 
-Đoạn trả kèm header `Beko-Run-Id`, `Beko-Segment`, `Beko-Start-Ms`, `Beko-End-Ms`, `Beko-Keyframe`; hết track thì `204`.
+Đoạn trả kèm header `Beko-Run-Id`, `Beko-Segment`, `Beko-Start-Ms`, `Beko-End-Ms`, `Beko-Keyframe`, và `Beko-Encode-Slow` khi
+Transcode hình chậm hơn thời gian thực; hết track thì `204`.
 Web chỉ cắt buffer tại keyframe, vì `SourceBuffer.remove` xoá luôn phần còn lại của GOP.
 
 `seq` là số thứ tự lệnh của Room. Viewer có thể xin đoạn ở vị trí mới trước khi media server biết Room đã seek; media
@@ -275,9 +281,8 @@ Bản đang chạy là `MediaPlaybackState` trong `media/internal/api/playback_c
 }
 ```
 
-- `DELETE /v1/playback/{roomId}`: Room đóng hoặc đổi Source.
-- `GET /v1/playback`: `bootId`, slot đang dùng, và với mỗi run: vị trí đã tạo tới đâu, tốc độ so với realtime. Số liệu
-  từng run để bước 4. Coordinator hỏi `bootId` mỗi 2 s qua `GET /v1/health`; đổi thì gửi lại mọi `PUT`.
+- `DELETE /v1/playback/{roomId}`: Room đóng hoặc đổi Source. `DELETE /v1/playback`: coordinator vừa khởi động, quên mọi Room.
+- Track Transcode hình có thêm `height`, `maxFps` (0: giữ mọi frame) và `bitrateKbps`. Coordinator hỏi `bootId` mỗi 2 s qua `GET /v1/health`; đổi thì gửi lại mọi `PUT`.
 - Các `GET` đoạn và `init` tương ứng với bảng trên.
 
 **Lệnh phát không chờ media server.** Coordinator phát `PlaybackCommand` trước, rồi gửi `PUT` ở nền qua một hàng đợi mỗi
@@ -334,7 +339,10 @@ bản 9.0.2. Chạy lại một phần (24 ô) với cửa sổ Chrome thật c�
 tới `negative_cts_offsets` hay muxer HLS.
 
 **Chưa đo:** nguồn VFR, HDR, DTS-HD MA và TrueHD Atmos thật (mẫu thử do ffmpeg mã hoá), Edge, Chrome trên Windows, encoder
-GPU. Encoder GPU phải qua lại cổng này trước khi dùng ở bước 4.
+GPU. Encoder GPU phải qua lại cổng này trước khi dùng.
+
+Bước 4 thêm `-maxrate`, `-bufsize` và `select`, nên đã chạy lại cả cổng trên FFmpeg 9.0.2: **304/304**, 0 frame lệch, không lượt nào
+phải đo lại.
 
 ### Thời gian tới đoạn đầu tiên
 
@@ -350,8 +358,20 @@ Từ lúc chạy ffmpeg tới khi ra đủ `moof`+`mdat` đầu tiên. Nguồn 4
 | Tiếng, AAC | 61 ms | 64 ms | 86 ms |
 
 Remux và Transcode tiếng ra đoạn đầu dưới 0,1 s, nằm gọn trong lead 500 ms của lệnh seek. Transcode hình thì không: ở cuối
-GOP phải giải mã cả đoạn 4K trước đó, vượt lead tối đa 3 000 ms. Bước 4 phải tính tới việc này (GPU, hoặc để Viewer vào qua
-Joining).
+GOP phải giải mã cả đoạn 4K trước đó, vượt lead tối đa 3 000 ms.
+
+### Tốc độ Transcode hình trên CPU
+
+Cùng máy, 30 s của nguồn thử 4K HEVC 24 fps, đúng cờ ở mục 5, so với thời gian thực, một lượt mỗi ô:
+
+| Mức | 1 bản | 2 bản cùng lúc (mỗi bản) |
+|---|---|---|
+| 360p | 17,4× | 8,5× |
+| 720p | 14,6× | 7,4× |
+| 1080p | 11,2× | 5,9× |
+
+Nguồn thử là hình tổng hợp, dễ mã hoá hơn phim thật, và M3 Pro nhanh hơn nhiều máy chủ ở nhà: đừng lấy bảng này để tăng số Encode
+Slot. Máy không theo kịp thì Viewer và Host được báo (mục 10).
 
 ### Chi phí proxy ở 80 Mbit/s
 
@@ -404,7 +424,8 @@ file. Số thứ tự frame in trong hình được so với `mediaTime` của c
 **Giới hạn của phép đo:** file 55 GB có lỗ thưa thay cho dữ liệu thật và nằm trên SSD, nên chưa nói gì về ổ đĩa chậm. Đây là
 Skew trong cửa sổ ngắn, **không phải p99**; p99 thuộc bước 5. Chưa thử DTS-HD MA và TrueHD Atmos thật, Windows, Edge, mạng ngoài.
 
-**Giới hạn đã biết:** track tiếng ngắn hơn hình thì phần hình còn lại có thể khựng, vì trình duyệt chờ tiếng cho tới khi cả
+**Giới hạn đã biết:** track tiếng vào muộn hàng phút thì Viewer bị giằng giữa vị trí Room và chỗ có tiếng cho tới khi Room đi qua đó;
+muộn vài giây thì chỉ là một cú nhảy đầu phim. Track tiếng ngắn hơn hình thì phần hình còn lại có thể khựng, vì trình duyệt chờ tiếng cho tới khi cả
 hai track đã nạp hết.
 
 ## 10. Phía web và sync
@@ -424,6 +445,9 @@ type MediaPlayer = {
   nữa.
 - **Seek**: gọi `prepare` ngay khi nhận lệnh, không đợi tới `atServerMs`. Lead 500–3000 ms khi đó được dùng để tải, trong
   lúc hình cũ vẫn chạy.
+- **Seek tới sát mép phần đã nạp** tính là chưa đủ: phải còn ít nhất 5 s phía trước, nếu không thì nạp tiếp ngay. Trước khi có luật
+  này, mọi Viewer dùng MSE vào trễ khoảng 150 ms ở cú seek đó rồi bù quá tay ở cú sau; p99 cả lúc phát của kịch bản `seek` là 173 ms,
+  sau khi sửa là 60 ms (Direct Play: 67 ms) **[đã đo]**.
 - **Buffer**: nhắm 30 s phía trước, giữ 10 s phía sau. Chrome không công bố giới hạn cố định và khuyên xử lý
   `QuotaExceededError` **[nguồn Q]**: gặp lỗi thì xoá phần đã xem, giảm mục tiêu một nửa, thử lại.
 - **Thiếu dữ liệu**: `<video>` tự báo `waiting`, đi vào đường Lagging và Sync Policy hiện có; không có đường riêng cho MSE.
@@ -439,14 +463,17 @@ type MediaPlayer = {
 | Media server restart | Coordinator gửi lại `PUT`; Viewer phát tiếp bằng buffer rồi xin lại. Direct Play không bị ảnh hưởng |
 | Coordinator restart | Room mất như hiện nay, tới khi có #43 |
 | Transcode chậm hơn realtime | Báo "server quá tải" cho Viewer và Host (quality mục 21); không tự tắt hình |
-| Direct Play báo lỗi giải mã | Mở lại một lần bằng Transcode hình, kèm lý do; lỗi tiếp thì dừng và báo |
+| File không ghi thời lượng | Chỉ phát thẳng được; cách khác `unavailable: no_duration` |
+| Trình duyệt không giải mã được bản gốc | Nếu có thể do mạng thì nạp lại một lần. Vẫn lỗi thì mở lại một lần bằng Transcode hình, kèm lý do; lỗi tiếp thì dừng và báo |
+| Chỗ cần phát nằm trước dữ liệu đầu tiên của một track (track vào muộn, đoạn hỏng) | Nhảy tới chỗ có dữ liệu; Chrome tự nó chờ mãi |
 | File chưa có Media Analysis | `unavailable: not_analyzed`, Host được chỉ chỗ phân tích |
 | 4K HDR cần tone-map mà không có GPU | Khoá kèm lý do; CPU chỉ đạt 0,53–0,57× realtime **[đã đo]** |
 
 ### Hết slot hoặc hết upload
 
-Theo #56: coordinator trả Variant cao nhất đang chạy mà máy đó phát được, web phát nó làm nền mờ dưới hộp thoại chọn.
-`previewVariant = null` thì chỉ mở hộp thoại; Viewer ở Joining nên Room không chờ. Upload tính theo từng Viewer bằng
+Theo #56 và [ADR 0004](../adr/0004-encode-slots-from-playback-tickets.md): coordinator trả bản cao nhất đang chạy, không vượt mức
+Viewer xin; web phát nó làm nền mờ dưới bảng chọn và hỏi lại mỗi 5 s. Không có bản nào thì chỉ có bảng chọn; Viewer ở Joining nên
+Room không chờ. Upload tính theo từng Viewer bằng
 bitrate của Variant; file không ghi bitrate thì lấy `dung lượng × 8 / thời lượng`.
 
 ## 11. Thứ tự làm
@@ -458,8 +485,8 @@ Mỗi bước là một PR chạy được.
 | **1. Direct Play** | Ticket, `/file`, `OpenPlayback`, bỏ ô chọn file, sửa ba lỗi mục 3, sửa lab | 5 Viewer phát MP4 từ server; p99 không kém baseline; pause 5 phút rồi chạy tiếp được |
 | **2. Cổng đo PTS** (xong) | Script và số đo ở mục 9 | Có bảng kết quả và bộ cờ đã chốt |
 | **3. Remux và Transcode tiếng** (xong) | EncodeRun, `PUT`, cache, player MSE, vòng hỏi `bootId` | MKV + DTS phát trên Chrome; seek file > 50 GB; kill media server vẫn hồi phục |
-| **4. Transcode hình** | Encoder, slot, `slot_exhausted`, hộp thoại | Hết slot không ai bị kẹt; hai Viewer cùng mức chỉ có một ffmpeg |
-| **5. Đo và ghi** | Lab trộn ba phương thức × Sync Policy | Số vào `docs/scenarios.md` |
+| **4. Transcode hình** (xong) | Encoder, slot, `slot_exhausted`, hộp thoại | Hết slot không ai bị kẹt; hai Viewer cùng mức chỉ có một ffmpeg |
+| **5. Đo và ghi** (xong) | Lab trộn ba phương thức × Sync Policy | Số vào `docs/scenarios.md` |
 
 Bước 1 và 2 độc lập, làm song song được. Bước 3 thêm ADR 0003 (byte qua coordinator, EncodeRun theo playhead) và cần
 LyyHua làm reviewer vì đổi contract.
@@ -480,6 +507,23 @@ Unit test: chọn EncodeRun theo playhead (Go), tách box fMP4 (Go), cấp grant
 giữ buffer và xử lý `409`/`410`/quota (TS).
 
 Từ bước 1, lab tự dựng media server, phân tích file rồi đặt làm Source ([lab.md](../lab.md)).
+
+### Transcode hình trên app thật (bước 4)
+
+Nhóm `transcode` của [`segment-playback-lab.sh`](scripts/segment-playback-lab.sh): hai Viewer trở lên cùng Room, cùng máy và cách đo
+với mục 9. 2026-12-26.
+
+| Ca | Kết quả |
+|---|---|
+| 4K HEVC, GOP 10 s, Room trần 720p, hai Viewer | Một ffmpeg cho cả hai; seek tới lúc phát lại 0,7–1,1 s; 0 frame lệch; Skew 0,5–22 ms, có một lượt 184 ms ngay sau seek xa |
+| 60 fps trong Room trần 30 fps | 0 frame lệch, PTS giữ nguyên |
+| Hết Encode Slot | Xem tạm bản 480p đang chạy, khớp phòng; có slot thì tự vào 720p sau 3,8–4,3 s |
+| Hết upload | Bản gốc bị khoá kèm lý do; chọn 360p thì phát, Skew 1–7 ms |
+| Dữ liệu hình hỏng | Tự đổi sang Transcode hình một lần, rồi khớp phòng |
+| Chỉ âm thanh | In sync, seek được, quay lại có hình được |
+| HDR trong Room trần thấp hơn | Khoá kèm lý do, vẫn nghe được tiếng |
+| Người giữ slot rời đi | Slot được nhả sau 15,2 s |
+| Tiếng hoặc hình vào muộn 2 s | Phát được từ đầu và sau khi seek về đầu |
 
 ### Số đo bước 1
 
@@ -504,6 +548,10 @@ hai bản đều có 2–5 Lagging mỗi lượt và không báo In sync kịp s
 | `RunPrerollMs` | 1 000 | Lựa chọn; bằng GOP 1 s |
 | `VariantGracePeriodMs` | 15 000 | #56 |
 | `SegmentWaitMs` | 10 000 | Lựa chọn; dưới timeout 15 s của Wait for All |
+| `SlowEncodeAfterMs` | 10 000 | Lựa chọn; đủ để phần khởi động ffmpeg không bị tính là chậm |
+| `LiveTranscodeMaxHeight` | 1 080 | Lựa chọn; mức cao nhất đã đo trên CPU (mục 9) |
+| Bitrate mỗi mức | 1–8 Mbit/s; 1,5–12 khi trên 30 fps | [YouTube](https://support.google.com/youtube/answer/1722171), bảng SDR |
+| `OPEN_RETRY_MS` | 5 000 | Lựa chọn |
 | `MediaHealthInterval` | 2 s | [service-boundary](service-boundary.md) |
 | `BUFFER_AHEAD_MS` / `BUFFER_BEHIND_MS` | 30 000 / 10 000 | Lựa chọn; tự giảm khi hết quota |
 

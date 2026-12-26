@@ -44,6 +44,82 @@ namespace Beko.Server.Repositories.Migrations
                     b.ToTable("media_analysis", (string)null);
                 });
 
+            modelBuilder.Entity("Beko.Server.Repositories.RoomRow", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("id");
+
+                    b.Property<long>("AnchorAtServerMs")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("anchor_at_server_ms");
+
+                    b.Property<long>("AnchorPositionMs")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("anchor_position_ms");
+
+                    b.Property<long>("CreatedAtMs")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("created_at_ms");
+
+                    b.Property<long?>("ExpiredAtMs")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("expired_at_ms");
+
+                    b.Property<long?>("HostViewerRowId")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("host_viewer_row_id");
+
+                    b.Property<string>("InviteCode")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("invite_code");
+
+                    b.Property<long>("LastAliveMs")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("last_alive_ms");
+
+                    b.Property<long>("LastOccupiedAtMs")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("last_occupied_at_ms");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("name");
+
+                    b.Property<bool>("Playing")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("playing");
+
+                    b.Property<string>("SettingsJson")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("settings_json");
+
+                    b.Property<string>("SourceKind")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("source_kind");
+
+                    b.Property<string>("SourceRef")
+                        .HasColumnType("TEXT")
+                        .HasColumnName("source_ref");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpiredAtMs")
+                        .HasDatabaseName("ix_rooms_expired_at_ms");
+
+                    b.HasIndex("HostViewerRowId");
+
+                    b.HasIndex("InviteCode")
+                        .IsUnique()
+                        .HasDatabaseName("ix_rooms_invite_code");
+
+                    b.ToTable("rooms", (string)null);
+                });
+
             modelBuilder.Entity("Beko.Server.Repositories.TelemetryRow", b =>
                 {
                     b.Property<long>("Id")
@@ -80,6 +156,63 @@ namespace Beko.Server.Repositories.Migrations
                         .HasDatabaseName("ix_telemetry_room_time");
 
                     b.ToTable("telemetry", (string)null);
+                });
+
+            modelBuilder.Entity("Beko.Server.Repositories.ViewerRow", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("id");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("display_name");
+
+                    b.Property<long>("JoinSeq")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("join_seq");
+
+                    b.Property<long>("JoinedAtMs")
+                        .HasColumnType("INTEGER")
+                        .HasColumnName("joined_at_ms");
+
+                    b.Property<string>("RoomId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("room_id");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("token_hash");
+
+                    b.Property<string>("ViewerId")
+                        .IsRequired()
+                        .HasColumnType("TEXT")
+                        .HasColumnName("viewer_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("RoomId", "TokenHash")
+                        .IsUnique()
+                        .HasDatabaseName("ix_viewers_room_token_hash");
+
+                    b.HasIndex("RoomId", "ViewerId")
+                        .HasDatabaseName("ix_viewers_room_viewer_id");
+
+                    b.ToTable("viewers", (string)null);
+                });
+
+            modelBuilder.Entity("Beko.Server.Repositories.RoomRow", b =>
+                {
+                    b.HasOne("Beko.Server.Repositories.ViewerRow", "HostViewer")
+                        .WithMany()
+                        .HasForeignKey("HostViewerRowId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("HostViewer");
                 });
 #pragma warning restore 612, 618
         }

@@ -7,6 +7,14 @@ namespace Beko.Server.Tests;
 public sealed class BekoAppFactory : WebApplicationFactory<Program>
 {
     private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"beko-test-{Guid.NewGuid():N}.db");
+    private readonly List<string> _extraDbPaths = [];
+
+    public string CreateTempDbPath()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"beko-test-{Guid.NewGuid():N}.db");
+        _extraDbPaths.Add(path);
+        return path;
+    }
 
     // Tên .test không bao giờ phân giải được: test không gọi nhầm media server đang chạy trên máy.
     protected override void ConfigureWebHost(IWebHostBuilder builder) => builder
@@ -18,5 +26,9 @@ public sealed class BekoAppFactory : WebApplicationFactory<Program>
         base.Dispose(disposing);
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         File.Delete(_dbPath);
+        foreach (var path in _extraDbPaths)
+        {
+            File.Delete(path);
+        }
     }
 }
