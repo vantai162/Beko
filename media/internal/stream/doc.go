@@ -1,2 +1,2 @@
-// Package stream quản lý luồng theo Room và peer theo Viewer, dựng lại từ lệnh của coordinator.
+// Package stream giữ luồng fMP4 của từng Room cho Remux và Transcode, dựng lại từ lệnh của coordinator (ADR 0003).
 package stream

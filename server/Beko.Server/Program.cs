@@ -19,8 +19,11 @@ builder.Services.AddSingleton<MediaAnalysisRepository>();
 builder.Services.AddSingleton<MediaAnalysisService>();
 builder.Services.AddSingleton<PreEncodeService>();
 builder.Services.AddSingleton<PlaybackAccessService>();
+builder.Services.AddSingleton<PlaybackSegmentService>();
 builder.Services.AddHostedService(services => services.GetRequiredService<TelemetryWriter>());
 builder.Services.AddHostedService<WaitForAllWorker>();
+builder.Services.AddSingleton<MediaPlaybackWorker>();
+builder.Services.AddHostedService(services => services.GetRequiredService<MediaPlaybackWorker>());
 // beko.db (ADR 0002): /data/beko.db trong container (Dockerfile); chạy ngoài Docker thì nằm cạnh file chạy.
 var dbPath = builder.Configuration["BEKO_DB_PATH"] is { Length: > 0 } configuredDbPath
     ? configuredDbPath
@@ -28,11 +31,19 @@ var dbPath = builder.Configuration["BEKO_DB_PATH"] is { Length: > 0 } configured
 builder.Services.AddDbContextFactory<BekoDbContext>(options => options.UseSqlite($"Data Source={dbPath}"));
 builder.Services.AddControllers();
 builder.Services.AddSignalR();
+var mediaUrl = new Uri(builder.Configuration["BEKO_MEDIA_URL"] ?? "http://localhost:8080");
 builder.Services.AddHttpClient<MediaServerClient>(http =>
 {
-    http.BaseAddress = new Uri(builder.Configuration["BEKO_MEDIA_URL"] ?? "http://localhost:8080");
+    http.BaseAddress = mediaUrl;
     http.Timeout = MediaServerClient.RequestTimeout;
 });
+builder.Services.AddHttpClient<MediaSegmentClient>(http =>
+{
+    http.BaseAddress = mediaUrl;
+    http.Timeout = Timeout.InfiniteTimeSpan;
+});
+// Mặc định mỗi yêu cầu tới media server ghi bốn dòng log; mỗi Viewer xin hai đoạn mỗi giây.
+builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 
 var app = builder.Build();
 

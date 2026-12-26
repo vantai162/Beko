@@ -4,6 +4,8 @@ import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
 import { loadAwayPreferences } from "~/lib/away/awaySettings";
 import { isPlayedTrack, tracksFromMediaAnalysis } from "~/lib/playback/analysisTracks";
+import type { MediaPlayer } from "~/lib/playback/mediaPlayer";
+import { playbackRequestFor, type PlayedTrack } from "~/lib/playback/playbackRequest";
 import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
 import { DELIVERY_MODE_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
@@ -46,9 +48,10 @@ export function RoomPlaybackPage() {
   const inviteLookup = useRoomInviteLookup(joinInviteCode);
   const baselineProbe = useDeviceBaselineProbe();
   const videoRef = useRef<HTMLVideoElement>(null);
+  const playerRef = useRef<MediaPlayer>(null);
   const [videoMeta, setVideoMeta] = useState<{ sourceKey: string; width: number; height: number } | null>(null);
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
-  const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef);
+  const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef, playerRef);
 
   const currentSourceKey = `${sync.sourceSpec.source}:${sync.sourceSpec.target ?? ""}`;
   const activeVideoDims = useMemo(
@@ -75,16 +78,30 @@ export function RoomPlaybackPage() {
     serverHasGpu: forecastCtx.overview?.hasGpu ?? false,
   });
   const playedTracks = useMemo(() => trackCapabilities.tracks.filter(isPlayedTrack), [trackCapabilities.tracks]);
-  const playedMethod = (playedTracks.find((t) => t.degraded) ?? playedTracks[0])?.method.kind ?? "directPlay";
   const joinedSnapshot = sync.connection.kind === "joined" ? sync.connection.room : null;
   const isMediaFile = sync.sourceSpec.source === "mediaFile";
   // Dò xong mới xin phát: track của Source mới chưa có kết quả thì kết quả cũ còn nằm trong state.
   const probed = !trackCapabilities.pending && trackCapabilities.tracks.length === sourceTracks.length;
+  const playbackRequest = useMemo(() => {
+    const played = (id: string): PlayedTrack | null => {
+      const probe = sourceTracks.find((t) => t.id === id)?.probe;
+      const method = playedTracks.find((t) => t.id === id)?.method;
+      return probe && method ? { probe, method } : null;
+    };
+    const video = played("video");
+    return probed && video && sync.sourceSpec.media
+      ? playbackRequestFor(sync.sourceSpec.media, video, played("audio-0"))
+      : null;
+  }, [playedTracks, probed, sourceTracks, sync.sourceSpec.media]);
   const playback = useMediaFilePlayback(
     sync.openPlayback,
-    joinedSnapshot && isMediaFile && sync.sourceSpec.target && probed
-      ? { room: joinedSnapshot, sourceSeq: sync.sourceSeq, method: playedMethod, ceilingKey }
+    joinedSnapshot && isMediaFile && sync.sourceSpec.target && playbackRequest
+      ? { room: joinedSnapshot, sourceSeq: sync.sourceSeq, playback: playbackRequest, ceilingKey }
       : null,
+  );
+  const playerEvents = useMemo(
+    () => ({ start: sync.roomTarget, onOutOfWindow: sync.skipToRoom, onError: playback.onError }),
+    [playback.onError, sync.roomTarget, sync.skipToRoom],
   );
   const mediaUrl = playback.grant?.status === "ready" ? playback.grant.url : null;
 
@@ -397,26 +414,29 @@ export function RoomPlaybackPage() {
                     action={<Button onClick={playback.retry}>Thử lại</Button>}
                   />
                 )}
-                {playback.failed && (
+                {playback.failure && (
                   <Alert
                     type="error"
                     showIcon
                     data-testid="playback-failed"
                     title="Không nạp được video từ server"
-                    description="Mạng bị gián đoạn, hoặc trình duyệt không giải mã được file."
+                    description={
+                      playback.failure.reason ?? "Mạng bị gián đoạn, hoặc trình duyệt không giải mã được file."
+                    }
                     action={<Button onClick={playback.retry}>Nạp lại</Button>}
                   />
                 )}
                 {mediaUrl && sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
-                {mediaUrl && (
+                {playback.player && (
                   <MediaFileVideo
-                    key={`${mediaUrl}#${playback.attempt}`}
+                    key={playback.player.key}
                     videoRef={videoRef}
-                    url={mediaUrl}
+                    playerRef={playerRef}
+                    player={playback.player.media}
+                    events={playerEvents}
                     hidden={sync.joining?.hidden ?? false}
                     onDimensions={(width, height) => setVideoMeta({ sourceKey: currentSourceKey, width, height })}
                     onLoadedData={sync.onVideoLoaded}
-                    onError={playback.onError}
                   />
                 )}
               </>

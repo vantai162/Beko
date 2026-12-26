@@ -44,9 +44,13 @@ services:
     environment:
       BEKO_FFPROBE: ffprobe
       BEKO_FFMPEG: ffmpeg
+      BEKO_MEDIA_CACHE_DIR: /cache
     volumes:
       - ${BEKO_MEDIA_DIR:-./media-files}:/media:ro
+      # Đoạn fMP4 của Remux và Transcode (docs/adr/0003): khoảng 900 MB mỗi Room với bản copy 80 Mbit/s, dọn khi khởi động.
+      - media-cache:/cache
 
 volumes:
   beko-data:
+  media-cache:
   web-node-modules:

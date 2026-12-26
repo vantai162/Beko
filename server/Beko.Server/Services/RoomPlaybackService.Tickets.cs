@@ -1,10 +1,20 @@
 using System.Security.Cryptography;
+using System.Threading.Channels;
 using Beko.Server.Contracts;
+using Beko.Server.Domain;
 
 namespace Beko.Server.Services;
 
 // File mà một playback ticket cho đọc. Kích thước và mtime lúc cấp: file đổi giữa chừng thì không trộn hai phiên bản.
-public sealed record PlaybackFile(string Path, string ContentType, long SizeBytes, long ModifiedAtMs);
+// Tracks khác null: phát bằng các đoạn từ media server, không đọc thẳng file.
+public sealed record PlaybackFile(
+    string Path,
+    string ContentType,
+    long SizeBytes,
+    long ModifiedAtMs,
+    StreamTracks? Tracks = null);
+
+public sealed record PlaybackAccess(string RoomId, PlaybackFile File);
 
 public sealed record PlaybackSource(RoomSourceSpec Spec, int SourceSeq, RoomQualityCeiling Ceiling);
 
@@ -18,6 +28,10 @@ public sealed partial class RoomPlaybackService
     public const long TicketGraceAfterLeaveMs = 120_000;
 
     private readonly Dictionary<string, PlaybackTicket> _tickets = new(StringComparer.Ordinal);
+
+    // Báo MediaPlaybackWorker có gì đó đổi. Một chỗ là đủ: worker luôn đọc trạng thái mới nhất.
+    private readonly Channel<bool> _mediaChanges =
+        Channel.CreateBounded<bool>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
 
     private sealed record PlaybackTicket(string RoomId, string ViewerId, PlaybackFile File)
     {
@@ -54,6 +68,7 @@ public sealed partial class RoomPlaybackService
             RevokeTicketLocked(viewer);
             var ticket = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(TicketRandomBytes));
             _tickets[ticket] = new PlaybackTicket(viewer.RoomId, viewer.ViewerId, file);
+            NotifyMediaChanged();
             return ticket;
         }
     }
@@ -69,14 +84,73 @@ public sealed partial class RoomPlaybackService
         }
     }
 
-    public PlaybackFile? FindTicket(string ticket)
+    public PlaybackAccess? FindTicket(string ticket)
     {
         lock (_gate)
         {
-            var nowMs = NowMs();
-            RemoveTicketsLocked(t => nowMs - t.LeftAtMs > TicketGraceAfterLeaveMs);
-            return _tickets.GetValueOrDefault(ticket)?.File;
+            RemoveExpiredTicketsLocked();
+            return _tickets.GetValueOrDefault(ticket) is { } found ? new PlaybackAccess(found.RoomId, found.File) : null;
         }
+    }
+
+    // Trạng thái media server cần có, theo Room (docs/adr/0003): gộp track của mọi ticket còn hiệu lực. Revision do nơi gửi đặt.
+    public IReadOnlyDictionary<string, MediaPlaybackState> MediaStates()
+    {
+        lock (_gate)
+        {
+            RemoveExpiredTicketsLocked();
+            var states = new Dictionary<string, MediaPlaybackState>(StringComparer.Ordinal);
+            foreach (var group in _tickets.Values.Where(t => t.File.Tracks is not null).GroupBy(t => t.RoomId, StringComparer.Ordinal))
+            {
+                if (!_rooms.TryGetValue(group.Key, out var room) || room.SourceSpec.Media is not { StartTimeMs: { } startTimeMs } media)
+                {
+                    continue;
+                }
+
+                var file = group.Last().File;
+                var tracks = group
+                    .SelectMany(t => new[] { t.File.Tracks!.Video, t.File.Tracks.Audio })
+                    .OfType<MediaPlaybackTrack>()
+                    .DistinctBy(t => t.Id, StringComparer.Ordinal)
+                    .OrderBy(t => t.Id, StringComparer.Ordinal)
+                    .ToList();
+                states[group.Key] = new MediaPlaybackState(
+                    Revision: 0,
+                    room.Seq,
+                    new MediaPlaybackSource(
+                        file.Path,
+                        MediaAnalysisService.FileKeyOf(file.Path, file.SizeBytes, file.ModifiedAtMs),
+                        startTimeMs,
+                        media.DurationMs),
+                    room.Anchor,
+                    tracks);
+            }
+
+            return states;
+        }
+    }
+
+    // true: có thay đổi; false: hết giờ.
+    public async Task<bool> WaitForMediaChangeAsync(TimeSpan timeout, CancellationToken ct)
+    {
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        waiting.CancelAfter(timeout);
+        try
+        {
+            return await _mediaChanges.Reader.ReadAsync(waiting.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    private void NotifyMediaChanged() => _mediaChanges.Writer.TryWrite(true);
+
+    private void RemoveExpiredTicketsLocked()
+    {
+        var nowMs = NowMs();
+        RemoveTicketsLocked(t => nowMs - t.LeftAtMs > TicketGraceAfterLeaveMs);
     }
 
     private static bool IsHeldBy(PlaybackTicket ticket, ViewerConnection viewer) =>
@@ -101,6 +175,7 @@ public sealed partial class RoomPlaybackService
         foreach (var ticket in _tickets.Where(t => match(t.Value)).Select(t => t.Key).ToList())
         {
             _tickets.Remove(ticket);
+            NotifyMediaChanged();
         }
     }
 }

@@ -668,14 +668,14 @@ public sealed class RoomPlaybackServiceTests
 
         _playback.Leave("c1");
         _clock.Advance(TimeSpan.FromMilliseconds(RoomPlaybackService.TicketGraceAfterLeaveMs));
-        Assert.Equal(file, _playback.FindTicket(ticket));
+        Assert.Equal(file, _playback.FindTicket(ticket)?.File);
 
         _playback.Join("c2", _inviteCode, "Host", _hostToken);
         _clock.Advance(TimeSpan.FromHours(3));
-        Assert.Equal(file, _playback.FindTicket(ticket));
+        Assert.Equal(file, _playback.FindTicket(ticket)?.File);
 
         _playback.Leave("c2");
         _clock.Advance(TimeSpan.FromMilliseconds(RoomPlaybackService.TicketGraceAfterLeaveMs + 1));
-        Assert.Null(_playback.FindTicket(ticket));
+        Assert.Null(_playback.FindTicket(ticket)?.File);
     }
 }

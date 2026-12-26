@@ -57,7 +57,8 @@ CONTEXT.md  glossary
 Ranh giới giữa các service: [ADR 0001](docs/adr/0001-coordinator-owns-room-state.md). Coordinator giữ mọi state của
 Room và playhead; trình duyệt chỉ nói với coordinator qua SignalR; coordinator gọi media server qua HTTP nội bộ `/v1`.
 Contract phác thảo ở [`docs/research/service-boundary.md`](docs/research/service-boundary.md). State cần sống qua
-restart nằm trong một file SQLite do coordinator giữ: [ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md). Contract khai báo
+restart nằm trong một file SQLite do coordinator giữ: [ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md). Remux và Transcode đi
+qua coordinator, media server tạo đoạn theo playhead: [ADR 0003](docs/adr/0003-client-playback-segments-through-coordinator.md). Contract khai báo
 ở `server/Beko.Server/Contracts/`, `media/internal/api/contract.go`, `web/src/lib/contracts.ts`.
 
 ## Git
@@ -153,13 +154,13 @@ media/
 └── internal/
     ├── api/         HTTP /v1 nhận lệnh từ coordinator, contract (contract.go)        ≈ Controller
     ├── analysis/    Media Analysis: ffprobe/ffmpeg, fps thật và cảnh báo chi phí     ≈ Domain
-    ├── stream/      luồng theo Room, peer theo Viewer; dựng lại từ lệnh coordinator   ≈ Service
+    ├── stream/      EncodeRun và đoạn fMP4 theo Room, chạy theo playhead (ADR 0003)   ≈ Service
     ├── playout/     logic thuần: timestamp RTP từ mốc + PTS, ánh xạ NTP↔RTP cho SR    ≈ Domain
     ├── rtc/         Pion: PeerConnection, interceptor, Sender Report tự viết
-    └── encode/      tạo Variant bằng tiến trình ngoài (ffmpeg/GStreamer)
+    └── encode/      lệnh và tiến trình ffmpeg: track cho EncodeRun, bản tạo trước
 ```
 
-`stream/`, `playout/`, `rtc/`, `encode/` đang chỉ có `doc.go` giữ chỗ; xoá phần comment placeholder khi thêm file thật
+`playout/`, `rtc/` đang chỉ có `doc.go` giữ chỗ; xoá phần comment placeholder khi thêm file thật
 đầu tiên, giữ dòng mô tả package.
 
 ### Luồng

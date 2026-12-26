@@ -163,11 +163,46 @@ export type SourceChange = {
 // Phát Media File từ server (#47): server/Beko.Server/Contracts/PlaybackContracts.cs.
 export type PlaybackMethodKind = "directPlay" | "remux" | "transcodeAudio" | "transcodeVideo";
 
-export type OpenPlaybackRequest = { sourceSeq: number; method: PlaybackMethodKind; audioTrackIndex: number };
+export type PlaybackAudioCodec = "copy" | "flac" | "aac";
 
+export type OpenPlaybackRequest = {
+  sourceSeq: number;
+  method: PlaybackMethodKind;
+  audioTrackIndex: number;
+  audioCodec: PlaybackAudioCodec;
+};
+
+// Phát bằng MSE (Remux, Transcode; docs/adr/0003). timestampOffsetMs đưa PTS của file về thời gian media.
+export type PlaybackSegments = { durationMs: number; timestampOffsetMs: number; hasAudio: boolean };
+
+// url là đường dẫn file khi segments null, là gốc của các đoạn khi có segments.
 export type PlaybackGrant =
-  | { status: "ready"; sourceSeq: number; url: string; method: PlaybackMethodKind }
+  | {
+      status: "ready";
+      sourceSeq: number;
+      url: string;
+      method: PlaybackMethodKind;
+      segments: PlaybackSegments | null;
+    }
   | { status: "unavailable"; sourceSeq: number; code: string; reason: string };
+
+export type SegmentTrack = "video" | "audio";
+
+// Đường dẫn đoạn dưới PlaybackGrant.url và header kèm mỗi đoạn; đổi cùng server/Beko.Server/Controllers/PlaybackController.cs
+// và media/internal/api/playback_contract.go.
+export const segmentApi = {
+  at: (root: string, track: SegmentTrack, atMs: number, seq: number) =>
+    `${root}/${track}/segment?atMs=${atMs}&seq=${seq}`,
+  init: (root: string, track: SegmentTrack, runId: string) => `${root}/${track}/${runId}/init`,
+  next: (root: string, track: SegmentTrack, runId: string, index: number) => `${root}/${track}/${runId}/${index}`,
+  headers: {
+    runId: "Beko-Run-Id",
+    index: "Beko-Segment",
+    startMs: "Beko-Start-Ms",
+    endMs: "Beko-End-Ms",
+    keyframe: "Beko-Keyframe",
+  },
+} as const;
 
 export type ViewerCapabilityReportRequest = {
   sourceSeq: number;

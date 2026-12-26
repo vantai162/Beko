@@ -222,6 +222,9 @@ kê hết ở đây.
 
 ### HTTP nội bộ coordinator → media server
 
+Remux và Transcode của Client Playback dùng `/v1/playback/...`, đã có trong code:
+[ADR 0003](../adr/0003-client-playback-segments-through-coordinator.md). Bảng dưới là phác thảo cho Server Stream.
+
 | Method | Đường dẫn | Body | Trả về |
 |---|---|---|---|
 | `GET` | `/v1/health` | | `{ bootId, version }`; `bootId` đổi mỗi lần process khởi động |

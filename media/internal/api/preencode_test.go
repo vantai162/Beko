@@ -57,7 +57,7 @@ func existingFile(t *testing.T) string {
 // Xin tạo trước mức cao hơn Original phải bị hạ về Original và nói ra, không upscale (quality.md mục 4).
 func TestPreEncodeNeverUpscalesAndExplainsTheCap(t *testing.T) {
 	fake := newFakePreEncoder()
-	handler := NewHandlerWithPreEncode(Health{}, nil, fake, encode.BackendCpu, 1)
+	handler := NewHandlerWithPreEncode(Health{}, nil, fake, encode.BackendCpu, 1, nil)
 
 	rec := postPreEncode(t, handler, PreEncodeRequest{
 		JobID: "job-1", Path: existingFile(t), TargetHeight: 2160, OriginalHeight: 1080, DurationMs: 60_000,
@@ -84,7 +84,7 @@ func TestPreEncodeNeverUpscalesAndExplainsTheCap(t *testing.T) {
 // Việc đã nhận phải xem được trạng thái; việc lạ trả 404 thay vì im lặng.
 func TestPreEncodeStatusIsReadable(t *testing.T) {
 	fake := newFakePreEncoder()
-	handler := NewHandlerWithPreEncode(Health{}, nil, fake, encode.BackendCpu, 1)
+	handler := NewHandlerWithPreEncode(Health{}, nil, fake, encode.BackendCpu, 1, nil)
 	postPreEncode(t, handler, PreEncodeRequest{
 		JobID: "job-2", Path: existingFile(t), TargetHeight: 720, OriginalHeight: 1080, DurationMs: 10_000,
 	})
@@ -111,7 +111,7 @@ func TestPreEncodeStatusIsReadable(t *testing.T) {
 
 // Thiếu jobId/path hoặc file không tồn tại phải bị từ chối rõ ràng.
 func TestPreEncodeValidatesRequest(t *testing.T) {
-	handler := NewHandlerWithPreEncode(Health{}, nil, newFakePreEncoder(), encode.BackendCpu, 1)
+	handler := NewHandlerWithPreEncode(Health{}, nil, newFakePreEncoder(), encode.BackendCpu, 1, nil)
 
 	if rec := postPreEncode(t, handler, PreEncodeRequest{Path: existingFile(t)}); rec.Code != http.StatusBadRequest {
 		t.Errorf("thiếu jobId: status = %d, muốn 400", rec.Code)
