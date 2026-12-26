@@ -28,8 +28,10 @@ export function filteredClockSample(
 export const CLOCK_BURST_PING_MS = 250;
 export const CLOCK_STEADY_PING_MS = 10_000;
 
-export function nextPingDelayMs(sampleCount: number): number {
-  return sampleCount < CLOCK_FILTER_SIZE ? CLOCK_BURST_PING_MS : CLOCK_STEADY_PING_MS;
+// spentMs: lần ping vừa rồi mất bao lâu. Nhịp tính từ lúc bắt đầu ping, nếu không 8 mẫu của Joining dài thêm 8 lần chừng đó.
+export function nextPingDelayMs(sampleCount: number, spentMs = 0): number {
+  const intervalMs = sampleCount < CLOCK_FILTER_SIZE ? CLOCK_BURST_PING_MS : CLOCK_STEADY_PING_MS;
+  return Math.max(0, intervalMs - spentMs);
 }
 
 // Offset đúng trong ±rtt/2 của mẫu đã chọn (RFC 5905 §8). maxRttMs cho coordinator chọn lead time của lệnh.

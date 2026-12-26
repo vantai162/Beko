@@ -563,12 +563,13 @@ export function usePlaybackSync(
 
     const pingLoop = async () => {
       while (!stopped) {
+        const startedMs = localNowMs();
         try {
           await ping();
         } catch {
           // Mất kết nối: withAutomaticReconnect lo kết nối lại, vòng ping thử lại ở nhịp sau.
         }
-        await sleep(nextPingDelayMs(samples.length));
+        await sleep(nextPingDelayMs(samples.length, localNowMs() - startedMs));
       }
     };
 

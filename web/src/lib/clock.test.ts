@@ -40,6 +40,11 @@ describe("clock schedule and report", () => {
     expect(nextPingDelayMs(CLOCK_FILTER_SIZE)).toBe(CLOCK_STEADY_PING_MS);
   });
 
+  it("keeps the cadence by subtracting the time the last ping took", () => {
+    expect(nextPingDelayMs(0, 40)).toBe(CLOCK_BURST_PING_MS - 40);
+    expect(nextPingDelayMs(0, CLOCK_BURST_PING_MS + 100)).toBe(0);
+  });
+
   it("reports the filtered sample and the worst recent RTT", () => {
     const samples = [
       { rttMs: 90, offsetMs: 9 },

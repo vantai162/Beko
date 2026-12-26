@@ -121,8 +121,10 @@ chỗ tăng:
 | #47 bước 4 và 5 | 3 312 |
 
 Khoảng 230 ms có từ #136–#140, #47 thêm khoảng 80 ms (dưới ngưỡng 150 ms). Phần tăng nằm ở 8 mẫu clock: mẫu đầu tới muộn hơn khoảng 0,1 s, và mỗi mẫu
-cách nhau 290–300 ms thay vì 275 ms, vì `pingLoop` chỉ bắt đầu đếm 250 ms sau khi làm xong mọi việc của mẫu trước. Baseline giữ nguyên để
-chỗ này còn bị báo.
+cách nhau 290–300 ms thay vì 275 ms, vì `pingLoop` chỉ bắt đầu đếm 250 ms sau khi làm xong mọi việc của mẫu trước.
+
+Đã sửa: nhịp tính từ lúc bắt đầu mẫu trước (`nextPingDelayMs`). Đo lại phòng toàn Direct Play, 2 lượt mỗi ô: late join p50 2 884–2 901 ms,
+reconnect 2 859–2 866 ms ở cả ba policy; `compare` không còn báo gì.
 
 **Cửa sổ sát lệnh Pause có thể báo Skew 200–670 ms dù không ai lệch.** `interpolatedSkewMs` giới hạn khoảng cách theo thời gian media, không theo thời gian
 chiếu, nên nối frame cuối trước khi dừng với frame đầu sau 4 s dừng. Các giá trị lớn nhất của `pauseResume` trong baseline có cùng cỡ. Chưa sửa vì

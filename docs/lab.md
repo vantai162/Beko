@@ -185,6 +185,8 @@ Chạy lại seek và pauseResume sau khi sửa lệnh Seek tới trước mốc
 Wait for All 34 / 58 và 29 / 58; Degrade then Skip 31 / 59 và 31 / 63. Có 1–2 lần seek hoặc resume mỗi ô không về In sync trước lệnh kế
 tiếp, như bảng trên; Skew vẫn về dưới 100 ms trong ≤ 0,5 s.
 
+- Late join và reconnect trong bảng đo trước khi sửa nhịp đo clock; sau khi sửa, phòng toàn Direct Play từ 3,3 còn 2,9 s
+  ([recovery-baseline](research/recovery-baseline.md)).
 - **Có người Transcode, Skew không vỡ**: 53 899 frame đã đọc, không frame nào lệch số in trong hình. Wait for All và Degrade then Skip có p99 ổn định
   52–60 ms.
 - **p50 là 16–34 ms**, có ô hơi trên mục tiêu 30 ms. Đo xen kẽ cùng buổi, kịch bản `steady`: phòng toàn Direct Play p50 30, p99 58 ms; phòng trộn
