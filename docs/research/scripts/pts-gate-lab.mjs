@@ -47,13 +47,18 @@ const FLAG_SETS = {
   "no-discont": { movflags: "+frag_keyframe+delay_moov+default_base_moof" },
 };
 
+const selectFps = (max) =>
+  `if(isnan(prev_selected_t),1,gt(floor(t*${max}+0.25),floor(prev_selected_t*${max}+0.25)))`;
+
 function runArgs({ file, kind, mode, codec, startS, height = 480, flags = "chosen" }) {
   const { movflags } = FLAG_SETS[flags];
   const encode = {
     video: {
       copy: ["-c:v", "copy", ...(codec === "hevc" ? ["-tag:v", "hvc1"] : [])],
       transcode: [
-        ...["-vf", `scale=-2:${height},format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23"],
+        // select hạ fps mà giữ PTS gốc; nguồn thử thấp hơn trần nên không mất frame nào.
+        ...["-vf", `select='${selectFps(30)}',scale=-2:${height},format=yuv420p`],
+        ...["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-maxrate", "8000k", "-bufsize", "16000k"],
         // Mặc định encoder làm tròn PTS về lưới 1/fps: file có start_time lẻ lệch tới nửa frame.
         ...["-fps_mode", "passthrough", "-enc_time_base", "1:90000", "-video_track_timescale", "90000"],
         ...["-bf", "0", "-force_key_frames", "expr:if(isnan(prev_forced_t),1,gte(t,prev_forced_t+1))"],

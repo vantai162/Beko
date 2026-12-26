@@ -354,7 +354,7 @@ async function runBrowserE2E(browserName, browserPath, baseUrl) {
     };
 
     // 1. Mở thẳng route nháp /away (đã tạm ẩn nút trên HomePage) và bật phát media + Worker ticker.
-    await cdp.evalIn(sessionId, `window.location.assign("/away")`, true);
+    await cdp.evalIn(sessionId, `window.location.assign(${JSON.stringify(baseUrl + "away")})`, true);
     await waitUntil(
       async () => {
         const s = await readSnap();

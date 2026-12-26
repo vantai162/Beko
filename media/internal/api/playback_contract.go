@@ -29,12 +29,15 @@ type PlaybackAnchor struct {
 
 type PlaybackTrack struct {
 	ID string `json:"id"`
-	// Kind: video | audio. Codec: copy | flac | aac.
+	// Kind: video | audio. Codec: copy | flac | aac | h264.
 	Kind            string `json:"kind"`
 	Codec           string `json:"codec"`
 	SourceCodec     string `json:"sourceCodec"`
 	AudioTrackIndex int    `json:"audioTrackIndex"`
 	BitrateKbps     int    `json:"bitrateKbps"`
+	// Chỉ dùng khi Codec là h264; maxFps 0 là giữ mọi frame.
+	Height int `json:"height"`
+	MaxFps int `json:"maxFps"`
 }
 
 // Header kèm mỗi đoạn; coordinator chuyển nguyên cho trình duyệt (web/src/lib/contracts.ts).
@@ -44,4 +47,6 @@ const (
 	headerStartMs  = "Beko-Start-Ms"
 	headerEndMs    = "Beko-End-Ms"
 	headerKeyframe = "Beko-Keyframe"
+	// Có khi Transcode hình chạy chậm hơn thời gian thực.
+	headerSlow = "Beko-Encode-Slow"
 )

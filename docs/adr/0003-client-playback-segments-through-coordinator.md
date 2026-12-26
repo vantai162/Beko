@@ -65,7 +65,8 @@ Tên theo [java-design-patterns](https://github.com/iluwatar/java-design-pattern
   sống thêm 2 phút sau khi Viewer rời. Gửi lại `PUT` vẫn đúng, restart không làm lệch số đếm.
 - `PUT` gửi danh sách track đã gộp thay cho danh sách Viewer: media server không cần biết ai đang xem.
 - Hỏi `bootId` bằng `GET /v1/health` sẵn có. Số liệu từng run (tốc độ, slot) để bước 4, khi có thứ cần tới.
-- `VariantRegistry` giữ nguyên, chưa ai gọi. Thay nó thuộc bước 4, sau khi báo người giữ phần #56.
+- `VariantRegistry` đã được thay ở bước 4, xem [ADR 0004](0004-encode-slots-from-playback-tickets.md). Ticket giữ Encode Slot sống
+  thêm 15 s thay vì 2 phút.
 
 ## Phương án đã loại
 

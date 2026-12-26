@@ -9,20 +9,26 @@ import { CLIENT_PLAYBACK_ZONES } from "~/lib/sync/zones";
 //   thì phát tiếp tới positionMs rồi mới dừng, không nhảy, không bỏ sót (sync-policy.md mục 15);
 // - seek lúc đang phát: tới mốc thì seek tới vị trí Room tại (bây giờ + lead);
 // - seek lúc đang dừng: tới mốc thì seek tới positionMs.
+// Room đang phát mà video của Viewer còn dừng (lệnh play bị lệnh này thay trước mốc của nó) thì làm như play.
 export type CommandPlan =
   | { action: "play"; atServerMs: number; prerollToMs: number }
   | { action: "pause"; atServerMs: number; seekToMs: number }
   | { action: "seekPlaying"; atServerMs: number; anchor: Anchor }
   | { action: "seekPaused"; atServerMs: number; seekToMs: number };
 
-export function planCommand(previous: Anchor, command: PlaybackCommand, seekLeadMs: number): CommandPlan {
+export function planCommand(
+  previous: Anchor,
+  command: PlaybackCommand,
+  seekLeadMs: number,
+  videoPlaying: boolean,
+): CommandPlan {
   const { anchor } = command;
   if (!anchor.playing) {
     return previous.playing || command.kind === "pause"
       ? { action: "pause", atServerMs: anchor.atServerMs, seekToMs: anchor.positionMs }
       : { action: "seekPaused", atServerMs: anchor.atServerMs, seekToMs: anchor.positionMs };
   }
-  if (previous.playing) {
+  if (videoPlaying) {
     return { action: "seekPlaying", atServerMs: anchor.atServerMs, anchor };
   }
   return { action: "play", atServerMs: anchor.atServerMs, prerollToMs: anchor.positionMs + seekLeadMs };

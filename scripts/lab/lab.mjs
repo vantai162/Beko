@@ -24,8 +24,17 @@ import { launchViewer, sleep } from "./viewer.mjs";
 // Cùng cửa sổ với Skew.SkewWindowMs của coordinator và mục tiêu Skew của #4 (skew-measurement.md).
 const WINDOW_MS = 500;
 const NAMES = ["An", "Bình", "Chi", "Dung", "Em", "Giang", "Hà", "Khoa"];
-// Hiện chỉ (Client Playback, Media File), Direct Play từ server, chạy được trong app; thêm cặp mới thì thêm vào đây và vào docs/lab.md.
-const COMBINATIONS = [{ deliveryMode: "clientPlayback", source: "mediaFile" }];
+// Hiện chỉ (Client Playback, Media File) chạy được trong app; thêm cặp mới thì thêm vào đây và vào docs/lab.md. mixed: Viewer
+// cuối Transcode hình, hai người đầu Direct Play, những người còn lại Remux (media-delivery.md mục 12). direct không ghi
+// playback vào kết quả, để so được với các lần chạy trước khi có mixed.
+const COMBINATIONS = {
+  direct: { deliveryMode: "clientPlayback", source: "mediaFile" },
+  mixed: { deliveryMode: "clientPlayback", source: "mediaFile", playback: "mixed" },
+};
+const MIXED_DIRECT_VIEWERS = 2;
+const MEDIA_FPS = 24;
+const forcedMethod = (index, viewers) =>
+  index === viewers - 1 ? "transcodeVideo" : index >= MIXED_DIRECT_VIEWERS ? "remux" : null;
 const POLICIES = ["waitForAll", "degradeThenSkip", "free"];
 
 // Nhịp của kịch bản: lựa chọn của lab, đủ để mỗi lần đo có ≥ STEADY_AFTER_DISTURBANCE_MS (5 s) phát ổn định sau nó.
@@ -198,24 +207,27 @@ function watchCpu() {
 
 async function waitReady(host, count) {
   const deadline = Date.now() + READY_TIMEOUT_MS;
+  let states = [];
   while (Date.now() < deadline) {
-    const states = await host.viewerStates().catch(() => []);
+    states = await host.viewerStates().catch(() => []);
     if (states.length === count && states.every((s) => s !== "joining" && s !== "offline")) {
       return;
     }
     await sleep(250);
   }
-  throw new Error(`sau ${READY_TIMEOUT_MS} ms vẫn chưa đủ ${count} Viewer sẵn sàng`);
+  throw new Error(`sau ${READY_TIMEOUT_MS} ms vẫn chưa đủ ${count} Viewer sẵn sàng: ${states.join(", ")}`);
 }
 
 // Một lượt: tạo Room, mở Viewer, chạy kịch bản, tải timeline.
-async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
+async function runOnce({ opts, combo, policy, scenarioName, run, timelinePath }) {
   const scenario = SCENARIOS[scenarioName];
-  const created = await createRoom(opts.api, `lab ${scenarioName} ${policy} #${run}`, opts.mediaPath);
+  const created = await createRoom(opts.api, `lab ${scenarioName} ${policy} #${run}`, combo.playback === "mixed" ? opts.mixedMediaPath : opts.mediaPath);
   const invite = created.room.inviteCode;
   const viewers = [];
+  const mixed = combo.playback === "mixed";
   let endMs = Infinity;
   let cpu;
+  let frameChecks = [];
   const launch = async (i) => {
     const viewer = await launchViewer({
       chrome: opts.chrome,
@@ -225,10 +237,18 @@ async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
       invite,
       token: i === 0 ? created.hostToken : `beko-lab-viewer-${run}-${i}-${Date.now()}`,
       name: NAMES[i % NAMES.length],
+      forceMethod: mixed ? forcedMethod(i, opts.viewers) : null,
+      frameCheckFps: mixed ? MEDIA_FPS : null,
     });
     viewers[i] = viewer;
     opts.chromeVersion = viewer.chromeVersion;
     await viewer.enter();
+    if (mixed) {
+      const viaMse = await viewer.evaluate("document.querySelector('video').src.startsWith('blob:')");
+      if (viaMse !== (forcedMethod(i, opts.viewers) !== null)) {
+        throw new Error(`${viewer.name} không phát theo cách lab đặt (MSE: ${viaMse})`);
+      }
+    }
     return viewer;
   };
   try {
@@ -253,6 +273,13 @@ async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
     endMs = Date.now();
     // Mẫu frame gửi theo lô mỗi giây; chờ lô cuối trước khi đóng Chrome.
     await sleep(1_500);
+    if (mixed) {
+      frameChecks = await Promise.all(viewers.map((v) => v.evaluate("window.labFrameCheck")));
+      const watching = await host.evaluate("document.body.innerText");
+      if (!watching.includes("Transcode hình")) {
+        throw new Error("không có Viewer nào đang Transcode hình");
+      }
+    }
   } finally {
     await Promise.all(viewers.filter(Boolean).map((v) => v.close()));
   }
@@ -266,7 +293,7 @@ async function runOnce({ opts, policy, scenarioName, run, timelinePath }) {
   await writeFile(timelinePath, text);
   // Đóng Chrome ở cuối lượt là rời Room (Wait for All còn mở đợt chờ): không thuộc kịch bản. Coordinator chạy cùng máy
   // nên giờ của nó gần như trùng Date.now() ở đây.
-  return { rows: parseTimeline(text).filter((r) => r.atServerMs <= endMs), cpu };
+  return { rows: parseTimeline(text).filter((r) => r.atServerMs <= endMs), cpu, frameChecks };
 }
 
 // Số đo của một lượt từ timeline: |Skew| cặp xấu nhất mỗi cửa sổ, thời gian hồi phục theo từng loại.
@@ -336,6 +363,12 @@ const MIN_REPEAT_TO_JUDGE = 4;
 // Baseline thời gian hồi phục (#22, docs/research/recovery-baseline.md): compare dùng nó khi chỉ được đưa một file.
 const BASELINE_FILE = join(import.meta.dirname, "recovery-baseline.json");
 
+const poolFrameChecks = (checks) => ({
+  checked: checks.reduce((sum, c) => sum + c.checked, 0),
+  off: checks.reduce((sum, c) => sum + c.off, 0),
+  maxFrames: Math.max(...checks.map((c) => c.maxFrames)),
+});
+
 // Gộp các lượt lặp của cùng một tổ hợp × kịch bản thành một dòng của summary.json.
 export function pool(key, runs) {
   const recoveryKinds = [...new Set(runs.flatMap((m) => Object.keys(m.recovery)))];
@@ -350,6 +383,7 @@ export function pool(key, runs) {
     laggingEvents: runs.reduce((sum, m) => sum + m.lagging, 0),
     waits: runs.reduce((sum, m) => sum + m.waits, 0),
     minSamplesPerViewer: Math.min(...runs.flatMap((m) => m.samplesPerViewer)),
+    ...(key.playback === "mixed" ? { frameCheck: poolFrameChecks(runs.flatMap((m) => m.frameChecks)) } : {}),
   };
 }
 
@@ -359,7 +393,7 @@ const recoveryMs = (v, d) => (v === null && d.missing ? "chưa về" : ms(v));
 
 function markdown(summary) {
   const kinds = [...new Set(summary.results.flatMap((r) => Object.keys(r.recoveryMs)))];
-  const head = ["Policy", "Kịch bản", "Lượt", "Cửa sổ ổn định", "p50 ổn định", "**p99 ổn định**", "p99 cả lúc phát", "Lagging", "Đợt chờ"];
+  const head = ["Policy", "Kịch bản", "Lượt", "Cửa sổ ổn định", "p50 ổn định", "**p99 ổn định**", "p99 cả lúc phát", "Lagging", "Đợt chờ", "Frame lệch số in"];
   const lines = [
     `# Lab nhiều Viewer: ${summary.startedAt}`,
     "",
@@ -371,7 +405,7 @@ function markdown(summary) {
   ];
   for (const r of summary.results) {
     const cells = [
-      `${r.deliveryMode}/${r.source}/${r.syncPolicy}`,
+      [r.deliveryMode, r.source, r.playback, r.syncPolicy].filter(Boolean).join("/"),
       r.scenario,
       r.runs,
       r.steadyAbsSkewMs.count,
@@ -380,6 +414,7 @@ function markdown(summary) {
       ms(r.playingAbsSkewMs.p99),
       r.laggingEvents,
       r.waits,
+      r.frameCheck ? `${r.frameCheck.off}/${r.frameCheck.checked}` : "",
       ...kinds.map((k) => {
         const d = r.recoveryMs[k];
         return d ? `${recoveryMs(d.p50, d)} / ${recoveryMs(d.p95, d)}${d.missing ? ` (${d.missing})` : ""}` : "";
@@ -404,6 +439,7 @@ async function run(argv) {
     options: {
       scenarios: { type: "string", default: Object.keys(SCENARIOS).join(",") },
       policies: { type: "string", default: POLICIES.join(",") },
+      playback: { type: "string", default: Object.keys(COMBINATIONS).join(",") },
       viewers: { type: "string", default: "5" },
       repeat: { type: "string", default: "1" },
       parallel: { type: "string", default: "1" },
@@ -417,6 +453,7 @@ async function run(argv) {
     api: env("API_URL"),
     chrome: env("CHROME"),
     mediaPath: env("LAB_MEDIA_PATH"),
+    combinations: list(values.playback, Object.keys(COMBINATIONS), "cách phát").map((name) => COMBINATIONS[name]),
     scenarios: list(values.scenarios, Object.keys(SCENARIOS), "kịch bản"),
     policies: list(values.policies, POLICIES, "Sync Policy"),
     viewers: Number(values.viewers),
@@ -431,9 +468,13 @@ async function run(argv) {
   const startedAt = new Date().toISOString();
   const out = resolve(values.out ?? join("lab-results", startedAt.replace(/[:.]/g, "-")));
   await mkdir(join(out, "timelines"), { recursive: true });
+  if (opts.combinations.includes(COMBINATIONS.mixed)) {
+    opts.mixedMediaPath = env("LAB_MIXED_MEDIA_PATH");
+    await analyzeMedia(opts.api, opts.mixedMediaPath);
+  }
   await analyzeMedia(opts.api, opts.mediaPath);
 
-  const groups = COMBINATIONS.flatMap((combo) =>
+  const groups = opts.combinations.flatMap((combo) =>
     opts.policies.flatMap((policy) => opts.scenarios.map((scenarioName) => ({ combo, policy, scenarioName, runs: [], rejected: 0 }))),
   );
   // Mỗi vòng lặp chạy đủ mọi ô rồi mới lặp lại, để tải máy đổi theo thời gian không dồn vào một ô.
@@ -442,24 +483,24 @@ async function run(argv) {
     for (let job = queue.shift(); job; job = queue.shift()) {
       const { group, i } = job;
       const { combo, policy, scenarioName } = group;
-      const file = `${combo.deliveryMode}-${combo.source}-${policy}-${scenarioName}-${i}.ndjson`;
+      const file = `${combo.deliveryMode}-${combo.source}-${combo.playback ?? "direct"}-${policy}-${scenarioName}-${i}.ndjson`;
       const t0 = Date.now();
-      const { rows, cpu } = await runOnce({ opts, policy, scenarioName, run: i, timelinePath: join(out, "timelines", file) });
+      const { rows, cpu, frameChecks } = await runOnce({ opts, combo, policy, scenarioName, run: i, timelinePath: join(out, "timelines", file) });
       const idle = `CPU rảnh ${Math.round(cpu.meanIdle * 100)}%`;
       if (cpu.saturated > MAX_SATURATED_SAMPLES) {
         group.rejected++;
-        console.error(`${policy} ${scenarioName} #${i}: bỏ, ${cpu.saturated} s hết CPU (${idle}); chạy lại sau`);
+        console.error(`${combo.playback ?? "direct"} ${policy} ${scenarioName} #${i}: bỏ, ${cpu.saturated} s hết CPU (${idle}); chạy lại sau`);
         if (group.rejected > MAX_REJECTED_PER_RUN * opts.repeat) {
           throw new Error("máy lab hết CPU quá nhiều lượt; tắt bớt việc khác hoặc giảm --parallel");
         }
         queue.push(job);
         continue;
       }
-      const m = measure(rows);
+      const m = { ...measure(rows), frameChecks };
       group.runs.push(m);
       console.error(
-        `${policy} ${scenarioName} #${i}: p99 ổn định ${ms(distribution(m.steadyAbs).p99)} ms, ` +
-          `${m.steadyAbs.length} cửa sổ, ít nhất ${Math.min(...m.samplesPerViewer)} frame/Viewer, ${m.lagging} Lagging, ${idle}, ${((Date.now() - t0) / 1000).toFixed(0)} s`,
+        `${combo.playback ?? "direct"} ${policy} ${scenarioName} #${i}: p99 ổn định ${ms(distribution(m.steadyAbs).p99)} ms, ` +
+          `${m.steadyAbs.length} cửa sổ, ít nhất ${Math.min(...m.samplesPerViewer)} frame/Viewer, ${m.lagging} Lagging, ${m.waits} đợt chờ, ${idle}, ${((Date.now() - t0) / 1000).toFixed(0)} s`,
       );
     }
   };

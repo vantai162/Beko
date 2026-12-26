@@ -9,36 +9,45 @@ export type PlayedTrack = { probe: TrackProbe; method: PlaybackMethod };
 export type PlaybackRequest = {
   method: PlaybackMethodKind;
   audioCodec: PlaybackAudioCodec;
-  // MIME cho addSourceBuffer; chỉ dùng khi phát bằng MSE.
+  // MIME cho addSourceBuffer; chỉ dùng khi phát bằng MSE. videoMime: hình chép nguyên. Tiếng theo cách server cấp.
   videoMime: string;
-  audioMime: string;
+  audioMimes: Record<PlaybackAudioCodec, string> | null;
 };
+
+// Viewer chọn trong hộp thoại, hoặc Beko chọn sau khi trình duyệt không giải mã được.
+export type PlaybackChoice =
+  { kind: "auto" } | { kind: "variant"; height: number } | { kind: "audioOnly" } | { kind: "fallback"; reason: string };
+
+// Bản Transcode hình: H.264 High, level 4.2 đủ cho 1080p60 là mức cao nhất server tạo.
+export const TRANSCODED_VIDEO_MIME = 'video/mp4; codecs="avc1.64002a"';
 
 // Chrome báo hỗ trợ AAC 7.1 nhưng từ chối luồng thật (docs/research/media-delivery.md mục 5).
 export const MSE_AAC_MAX_CHANNELS = 6;
 
-function audioCodecFor({ probe, method }: PlayedTrack): PlaybackAudioCodec {
+// Codec mà cả Chrome và Edge đều nhận trong fMP4 qua MSE (media-delivery.md mục 9). File MP4/WebM được dò theo cách phát
+// thẳng, nên chép nguyên codec khác vào MSE thì chưa chắc phát được.
+const MSE_SAFE_AUDIO = /^(mp4a\.40|flac|opus)/;
+
+const isPlainFile = (method: PlaybackMethod) => method.kind === "directPlay";
+
+function audioCodecFor({ probe, method }: PlayedTrack, viaMse: boolean): PlaybackAudioCodec {
   if (method.kind === "transcodeAudio") {
     return method.target.codec === "original" ? "copy" : method.target.codec;
   }
   const channels = probe.channels ?? 2;
-  if (probe.codec.startsWith("mp4a") && channels > MSE_AAC_MAX_CHANNELS && !isPlainFile(method)) {
+  if (!viaMse) {
+    return "copy";
+  }
+  if (isPlainFile(method) && !MSE_SAFE_AUDIO.test(probe.codec)) {
+    return "aac";
+  }
+  if (probe.codec.startsWith("mp4a") && channels > MSE_AAC_MAX_CHANNELS) {
     return channels <= LOSSLESS_MAX_CHANNELS ? "flac" : "aac";
   }
   return "copy";
 }
 
-const isPlainFile = (method: PlaybackMethod) => method.kind === "directPlay";
-
 const inFmp4 = (probe: TrackProbe) => trackMime({ ...probe, container: "mp4" });
-
-function audioMimeFor(track: PlayedTrack | null, codec: PlaybackAudioCodec): string {
-  if (track === null) {
-    return "";
-  }
-  const codecs = { copy: track.probe.codec, flac: "flac", aac: "mp4a.40.2" };
-  return inFmp4({ ...track.probe, codec: codecs[codec] });
-}
 
 export function playbackRequestFor(
   media: Pick<SourceMediaSummary, "startTimeMs">,
@@ -48,19 +57,38 @@ export function playbackRequestFor(
   // Direct Play cần mốc thời gian bắt đầu từ 0: không dựa vào cách trình duyệt tự xử lý start_time.
   const shifted = (media.startTimeMs ?? 0) !== 0;
   const needsMse = shifted || !isPlainFile(video.method) || (audio !== null && !isPlainFile(audio.method));
-  const audioCodec =
-    audio === null
-      ? "copy"
-      : audioCodecFor(needsMse && isPlainFile(audio.method) ? { ...audio, method: { kind: "remux" } } : audio);
+  const audioCodec = audio === null ? "copy" : audioCodecFor(audio, needsMse);
   const methodKind = (): PlaybackMethodKind => {
     if (video.method.kind === "transcodeVideo") return "transcodeVideo";
     if (audioCodec !== "copy") return "transcodeAudio";
     return needsMse ? "remux" : "directPlay";
   };
+  const audioMime = (codec: string) => (audio ? inFmp4({ ...audio.probe, codec }) : "");
   return {
     method: methodKind(),
     audioCodec,
     videoMime: inFmp4(video.probe),
-    audioMime: audioMimeFor(audio, audioCodec),
+    audioMimes: audio && { copy: audioMime(audio.probe.codec), flac: audioMime("flac"), aac: audioMime("mp4a.40.2") },
   };
+}
+
+// Áp lựa chọn lên yêu cầu mặc định. Direct Play xin tiếng chép nguyên vì không qua MSE; đổi sang cách khác thì đổi sang AAC,
+// codec chắc chắn phát được.
+export function applyChoice(
+  request: PlaybackRequest,
+  choice: PlaybackChoice,
+): Pick<PlaybackRequest, "method" | "audioCodec"> & { videoHeight: number | null } {
+  const { method, audioCodec } = request;
+  const mseAudio = method === "directPlay" ? "aac" : audioCodec;
+  switch (choice.kind) {
+    case "auto":
+      return { method, audioCodec, videoHeight: null };
+    case "variant":
+      return { method: "transcodeVideo", audioCodec: mseAudio, videoHeight: choice.height };
+    case "audioOnly":
+      return { method: "audioOnly", audioCodec: mseAudio, videoHeight: null };
+    case "fallback":
+      // Không biết track nào hỏng, nên không chép nguyên track nào.
+      return { method: "transcodeVideo", audioCodec: audioCodec === "copy" ? "aac" : audioCodec, videoHeight: null };
+  }
 }

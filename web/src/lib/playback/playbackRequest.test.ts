@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { trackProbe, type PlaybackMethod } from "~/lib/playback/capability";
-import { playbackRequestFor, type PlayedTrack } from "~/lib/playback/playbackRequest";
+import { applyChoice, playbackRequestFor, type PlayedTrack } from "~/lib/playback/playbackRequest";
 
 const track = (
   kind: "video" | "audio",
@@ -27,7 +27,7 @@ describe("yêu cầu phát của cả file", () => {
 
   it("một track cần đổi container là cả file phát bằng MSE", () => {
     const request = playbackRequestFor({ startTimeMs: 0 }, track("video", "avc1.640028", remux), null);
-    expect(request).toMatchObject({ method: "remux", audioMime: "" });
+    expect(request).toMatchObject({ method: "remux", audioMimes: null });
     expect(request.videoMime).toContain("video/mp4");
   });
 
@@ -37,8 +37,10 @@ describe("yêu cầu phát của cả file", () => {
     expect(playbackRequestFor({ startTimeMs: 83 }, video, track("audio", "mp4a.40.2", direct, 8))).toMatchObject({
       method: "transcodeAudio",
       audioCodec: "flac",
-      audioMime: 'audio/mp4; codecs="flac"',
+      audioMimes: { flac: 'audio/mp4; codecs="flac"' },
     });
+    // AC-3 mới dò theo cách phát thẳng: Chrome không nhận qua MSE.
+    expect(playbackRequestFor({ startTimeMs: 83 }, video, track("audio", "ac-3", direct, 6)).audioCodec).toBe("aac");
   });
 
   it("DTS dùng codec đích đã chọn cho Viewer; hình phải mã hoá lại thì báo Transcode hình", () => {
@@ -49,5 +51,27 @@ describe("yêu cầu phát của cả file", () => {
     });
     const video = track("video", "avc1.640028", { kind: "transcodeVideo" } as PlaybackMethod);
     expect(playbackRequestFor({ startTimeMs: 0 }, video, dts).method).toBe("transcodeVideo");
+  });
+
+  it("lựa chọn của Viewer đổi cách phát mà không chép codec chưa dò cho MSE", () => {
+    const video = track("video", "avc1.640028", direct);
+    const plain = playbackRequestFor({ startTimeMs: 0 }, video, track("audio", "ac-3", direct, 6));
+    const remuxed = playbackRequestFor({ startTimeMs: 83 }, video, track("audio", "mp4a.40.2", direct, 2));
+
+    expect(applyChoice(plain, { kind: "auto" })).toEqual({
+      method: "directPlay",
+      audioCodec: "copy",
+      videoHeight: null,
+    });
+    expect(applyChoice(plain, { kind: "variant", height: 720 })).toEqual({
+      method: "transcodeVideo",
+      audioCodec: "aac",
+      videoHeight: 720,
+    });
+    expect(applyChoice(remuxed, { kind: "audioOnly" })).toMatchObject({ method: "audioOnly", audioCodec: "copy" });
+    expect(applyChoice(remuxed, { kind: "fallback", reason: "" })).toMatchObject({
+      method: "transcodeVideo",
+      audioCodec: "aac",
+    });
   });
 });

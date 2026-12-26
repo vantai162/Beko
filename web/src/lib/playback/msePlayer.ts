@@ -7,7 +7,8 @@ export type MsePlayerOptions = {
   root: string;
   segments: PlaybackSegments;
   videoMime: string;
-  audioMime: string;
+  // null: không có tiếng.
+  audioMime: string | null;
 };
 
 const HAVE_CURRENT_DATA = 2;
@@ -73,11 +74,24 @@ export function createMsePlayer({ root, segments, videoMime, audioMime }: MsePla
         }
       }
     };
-    const fail = (reason: string) => {
+    // Chrome chờ mãi ở chỗ mà một track không có dữ liệu: nhảy tới chỗ có, rồi Drift Correction lo phần lệch với phòng.
+    const leaveGap = () => {
+      const positionMs = pending ?? currentMs();
+      const gapEndMs = Math.max(...feeders.map((feeder) => feeder.gapEndMs(positionMs) ?? 0));
+      if (gapEndMs <= positionMs) {
+        return;
+      }
+      if (video.readyState === 0) {
+        pending = gapEndMs;
+      } else if (video.readyState < HAVE_CURRENT_DATA) {
+        video.currentTime = gapEndMs / 1000;
+      }
+    };
+    const fail = (reason: string, decode: boolean) => {
       if (!failed) {
         failed = true;
         feeders.forEach((feeder) => feeder.stop());
-        events.onError(reason);
+        events.onError({ reason, decode });
       }
     };
     const finishWhenEnded = () => {
@@ -89,8 +103,11 @@ export function createMsePlayer({ root, segments, videoMime, audioMime }: MsePla
 
     const onOpen = () => {
       URL.revokeObjectURL(url);
-      const tracks: Array<[SegmentTrack, string]> = [["video", videoMime]];
-      if (segments.hasAudio) {
+      const tracks: Array<[SegmentTrack, string]> = [];
+      if (segments.hasVideo) {
+        tracks.push(["video", videoMime]);
+      }
+      if (audioMime !== null) {
         tracks.push(["audio", audioMime]);
       }
       try {
@@ -108,12 +125,14 @@ export function createMsePlayer({ root, segments, videoMime, audioMime }: MsePla
               sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
               onOutOfWindow: events.onOutOfWindow,
               onEnd: finishWhenEnded,
+              onGap: leaveGap,
               onError: fail,
+              onSlow: track === "video" ? events.onSlow : () => undefined,
             }),
           );
         }
       } catch (error) {
-        fail(error instanceof Error ? error.message : String(error));
+        fail(error instanceof Error ? error.message : String(error), true);
         return;
       }
       const target = events.start();
@@ -130,6 +149,7 @@ export function createMsePlayer({ root, segments, videoMime, audioMime }: MsePla
     const onSeeking = () => {
       pending = null;
       load(clamp(currentMs()));
+      leaveGap();
     };
 
     mediaSource.addEventListener("sourceopen", onOpen, { once: true });
@@ -140,11 +160,12 @@ export function createMsePlayer({ root, segments, videoMime, audioMime }: MsePla
     prepare = (target: RoomTarget) => {
       seq = Math.max(seq, target.seq);
       const positionMs = clamp(target.positionMs);
-      if (feeders.length === 0 || feeders.every((feeder) => feeder.covers(positionMs))) {
+      if (feeders.length === 0 || feeders.every((feeder) => feeder.buffered(positionMs))) {
         return;
       }
       pending = positionMs;
       load(positionMs);
+      feeders.forEach((feeder) => feeder.wake());
       // Chưa có hình nào ở chỗ cũ: chuyển hẳn sang chỗ mới, nếu không Joining chờ một frame không bao giờ tới.
       if (video.readyState > 0 && video.readyState < HAVE_CURRENT_DATA) {
         video.currentTime = positionMs / 1000;

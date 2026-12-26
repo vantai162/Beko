@@ -72,7 +72,8 @@ import {
 } from "~/lib/adminAuth";
 import { playOrMute, restoreSound } from "~/lib/playback/autoplay";
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
-import { createDirectPlayer, type MediaPlayer, type RoomTarget } from "~/lib/playback/mediaPlayer";
+import { createDirectPlayer, type MediaPlayer, type PlayerFailure, type RoomTarget } from "~/lib/playback/mediaPlayer";
+import { applyChoice, TRANSCODED_VIDEO_MIME, type PlaybackChoice } from "~/lib/playback/playbackRequest";
 import { createMsePlayer } from "~/lib/playback/msePlayer";
 import { browserCapabilitySource, detectDisplayHdr, probeTrack, trackMime } from "~/lib/playback/probe";
 import { performanceToEpochMs, startFrameSampler, type RawFrame } from "~/lib/skew/frameSampler";
@@ -255,72 +256,166 @@ export function useDeviceBaselineProbe(): DeviceBaselineProbeState {
   return baseline;
 }
 
-// Xin phát Media File của Source hiện tại (#47). Vào lại Room hay đổi Quality Ceiling thì xin lại; coordinator trả cùng
-// URL cho cùng file nên video đang chạy không phải nạp lại.
+const AUTO_CHOICE: PlaybackChoice = { kind: "auto" };
+// Lựa chọn: server quá tải hoặc chưa hỏi được thì hỏi lại chừng này một lần, để vào ngay khi có chỗ mà không cần bấm.
+const OPEN_RETRY_MS = 5_000;
+
+// Xin phát Media File của Source hiện tại (#47). Vào lại Room, đổi Quality Ceiling hay hỏi lại lúc quá tải đều xin lại;
+// coordinator trả cùng URL cho cùng bản phát nên video đang chạy không phải nạp lại.
 export function useMediaFilePlayback(
   openPlayback: PlaybackSync["openPlayback"],
   request: MediaFileRequest | null,
 ): MediaFilePlayback {
   const [grant, setGrant] = useState<PlaybackGrant | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [failure, setFailure] = useState<{ key: string; reason: string | null } | null>(null);
+  const [refreshes, setRefreshes] = useState(0);
+  const [failed, setFailed] = useState<{ key: string; reason: string | null } | null>(null);
+  const [slowKey, setSlowKey] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<{ sourceSeq: number | null; choice: PlaybackChoice }>({
+    sourceSeq: null,
+    choice: AUTO_CHOICE,
+  });
   const room = request?.room ?? null;
   const sourceSeq = request?.sourceSeq ?? null;
-  const method = request?.playback.method ?? null;
-  const audioCodec = request?.playback.audioCodec ?? "copy";
-  const videoMime = request?.playback.videoMime ?? "";
-  const audioMime = request?.playback.audioMime ?? "";
   const ceilingKey = request?.ceilingKey ?? null;
+  // Lựa chọn cho Source cũ không áp cho Source mới.
+  const choice = chosen.sourceSeq === sourceSeq ? chosen.choice : AUTO_CHOICE;
+  const wanted = request ? applyChoice(request.playback, choice) : null;
+  const method = wanted?.method ?? null;
+  const audioCodec = wanted?.audioCodec ?? "copy";
+  const videoHeight = wanted?.videoHeight ?? null;
 
   useEffect(() => {
     if (room === null || sourceSeq === null || method === null || ceilingKey === null) {
       return undefined;
     }
     let cancelled = false;
-    openPlayback({ sourceSeq, method, audioTrackIndex: 0, audioCodec })
-      .catch((error: unknown): PlaybackGrant => ({
-        status: "unavailable",
-        sourceSeq,
-        code: "open_failed",
-        reason: error instanceof Error ? error.message : String(error),
-      }))
-      .then((next) => {
-        if (!cancelled) {
-          setGrant(next);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const open = async () => {
+      let again = true;
+      try {
+        const next = await openPlayback({ sourceSeq, method, audioTrackIndex: 0, audioCodec, videoHeight });
+        if (cancelled) {
+          return;
         }
-      });
+        setGrant(next);
+        again = next.status === "slot_exhausted" || next.status === "upload_exhausted";
+      } catch (error) {
+        if (cancelled) {
+          return;
+        }
+        // Không hỏi được server thì video đang phát vẫn phát tiếp được.
+        setGrant((held) =>
+          held?.sourceSeq === sourceSeq && held.status !== "unavailable"
+            ? held
+            : {
+                status: "unavailable",
+                sourceSeq,
+                code: "open_failed",
+                reason: error instanceof Error ? error.message : String(error),
+              },
+        );
+      }
+      if (again) {
+        timer = setTimeout(() => void open(), OPEN_RETRY_MS);
+      }
+    };
+    void open();
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [attempt, audioCodec, ceilingKey, method, openPlayback, room, sourceSeq]);
+  }, [attempt, audioCodec, ceilingKey, method, openPlayback, refreshes, room, sourceSeq, videoHeight]);
 
   // Trả lời cho Source cũ không được dùng cho Source mới.
   const current = grant?.sourceSeq === sourceSeq ? grant : null;
-  const ready = current?.status === "ready" ? current : null;
-  const playKey = ready ? `${ready.url}#${attempt}` : null;
-  const url = ready?.url ?? null;
+  const granted = current && current.status !== "unavailable" ? current : null;
+  const url = granted?.url ?? null;
+  const playKey = url === null ? null : `${url}#${attempt}`;
   // Tách thành giá trị: grant cấp lại cho cùng file là object mới, nhưng không được dựng lại player đang chạy.
-  const { durationMs = 0, timestampOffsetMs = 0, hasAudio = false } = ready?.segments ?? {};
-  const segmented = ready?.segments != null;
+  const {
+    durationMs = 0,
+    timestampOffsetMs = 0,
+    hasVideo = false,
+    audioCodec: grantedAudio = null,
+  } = granted?.segments ?? {};
+  const segmented = granted?.segments != null;
+  const videoMime = (granted?.videoHeight == null ? request?.playback.videoMime : TRANSCODED_VIDEO_MIME) ?? "";
+  const audioMime = (grantedAudio && request?.playback.audioMimes?.[grantedAudio]) ?? null;
   const player = useMemo(() => {
     if (url === null || playKey === null) {
       return null;
     }
-    const media = segmented
-      ? createMsePlayer({ root: url, segments: { durationMs, timestampOffsetMs, hasAudio }, videoMime, audioMime })
-      : createDirectPlayer(url);
+    const segments = { durationMs, timestampOffsetMs, hasVideo, audioCodec: grantedAudio };
+    const media = segmented ? createMsePlayer({ root: url, segments, videoMime, audioMime }) : createDirectPlayer(url);
     return { key: playKey, media };
-  }, [audioMime, durationMs, hasAudio, playKey, segmented, timestampOffsetMs, url, videoMime]);
+  }, [audioMime, durationMs, grantedAudio, hasVideo, playKey, segmented, timestampOffsetMs, url, videoMime]);
+
+  const choose = useCallback((next: PlaybackChoice) => setChosen({ sourceSeq, choice: next }), [sourceSeq]);
+  // Bản gốc không giải mã được thì thử Transcode hình đúng một lần; bản đã mã hoá lại mà vẫn lỗi thì dừng và báo.
+  // Qua ref: đổi onError là gắn lại player, tức là nạp lại video.
+  const canFallBackRef = useRef(false);
+  const reloadedUrlRef = useRef<string | null>(null);
+  useEffect(() => {
+    canFallBackRef.current = granted !== null && choice.kind === "auto" && granted.videoHeight === null;
+  }, [choice.kind, granted]);
   const onError = useCallback(
-    (reason: string | null) => {
-      if (playKey !== null) {
-        setFailure({ key: playKey, reason });
+    ({ reason, decode }: PlayerFailure) => {
+      if (playKey === null) {
+        return;
+      }
+      if (decode === "maybe" && reloadedUrlRef.current !== url) {
+        reloadedUrlRef.current = url;
+        setAttempt((n) => n + 1);
+      } else if (decode && canFallBackRef.current) {
+        choose({ kind: "fallback", reason: reason ?? "Trình duyệt không giải mã được file này." });
+      } else {
+        setFailed({ key: playKey, reason });
       }
     },
-    [playKey],
+    [choose, playKey, url],
   );
+  const onSlow = useCallback((slow: boolean) => setSlowKey(slow ? playKey : null), [playKey]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
-  return { grant: current, player, failure: failure?.key === playKey ? failure : null, onError, retry };
+  const refresh = useCallback(() => setRefreshes((n) => n + 1), []);
+  return {
+    grant: current,
+    player,
+    failure: failed?.key === playKey ? failed : null,
+    onError,
+    retry,
+    refresh,
+    overloaded:
+      granted && granted.status !== "ready"
+        ? { reason: granted.reason ?? "Server quá tải.", options: granted.options }
+        : null,
+    slow: playKey !== null && slowKey === playKey,
+    onSlow,
+    choice,
+    choose,
+  };
+}
+
+// Server quá tải thì báo cả Room, trong đó có Host (quality.md mục 21); mỗi lý do báo một lần cho mỗi Source.
+export function useServerOverloadReport(
+  report: PlaybackSync["reportServerDegrade"],
+  sourceSeq: number,
+  detail: string | null,
+): void {
+  const reportedRef = useRef<{ sourceSeq: number; details: Set<string> }>({ sourceSeq: -1, details: new Set() });
+  useEffect(() => {
+    if (detail === null) {
+      return;
+    }
+    if (reportedRef.current.sourceSeq !== sourceSeq) {
+      reportedRef.current = { sourceSeq, details: new Set() };
+    }
+    const { details } = reportedRef.current;
+    if (!details.has(detail)) {
+      details.add(detail);
+      void report(detail).catch(() => details.delete(detail));
+    }
+  }, [detail, report, sourceSeq]);
 }
 
 // Lệnh play/pause/seek hẹn giờ theo đồng hồ server (#8), Skew telemetry (#20), Joining (#13) và Drift Correction với ba
@@ -441,6 +536,16 @@ export function usePlaybackSync(
       }
     };
 
+    // Đổi cách phát giữa chừng là thay thẻ video; seek và play() trên thẻ đã gỡ không bao giờ xong. Trả null khi bị thay.
+    const onVideo = async <T>(video: HTMLVideoElement, work: Promise<T>): Promise<T | null> => {
+      let settled = false;
+      const done = work.finally(() => (settled = true));
+      return Promise.race([
+        done,
+        waitFor(() => settled || videoRef.current !== video).then(() => (settled ? done : null)),
+      ]);
+    };
+
     const ping = async () => {
       const sentMs = localNowMs();
       const pong = await hub.invoke<ClockPong>(roomHub.clockPing, sentMs);
@@ -490,12 +595,18 @@ export function usePlaybackSync(
         return;
       }
       if (seqBefore !== seqRef.current) {
-        await runJoin(videoTarget(video, setSoundBlocked), commandClock, {
+        const joining = runJoin(videoTarget(video, setSoundBlocked), commandClock, {
           room: () => ({ anchor: anchorRef.current!, seq: seqRef.current }),
           videoPlaying: () => !video.paused,
           seekLeadMs: JOIN_SEEK_LEAD_MS,
-          onPhase: (phase) => showPhase(phase, hidden),
-        }).catch(() => undefined);
+          // Thẻ video đã bị thay thì lượt này coi như bỏ, không được ghi đè lượt mới.
+          onPhase: (phase) => videoRef.current === video && showPhase(phase, hidden),
+        });
+        await onVideo(video, joining).catch(() => undefined);
+        if (videoRef.current !== video && !stopped) {
+          await merge(hidden, null);
+          return;
+        }
       }
       drift.restart(true);
       showPhase(null, false);
@@ -549,18 +660,21 @@ export function usePlaybackSync(
       }
       // Lead của preroll học từ các lần seek trước (client-playback-sync.md câu hỏi mở 7).
       const leadMs = drift.seekLeadMs();
-      const plan = planCommand(previous, command, leadMs);
+      const plan = planCommand(previous, command, leadMs, !video.paused);
       if (command.kind === "seek") {
         drift.recoverFromSeek(command.anchor.atServerMs);
       }
       busy = true;
       video.playbackRate = 1;
-      const outcome = await runCommand(
-        plan,
-        videoTarget(video, setSoundBlocked),
-        commandClock,
-        leadMs,
-        () => seqRef.current === command.seq,
+      const outcome = await onVideo(
+        video,
+        runCommand(
+          plan,
+          videoTarget(video, setSoundBlocked),
+          commandClock,
+          leadMs,
+          () => seqRef.current === command.seq,
+        ),
       )
         .catch(() => null)
         .finally(() => {
@@ -633,11 +747,9 @@ export function usePlaybackSync(
       busy = true;
       video.playbackRate = 1;
       const anchor = anchorRef.current!;
-      await videoTarget(video, setSoundBlocked)
-        .seekTo(positionAtMs(anchor, commandClock.serverNowMs() + drift.seekLeadMs()))
-        .finally(() => {
-          busy = false;
-        });
+      const targetMs = positionAtMs(anchor, commandClock.serverNowMs() + drift.seekLeadMs());
+      await onVideo(video, videoTarget(video, setSoundBlocked).seekTo(targetMs));
+      busy = false;
       drift.restart(true);
       if (joined && syncPolicyRef.current === "degradeThenSkip") {
         void hub.invoke(roomHub.reportSkip, "nhảy tới vị trí chung").catch(() => undefined);
@@ -694,14 +806,16 @@ export function usePlaybackSync(
         }
         const nowMs = commandClock.serverNowMs();
         const activePlayback = joined && !mergingRef.current && !busy && Boolean(video.currentSrc);
+        // Tab ẩn hoặc Đi luôn: Worker giữ Drift Correction theo currentTime để khi quay lại âm thanh vẫn đúng vị trí
+        // (sync-policy.md mục 14, 23). Chỉ âm thanh thì không bao giờ có rVFC.
+        const noFrames = effectiveAway || video.videoWidth === 0;
         if (
-          effectiveAway &&
+          noFrames &&
           activePlayback &&
           anchor.playing &&
           !video.paused &&
           video.readyState >= VIDEO_HAS_FUTURE_DATA
         ) {
-          // Tab ẩn hoặc Đi luôn: Worker giữ Drift Correction theo currentTime (sync-policy.md mục 14, 23).
           applyCorrection(
             video,
             drift.audioSample({

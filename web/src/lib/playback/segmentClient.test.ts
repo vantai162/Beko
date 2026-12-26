@@ -18,6 +18,7 @@ describe("segment client", () => {
             "Beko-Start-Ms": "5000",
             "Beko-End-Ms": "6000",
             "Beko-Keyframe": "true",
+            "Beko-Encode-Slow": "true",
           },
         }),
       );
@@ -26,7 +27,15 @@ describe("segment client", () => {
     const reply = await client.at(5000.4, 7, signal);
 
     expect(url).toBe("/api/playback/t/audio/segment?atMs=5000&seq=7");
-    expect(reply).toMatchObject({ kind: "segment", runId: "r1", index: 4, startMs: 5000, endMs: 6000, keyframe: true });
+    expect(reply).toMatchObject({
+      kind: "segment",
+      runId: "r1",
+      index: 4,
+      startMs: 5000,
+      endMs: 6000,
+      keyframe: true,
+      slow: true,
+    });
   });
 
   it.each([

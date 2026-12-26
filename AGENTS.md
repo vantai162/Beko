@@ -273,14 +273,14 @@ docker compose up --build -d     # cả ba service; mở http://localhost:5173
 scripts/dev-smoke.sh             # kiểm web → coordinator → media server, SignalR qua proxy; đo độ trễ C# → Go
 scripts/skew-report.sh <timeline.ndjson> [500,1000]   # phân tích timeline Skew tải ở trang chủ (admin)
 scripts/test-media.sh            # bộ file test dùng chung (cần ffmpeg); --verify kiểm đáp án; xem testdata/media/README.md
-scripts/lab.sh run               # lab 5 Viewer Chrome headless × kịch bản × Sync Policy, tự dựng service; xem docs/lab.md
+scripts/lab.sh run               # lab 5 Viewer Chrome headless × cách phát × kịch bản × Sync Policy, tự dựng service; xem docs/lab.md
 scripts/lab.sh compare [cũ/summary.json] <mới/summary.json>   # so hai lần chạy lab; bỏ trống "cũ" là so với baseline
 docker compose down              # thêm -v để xoá volume (mất beko.db)
 ```
 
 CI: `web-ci.yml` chạy cùng các bước như `npm run ci`, rồi `npm run build`; `server-ci.yml` chạy restore, format, build,
 test; `media-ci.yml` chạy gofmt, vet, test, build. `scripts/dev-smoke.sh` chạy tay sau `docker compose up`;
-`scripts/lab.sh` chạy tay (cần Chrome, khoảng 30 phút cho đủ tổ hợp), không chạy trong CI. Thêm bước vào
+`scripts/lab.sh` chạy tay (cần Chrome, khoảng 1 giờ cho đủ tổ hợp), không chạy trong CI. Thêm bước vào
 một bên thì thêm vào bên kia trong cùng thay đổi.
 
 ## Giữ quy tắc sống
