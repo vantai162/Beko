@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using Beko.Server.Contracts;
 using Beko.Server.Domain;
@@ -7,7 +8,11 @@ namespace Beko.Server.Services;
 // Thứ cần gửi cho cả Room sau một thao tác: lệnh phát (nếu có) và trạng thái đợt chờ (nếu đổi).
 public sealed record RoomUpdate(string RoomId, PlaybackCommand? Command, RoomWait? Wait);
 
-public sealed record PlaybackActionOutcome(bool Allowed, RoomUpdate? Update);
+public sealed record PlaybackActionOutcome(
+    bool Allowed,
+    RoomUpdate? Update,
+    RoomBreakState? BreakState = null,
+    RoomNotice? Notice = null);
 
 public enum WaitActionResult
 {
@@ -79,7 +84,28 @@ public sealed record KickViewerOutcome(
     IReadOnlyList<string>? KickedConnectionIds = null,
     string? HostDisplayName = null,
     string? TargetDisplayName = null,
-    RoomUpdate? WaitUpdate = null);
+    RoomUpdate? WaitUpdate = null,
+    RoomBreakState? BreakState = null);
+
+public sealed record BreakActionOutcome(
+    bool Succeeded,
+    bool Allowed = true,
+    string? RoomId = null,
+    RoomBreakState? BreakState = null,
+    RoomUpdate? Update = null,
+    RoomNotice? Notice = null,
+    bool ViewersChanged = false,
+    string? ErrorMessage = null);
+
+public sealed record ReturnFromBreakOutcome(
+    ReturnFromBreakResult Result,
+    string? RoomId = null,
+    RoomBreakState? BreakState = null,
+    RoomUpdate? Update = null,
+    RoomNotice? Notice = null,
+    bool ViewersChanged = false);
+
+public sealed record BreakCountdownExpirationOutcome(string RoomId, RoomBreakState BreakState);
 
 public sealed record RoomNoticeOutcome(string RoomId, RoomNotice Notice);
 
@@ -108,7 +134,8 @@ public sealed record SetSourceOutcome(
     SourceChange? Change = null,
     RoomUpdate? WaitUpdate = null,
     SyncPolicyChange? SyncPolicyChange = null,
-    IReadOnlyList<ViewerCapabilitySnapshot>? Capabilities = null);
+    IReadOnlyList<ViewerCapabilitySnapshot>? Capabilities = null,
+    RoomBreakState? BreakState = null);
 
 public sealed record CapabilitiesOutcome(
     bool Accepted,
@@ -191,6 +218,8 @@ public sealed partial class RoomPlaybackService(
 
         public WaitForAll Wait { get; } = new();
 
+        public RoomBreakTracker Break { get; } = new();
+
         // Mọi Viewer từng vào Room theo token trình duyệt; còn giữ khi họ mất kết nối để vào lại không thành người mới.
         public Dictionary<string, RoomMember> Members { get; } = new(StringComparer.Ordinal);
 
@@ -262,6 +291,7 @@ public sealed partial class RoomPlaybackService(
             else
             {
                 ExpireHostGraceLocked(room.RoomId, state, nowMs);
+                state.Break.ExpireCountdown(nowMs);
             }
 
             var rejoined = state.Members.TryGetValue(token, out var member);
@@ -346,7 +376,8 @@ public sealed partial class RoomPlaybackService(
                 state.SourceSeq,
                 CapabilitiesViewLocked(state),
                 state.Ceiling,
-                snapshotGrace);
+                snapshotGrace,
+                BreakViewLocked(state));
         }
     }
 
@@ -485,6 +516,13 @@ public sealed partial class RoomPlaybackService(
                 }
             }
 
+            RoomBreakState? clearedBreak = null;
+            if (room.Break.Active)
+            {
+                room.Break.Clear();
+                clearedBreak = BreakViewLocked(room, BreakEndReasons.Cancelled, viewer.Member.DisplayName);
+            }
+
             SyncPolicyChange? policyChange = null;
             if (!RoomSourcePolicy.IsSyncPolicyAllowed(resolved.Spec.Source, resolved.Spec.PlayoutPriority, room.SyncPolicy))
             {
@@ -525,7 +563,8 @@ public sealed partial class RoomPlaybackService(
                 new SourceChange(resolved.Spec, viewer.Member.DisplayName, room.Seq, room.Anchor, room.SourceSeq),
                 waitUpdate,
                 policyChange,
-                []);
+                [],
+                clearedBreak);
         }
     }
 
@@ -968,6 +1007,10 @@ public sealed partial class RoomPlaybackService(
                     viewer.Member.DisplayName);
             }
 
+            var breakCleared = string.Equals(room.Break.RequesterViewerId, targetViewerId, StringComparison.Ordinal);
+            room.Break.RemoveViewer(targetViewerId);
+            var updatedBreak = breakCleared ? BreakViewLocked(room, BreakEndReasons.Cancelled, viewer.Member.DisplayName) : null;
+
             telemetry.Record(
                 viewer.RoomId,
                 viewer.ViewerId,
@@ -981,7 +1024,8 @@ public sealed partial class RoomPlaybackService(
                 kickedConnections,
                 viewer.Member.DisplayName,
                 targetEntry.Value.DisplayName,
-                waitUpdate);
+                waitUpdate,
+                updatedBreak);
         }
     }
 
@@ -1114,6 +1158,254 @@ public sealed partial class RoomPlaybackService(
             reason);
     }
 
+    public BreakActionOutcome RequestBreak(string connectionId, string? note)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return new BreakActionOutcome(false, Allowed: false, ErrorMessage: "Bạn chưa vào Room.");
+            }
+
+            var nowMs = NowMs();
+            room.Break.ExpireCountdown(nowMs);
+            if (!room.Break.Start(viewer.ViewerId, note, nowMs))
+            {
+                return new BreakActionOutcome(
+                    false,
+                    Allowed: true,
+                    RoomId: viewer.RoomId,
+                    ErrorMessage: "Đang có một Break Request khác đang chờ.");
+            }
+
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.BreakRequested, new { detail = room.Break.Note });
+            var breakView = BreakViewLocked(room);
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.BreakStateChanged, breakView);
+            return new BreakActionOutcome(
+                true,
+                RoomId: viewer.RoomId,
+                BreakState: breakView,
+                Notice: new RoomNotice(RoomNoticeKinds.BreakRequested, viewer.Member.DisplayName, null, room.Break.Note, nowMs, IsMajor: true));
+        }
+    }
+
+    public BreakActionOutcome AcknowledgeBreak(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return new BreakActionOutcome(false, Allowed: false);
+            }
+
+            var nowMs = NowMs();
+            room.Break.ExpireCountdown(nowMs);
+            if (!room.Break.Acknowledge(viewer.ViewerId))
+            {
+                return new BreakActionOutcome(false, RoomId: viewer.RoomId);
+            }
+
+            var breakView = BreakViewLocked(room);
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.BreakStateChanged, breakView);
+            return new BreakActionOutcome(true, RoomId: viewer.RoomId, BreakState: breakView);
+        }
+    }
+
+    public BreakActionOutcome StepAwayFromBreak(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return new BreakActionOutcome(false, Allowed: false);
+            }
+
+            var nowMs = NowMs();
+            room.Break.ExpireCountdown(nowMs);
+            var wasPausedWaitingForCaller = room.Break.Phase == BreakPhases.PausedWaiting &&
+                                            string.Equals(room.Break.RequesterViewerId, viewer.ViewerId, StringComparison.Ordinal);
+            var wasActiveForCaller = room.Break.Active &&
+                                     string.Equals(room.Break.RequesterViewerId, viewer.ViewerId, StringComparison.Ordinal);
+            var mediaPosMs = Playhead.PositionAt(room.Anchor, nowMs);
+
+            room.Break.RecordStepAway(viewer.ViewerId, mediaPosMs, nowMs);
+            room.States[viewer.ViewerId] = ViewerStates.Away;
+
+            RoomUpdate? waitUpdate = null;
+            if (room.Wait.Active && room.Wait.Waiting.Contains(viewer.ViewerId))
+            {
+                var step = room.Wait.Withdraw(viewer.ViewerId, nowMs);
+                waitUpdate = ApplyWaitLocked(viewer.RoomId, room, step, resume: true, PlaybackIssuers.WaitForAll, viewer.Member.DisplayName);
+            }
+
+            var update = waitUpdate;
+            if (wasPausedWaitingForCaller && !room.Anchor.Playing && !room.Wait.Active)
+            {
+                update = Command(viewer, room, PlaybackCommandKind.Play, Playhead.Play, null);
+            }
+
+            RoomBreakState? breakView = null;
+            if (wasActiveForCaller)
+            {
+                breakView = BreakViewLocked(room, BreakEndReasons.SteppedAway, viewer.Member.DisplayName);
+                telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.BreakStateChanged, breakView);
+            }
+
+            return new BreakActionOutcome(
+                true,
+                RoomId: viewer.RoomId,
+                BreakState: breakView,
+                Update: update,
+                Notice: new RoomNotice(RoomNoticeKinds.BreakSteppedAway, viewer.Member.DisplayName, null, null, nowMs, IsMajor: false),
+                ViewersChanged: true);
+        }
+    }
+
+    public ReturnFromBreakOutcome ReturnFromBreak(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return new ReturnFromBreakOutcome(new ReturnFromBreakResult(false, "none", Message: "Bạn chưa vào Room."));
+            }
+
+            var nowMs = NowMs();
+            room.Break.ExpireCountdown(nowMs);
+
+            var currentMediaPos = Playhead.PositionAt(room.Anchor, nowMs);
+            if (room.Break.CompleteReturnFromAway(viewer.ViewerId, currentMediaPos) is { } missedMs)
+            {
+                room.States[viewer.ViewerId] = ViewerStates.Joining;
+                telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.BreakStateChanged, new { mode = "awayReturn", missedMs });
+                var notice = new RoomNotice(
+                    RoomNoticeKinds.BreakReturned,
+                    viewer.Member.DisplayName,
+                    null,
+                    missedMs.ToString(CultureInfo.InvariantCulture),
+                    nowMs,
+                    IsMajor: false);
+                return new ReturnFromBreakOutcome(
+                    new ReturnFromBreakResult(true, "awayReturn", MissedMs: missedMs),
+                    viewer.RoomId,
+                    Notice: notice,
+                    ViewersChanged: true);
+            }
+
+            if (!room.Break.Active || !string.Equals(room.Break.RequesterViewerId, viewer.ViewerId, StringComparison.Ordinal))
+            {
+                return new ReturnFromBreakOutcome(
+                    new ReturnFromBreakResult(false, "none", Message: "Không có Break Request nào đang chờ bạn."),
+                    viewer.RoomId);
+            }
+
+            if (room.Break.Phase == BreakPhases.PausedWaiting)
+            {
+                var command = IssueLocked(
+                    viewer.RoomId,
+                    room,
+                    viewer.ViewerId,
+                    PlaybackCommandKind.Play,
+                    Playhead.Play,
+                    minLeadMs: BreakRequestRules.ResumeCountdownMs);
+                if (command is null)
+                {
+                    room.Break.Clear();
+                    return new ReturnFromBreakOutcome(
+                        new ReturnFromBreakResult(true, "endedEarly"),
+                        viewer.RoomId,
+                        BreakViewLocked(room, BreakEndReasons.Returned, viewer.Member.DisplayName));
+                }
+
+                room.Break.BeginCountdown(command.Anchor.AtServerMs);
+                var breakView = BreakViewLocked(room);
+                telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.BreakStateChanged, breakView);
+                return new ReturnFromBreakOutcome(
+                    new ReturnFromBreakResult(true, "countdown", ResumeAtServerMs: command.Anchor.AtServerMs),
+                    viewer.RoomId,
+                    breakView,
+                    new RoomUpdate(viewer.RoomId, command, null),
+                    new RoomNotice(RoomNoticeKinds.BreakReturned, viewer.Member.DisplayName, null, "countdown", nowMs, IsMajor: true));
+            }
+
+            if (room.Break.Phase == BreakPhases.Resuming)
+            {
+                return new ReturnFromBreakOutcome(
+                    new ReturnFromBreakResult(true, "countdown", ResumeAtServerMs: room.Break.ResumeAtMs),
+                    viewer.RoomId);
+            }
+
+            room.Break.Clear();
+            var endedEarly = BreakViewLocked(room, BreakEndReasons.Returned, viewer.Member.DisplayName);
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.BreakStateChanged, endedEarly);
+            return new ReturnFromBreakOutcome(
+                new ReturnFromBreakResult(true, "endedEarly"),
+                viewer.RoomId,
+                endedEarly,
+                Notice: new RoomNotice(RoomNoticeKinds.BreakReturned, viewer.Member.DisplayName, null, "early", nowMs, IsMajor: false));
+        }
+    }
+
+    public BreakActionOutcome CancelBreak(string connectionId)
+    {
+        lock (_gate)
+        {
+            if (!TryGetLocked(connectionId, out var viewer, out var room))
+            {
+                return new BreakActionOutcome(false, Allowed: false);
+            }
+
+            var nowMs = NowMs();
+            room.Break.ExpireCountdown(nowMs);
+            if (!room.Break.Active)
+            {
+                return new BreakActionOutcome(false, RoomId: viewer.RoomId);
+            }
+
+            var isRequester = string.Equals(viewer.ViewerId, room.Break.RequesterViewerId, StringComparison.Ordinal);
+            if (!BreakRequestRules.CanRunEarlyOrCancel(room.PlaybackControl, viewer.Member.IsHost, isRequester, allowRequester: true))
+            {
+                return new BreakActionOutcome(false, Allowed: false, RoomId: viewer.RoomId);
+            }
+
+            RoomUpdate? update = null;
+            if (room.Break.Phase == BreakPhases.Resuming)
+            {
+                update = Command(viewer, room, PlaybackCommandKind.Pause, Playhead.Pause, null);
+            }
+
+            room.Break.Clear();
+            var breakView = BreakViewLocked(room, BreakEndReasons.Cancelled, viewer.Member.DisplayName);
+            telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.BreakStateChanged, breakView);
+            return new BreakActionOutcome(
+                true,
+                RoomId: viewer.RoomId,
+                BreakState: breakView,
+                Update: update,
+                Notice: new RoomNotice(RoomNoticeKinds.BreakCancelled, viewer.Member.DisplayName, null, null, nowMs, IsMajor: true));
+        }
+    }
+
+    public IReadOnlyList<BreakCountdownExpirationOutcome> ExpireBreakCountdowns()
+    {
+        var outcomes = new List<BreakCountdownExpirationOutcome>();
+        lock (_gate)
+        {
+            var nowMs = NowMs();
+            foreach (var (roomId, room) in _rooms)
+            {
+                if (room.Break.ExpireCountdown(nowMs))
+                {
+                    var view = BreakViewLocked(room, BreakEndReasons.Resumed, null);
+                    telemetry.Record(roomId, null, nowMs, TelemetryKinds.BreakStateChanged, view);
+                    outcomes.Add(new BreakCountdownExpirationOutcome(roomId, view));
+                }
+            }
+        }
+
+        return outcomes;
+    }
+
     public RoomNoticeOutcome? CreateNotice(string connectionId, string kind, string? detail, bool isMajor)
     {
         lock (_gate)
@@ -1213,16 +1505,17 @@ public sealed partial class RoomPlaybackService(
                 return new ViewerEventOutcome(true, viewer.RoomId);
             }
 
-            if (room.States.GetValueOrDefault(viewer.ViewerId) == report.State)
+            var nextState = room.Break.IsSteppedAway(viewer.ViewerId) ? ViewerStates.Away : report.State!;
+            if (room.States.GetValueOrDefault(viewer.ViewerId) == nextState)
             {
                 return new ViewerEventOutcome(true, null);
             }
 
-            room.States[viewer.ViewerId] = report.State!;
+            room.States[viewer.ViewerId] = nextState;
             RoomUpdate? update = null;
             if (room.SyncPolicy == SyncPolicies.WaitForAll)
             {
-                var step = room.Wait.Report(viewer.ViewerId, report.State!, NowMs(), room.WaitTimeoutMs, room.Anchor.Playing);
+                var step = room.Wait.Report(viewer.ViewerId, nextState, NowMs(), room.WaitTimeoutMs, room.Anchor.Playing);
                 update = ApplyWaitLocked(viewer.RoomId, room, step, resume: true, PlaybackIssuers.WaitForAll, null);
             }
 
@@ -1359,9 +1652,33 @@ public sealed partial class RoomPlaybackService(
                 return new PlaybackActionOutcome(false, null);
             }
 
+            var nowMs = NowMs();
+            room.Break.ExpireCountdown(nowMs);
             if (room.Wait.Active)
             {
                 return new PlaybackActionOutcome(true, ForceRunLocked(viewer, room).Update);
+            }
+
+            if (room.Break.Phase is BreakPhases.PausedWaiting or BreakPhases.Resuming)
+            {
+                var wasResuming = room.Break.Phase == BreakPhases.Resuming;
+                room.Break.Clear();
+                var breakView = BreakViewLocked(room, BreakEndReasons.ResumedEarly, viewer.Member.DisplayName);
+                var notice = new RoomNotice(RoomNoticeKinds.BreakResumedEarly, viewer.Member.DisplayName, null, null, nowMs, IsMajor: true);
+                var cmd = wasResuming
+                    ? IssueLocked(
+                        viewer.RoomId,
+                        room,
+                        viewer.ViewerId,
+                        PlaybackCommandKind.Seek,
+                        (anchor, atMs) => new Anchor(anchor.PositionMs, atMs, Playing: true),
+                        bypassFloor: true)
+                    : IssueLocked(viewer.RoomId, room, viewer.ViewerId, PlaybackCommandKind.Play, Playhead.Play);
+                return new PlaybackActionOutcome(
+                    true,
+                    cmd is null ? null : new RoomUpdate(viewer.RoomId, cmd, null),
+                    breakView,
+                    notice);
             }
 
             return new PlaybackActionOutcome(
@@ -1381,12 +1698,20 @@ public sealed partial class RoomPlaybackService(
                 return new PlaybackActionOutcome(false, null);
             }
 
+            var nowMs = NowMs();
+            room.Break.ExpireCountdown(nowMs);
             var wait = room.Wait.Active
-                ? ApplyWaitLocked(viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, NowMs()), resume: false, viewer.ViewerId, viewer.Member.DisplayName)
+                ? ApplyWaitLocked(viewer.RoomId, room, room.Wait.End(WaitEndReason.Cancelled, nowMs), resume: false, viewer.ViewerId, viewer.Member.DisplayName)
                 : null;
-            return new PlaybackActionOutcome(
-                true,
-                Command(viewer, room, PlaybackCommandKind.Pause, (anchor, atMs) => Playhead.Pause(anchor, atMs), wait?.Wait));
+            var update = Command(viewer, room, PlaybackCommandKind.Pause, (anchor, atMs) => Playhead.Pause(anchor, atMs), wait?.Wait);
+            RoomBreakState? breakView = null;
+            if (update?.Command is { } pauseCommand && room.Break.OnRoomPaused(pauseCommand.Anchor.AtServerMs))
+            {
+                breakView = BreakViewLocked(room);
+                telemetry.Record(viewer.RoomId, viewer.ViewerId, nowMs, TelemetryKinds.BreakStateChanged, breakView);
+            }
+
+            return new PlaybackActionOutcome(true, update, breakView);
         }
     }
 
@@ -1496,12 +1821,41 @@ public sealed partial class RoomPlaybackService(
         _ => WaitEndReasons.Cancelled,
     };
 
-    private PlaybackCommand? IssueLocked(string roomId, RoomState room, string issuerId, string kind, Func<Anchor, long, Anchor?> next)
+    private static RoomBreakState BreakViewLocked(RoomState room, string? endReason = null, string? endedBy = null)
     {
-        var leadMs = CommandLead.LeadMs(
-            _viewers.Values.Where(v => v.RoomId == roomId && v.MaxRttMs is not null).Select(v => v.MaxRttMs!.Value));
-        // Lệnh trước còn chưa tới mốc thì lệnh mới không được hẹn sớm hơn nó.
-        var atMs = Math.Max(NowMs() + leadMs, room.Anchor.AtServerMs);
+        var names = room.Members.Values.ToDictionary(m => m.ViewerId, m => m.DisplayName, StringComparer.Ordinal);
+        var willing = room.Break.WillingViewerIds
+            .Select(id => new BreakAcknowledgeViewer(id, names.GetValueOrDefault(id, "Viewer")))
+            .ToList();
+        return new RoomBreakState(
+            room.Break.Active,
+            room.Break.Phase,
+            room.Break.RequesterViewerId,
+            room.Break.RequesterViewerId is { } reqId ? names.GetValueOrDefault(reqId, "Viewer") : null,
+            room.Break.Note,
+            willing,
+            room.Break.RequestedAtMs,
+            room.Break.PausedAtMs,
+            room.Break.ResumeAtMs,
+            endReason,
+            endedBy);
+    }
+
+    private PlaybackCommand? IssueLocked(
+        string roomId,
+        RoomState room,
+        string issuerId,
+        string kind,
+        Func<Anchor, long, Anchor?> next,
+        long? minLeadMs = null,
+        bool bypassFloor = false)
+    {
+        var leadMs = Math.Max(
+            CommandLead.LeadMs(_viewers.Values.Where(v => v.RoomId == roomId && v.MaxRttMs is not null).Select(v => v.MaxRttMs!.Value)),
+            minLeadMs ?? 0);
+        // Lệnh trước còn chưa tới mốc thì lệnh mới không được hẹn sớm hơn nó (trừ khi cố ý huỷ đếm ngược Play).
+        var targetAt = NowMs() + leadMs;
+        var atMs = bypassFloor ? targetAt : Math.Max(targetAt, room.Anchor.AtServerMs);
         var anchor = next(room.Anchor, atMs);
         if (anchor is null)
         {

@@ -123,7 +123,8 @@ public sealed record RoomSnapshot(
     int SourceSeq,
     IReadOnlyList<ViewerCapabilitySnapshot> ViewerCapabilities,
     RoomQualityCeiling Ceiling,
-    HostGrace? HostGrace = null);
+    HostGrace? HostGrace = null,
+    RoomBreakState? BreakState = null);
 
 // Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
 public static class SyncPolicies
@@ -176,8 +177,33 @@ public static class RoomHubEvents
 
     public const string Kicked = "Kicked";
 
+    public const string BreakStateChanged = "BreakStateChanged";
+
     public const string RoomNotice = "RoomNotice";
 }
+
+public sealed record BreakAcknowledgeViewer(string ViewerId, string DisplayName);
+
+// Trạng thái Break Request của Room (sync-policy.md mục 20-23).
+public sealed record RoomBreakState(
+    bool Active,
+    string Phase,
+    string? RequesterViewerId,
+    string? RequesterDisplayName,
+    string? Note,
+    IReadOnlyList<BreakAcknowledgeViewer> WillingViewers,
+    long? RequestedAtServerMs,
+    long? PausedAtServerMs,
+    long? ResumeAtServerMs,
+    string? EndReason = null,
+    string? EndedBy = null);
+
+public sealed record ReturnFromBreakResult(
+    bool Succeeded,
+    string Mode,
+    long? ResumeAtServerMs = null,
+    long? MissedMs = null,
+    string? Message = null);
 
 public sealed record HostChange(
     string NewHostViewerId,
@@ -226,6 +252,10 @@ public static class RoomNoticeKinds
     public const string ViewerSkipped = "viewerSkipped";
     public const string ServerDegraded = "serverDegraded";
     public const string BreakRequested = "breakRequested";
+    public const string BreakCancelled = "breakCancelled";
+    public const string BreakResumedEarly = "breakResumedEarly";
+    public const string BreakSteppedAway = "breakSteppedAway";
+    public const string BreakReturned = "breakReturned";
 }
 
 // Thông báo sự kiện cấp Room (kèm người gây ra) cho breadcrumb/toast (user-journey.md mục 2, 3).

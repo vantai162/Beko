@@ -9,6 +9,7 @@ import { playbackRequestFor, type PlayedTrack } from "~/lib/playback/playbackReq
 import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
 import { DELIVERY_MODE_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
+import { BreakRequestBanner } from "~/modules/playback/components/BreakRequestBanner";
 import { ClaimHostModal } from "~/modules/playback/components/ClaimHostModal";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
 import { HostGraceBanner } from "~/modules/playback/components/HostGraceBanner";
@@ -24,6 +25,7 @@ import { SoundBlockedNotice } from "~/modules/playback/components/SoundBlockedNo
 import { ViewerCapabilityCard } from "~/modules/playback/components/ViewerCapabilityCard";
 import { WaitBanner } from "~/modules/playback/components/WaitBanner";
 import {
+  useBreakCountdown,
   useDeviceBaselineProbe,
   useHostGraceCountdown,
   useMediaFilePlayback,
@@ -175,7 +177,7 @@ export function RoomPlaybackPage() {
       hasPlayback: mediaUrl !== null,
       videoDims: activeVideoDims,
       trackDecisions: playedTracks,
-      isAway: sync.isAway,
+      isAway: sync.isAway || sync.breakSteppedAway,
       awayFeatureEnabled: awayPrefs.featureEnabled,
       awayMode: awayPrefs.mode,
       serverBudgetMessage: budgetMessage,
@@ -199,6 +201,7 @@ export function RoomPlaybackPage() {
     sync,
     sync.connection.kind,
     sync.isAway,
+    sync.breakSteppedAway,
     sync.sourceSeq,
     sync.sourceSpec,
     trackCapabilities.pending,
@@ -208,6 +211,7 @@ export function RoomPlaybackPage() {
   useRoomNoticeToast(sync.latestNotice, sync.wait, selfViewerId);
   const secondsLeft = useWaitCountdown(sync.wait, sync.serverNowMs);
   const graceSecondsLeft = useHostGraceCountdown(sync.hostGrace, sync.serverNowMs);
+  const breakSecondsLeft = useBreakCountdown(sync.breakState, sync.serverNowMs);
 
   const handleConfirmName = () => {
     const trimmed = draftName.trim();
@@ -385,6 +389,24 @@ export function RoomPlaybackPage() {
 
         <HostGraceBanner hostGrace={sync.hostGrace} secondsLeft={graceSecondsLeft} />
 
+        <BreakRequestBanner
+          breakState={sync.breakState}
+          breakSteppedAway={sync.breakSteppedAway}
+          missedBreakMs={sync.missedBreakBannerMs}
+          selfViewerId={selfViewerId}
+          isHost={isHost}
+          playbackControl={sync.playbackControl}
+          roomPlaying={sync.roomPlaying}
+          countdownSecondsLeft={breakSecondsLeft}
+          onAcknowledge={sync.acknowledgeBreak}
+          onPauseAtQuietScene={sync.pause}
+          onReturn={sync.returnFromBreak}
+          onStepAway={sync.stepAwayFromBreak}
+          onRunEarly={sync.play}
+          onCancel={sync.cancelBreak}
+          onDismissMissed={sync.dismissMissedBreak}
+        />
+
         <WaitBanner
           wait={sync.wait}
           secondsLeft={secondsLeft}
@@ -404,8 +426,8 @@ export function RoomPlaybackPage() {
         <RoomNoticeBar
           latestNotice={sync.latestNotice}
           notices={sync.notices}
-          disabled={!joined}
-          disabledReason={!joined ? "Chưa vào Room" : null}
+          disabled={!joined || sync.breakState.active}
+          disabledReason={!joined ? "Chưa vào Room" : sync.breakState.active ? "Đang có Break Request đang chờ" : null}
           onRequestBreak={sync.requestBreak}
         />
 

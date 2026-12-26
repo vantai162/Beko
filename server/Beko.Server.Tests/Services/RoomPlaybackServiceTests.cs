@@ -817,4 +817,115 @@ public sealed class RoomPlaybackServiceTests
         var joinedNewLink = _playback.Join("g5", rotated.InviteCode!, "Lan", lan.ViewerToken);
         Assert.NotNull(joinedNewLink);
     }
+
+    [Fact]
+    public void BreakRequestNeverPausesRoomAndAcknowledgeIsSignalOnly()
+    {
+        var created = _rooms.CreateRoom(
+            "test",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null, null, PlaybackControls.HostOnly),
+            null).Payload!;
+        _playback.Join("h1", created.Room.InviteCode, "Host", created.HostToken);
+        var lan = _playback.Join("g1", created.Room.InviteCode, "Lan", null)!;
+        var chi = _playback.Join("g2", created.Room.InviteCode, "Chi", null)!;
+        var play = _playback.Play("h1");
+        Assert.True(play.Update!.Command!.Anchor.Playing);
+        _clock.Advance(TimeSpan.FromSeconds(5));
+
+        var req = _playback.RequestBreak("g1", "lấy nước");
+        Assert.True(req.Succeeded);
+        Assert.Null(req.Update);
+        Assert.Equal(BreakPhases.Requested, req.BreakState!.Phase);
+        Assert.Equal("Lan", req.BreakState.RequesterDisplayName);
+        Assert.Equal("lấy nước", req.BreakState.Note);
+
+        // Người khác bấm 👍 sẵn sàng chờ -> chỉ thêm tín hiệu, giữ nguyên HostOnly.
+        var ack = _playback.AcknowledgeBreak("g2");
+        Assert.True(ack.Succeeded);
+        Assert.Single(ack.BreakState!.WillingViewers, w => w.ViewerId == chi.ViewerId && w.DisplayName == "Chi");
+        Assert.Equal(PlaybackControls.HostOnly, _playback.Join("g3", created.Room.InviteCode, "Minh", null)!.PlaybackControl);
+
+        // Ngoài người xin và người giữ Playback Control (Host), Viewer khác không được huỷ.
+        Assert.False(_playback.CancelBreak("g2").Allowed);
+        Assert.True(_playback.CancelBreak("h1").Succeeded);
+        Assert.Equal(BreakPhases.None, _playback.Join("g4", created.Room.InviteCode, "An", null)!.BreakState?.Phase);
+    }
+
+    [Fact]
+    public void PausedBreakHoldsUntilRequesterReturnsWithCountdownAndAllowsControllerOverride()
+    {
+        var created = _rooms.CreateRoom(
+            "test",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Host", null, false, null, null, null, null, PlaybackControls.HostOnly),
+            null).Payload!;
+        _playback.Join("h1", created.Room.InviteCode, "Host", created.HostToken);
+        var lan = _playback.Join("g1", created.Room.InviteCode, "Lan", null)!;
+        _playback.Join("g2", created.Room.InviteCode, "Chi", null);
+        _playback.Play("h1");
+        _clock.Advance(TimeSpan.FromSeconds(10));
+
+        _playback.RequestBreak("g1", null);
+        var paused = _playback.Pause("h1");
+        Assert.Equal(BreakPhases.PausedWaiting, paused.BreakState!.Phase);
+        Assert.False(_playback.Play("g2").Allowed);
+
+        // Người xin báo đã quay lại -> phát lệnh Play hẹn giờ >= 3 s (đếm ngược 3-2-1).
+        var returned = _playback.ReturnFromBreak("g1");
+        Assert.True(returned.Result.Succeeded);
+        Assert.Equal("countdown", returned.Result.Mode);
+        Assert.Equal(BreakPhases.Resuming, returned.BreakState!.Phase);
+        var resumeCmd = returned.Update!.Command!;
+        Assert.Equal(PlaybackCommandKind.Play, resumeCmd.Kind);
+        Assert.True(resumeCmd.Anchor.AtServerMs - _clock.GetUtcNow().ToUnixTimeMilliseconds() >= BreakRequestRules.ResumeCountdownMs);
+
+        // Controller có thể huỷ ngay trong lúc đếm ngược 3-2-1 -> dừng lại tại mốc.
+        var cancelledDuringCountdown = _playback.CancelBreak("h1");
+        Assert.True(cancelledDuringCountdown.Succeeded);
+        Assert.Equal(PlaybackCommandKind.Pause, cancelledDuringCountdown.Update!.Command!.Kind);
+        Assert.Equal(BreakEndReasons.Cancelled, cancelledDuringCountdown.BreakState!.EndReason);
+
+        // Chạy lại bình thường, sau đó kiểm tra Controller chạy sớm lúc đang tạm dừng chờ người nghỉ -> kết thúc Break ngay.
+        _playback.Play("h1");
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        _playback.RequestBreak("g1", "nghỉ tiếp");
+        _playback.Pause("h1");
+        var early = _playback.Play("h1");
+        Assert.Equal(PlaybackCommandKind.Play, early.Update!.Command!.Kind);
+        Assert.Equal(BreakEndReasons.ResumedEarly, early.BreakState!.EndReason);
+
+        // Khi đếm ngược xong, worker xoá trạng thái Break.
+        _clock.Advance(TimeSpan.FromSeconds(5));
+        _playback.RequestBreak("g1", null);
+        _playback.Pause("h1");
+        var res = _playback.ReturnFromBreak("g1");
+        var waitMs = res.Result.ResumeAtServerMs!.Value - _clock.GetUtcNow().ToUnixTimeMilliseconds();
+        _clock.Advance(TimeSpan.FromMilliseconds(waitMs));
+        var expired = Assert.Single(_playback.ExpireBreakCountdowns());
+        Assert.Equal(BreakEndReasons.Resumed, expired.BreakState.EndReason);
+        Assert.Equal(lan.RoomId, expired.RoomId);
+    }
+
+    [Fact]
+    public void StepAwayDuringBreakActsAsAwayAndReportsMissedDurationOnReturn()
+    {
+        var host = _playback.Join("h1", _inviteCode, "Host", _hostToken)!;
+        var lan = _playback.Join("g1", _inviteCode, "Lan", null)!;
+        _playback.Play("h1");
+        _clock.Advance(TimeSpan.FromSeconds(5));
+
+        _playback.RequestBreak("g1", "nghe điện thoại");
+        var stepAway = _playback.StepAwayFromBreak("g1");
+        Assert.True(stepAway.Succeeded);
+        Assert.Equal(ViewerStates.Away, _playback.Viewers(host.RoomId).Single(v => v.ViewerId == lan.ViewerId).State);
+        // Dù client có gửi sự kiện khác trong lúc đang Đi luôn, Wait for All vẫn không chờ.
+        Assert.Null(_playback.ReportViewerEvent("g1", StateChanged(ViewerStates.Lagging)).Update);
+
+        // Room vẫn phát tiếp 2 phút 31 giây (151_000 ms).
+        _clock.Advance(TimeSpan.FromMilliseconds(151_000));
+        var ret = _playback.ReturnFromBreak("g1");
+        Assert.True(ret.Result.Succeeded);
+        Assert.Equal("awayReturn", ret.Result.Mode);
+        Assert.Equal(151_000, ret.Result.MissedMs);
+        Assert.Equal(ViewerStates.Joining, _playback.Viewers(host.RoomId).Single(v => v.ViewerId == lan.ViewerId).State);
+    }
 }

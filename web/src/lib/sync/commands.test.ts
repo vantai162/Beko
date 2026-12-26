@@ -192,4 +192,20 @@ describe("runCommand", () => {
     expect(outcome).toEqual({ superseded: true });
     expect(calls).toEqual([]);
   });
+
+  it("calls play on seekPlaying if playback had not yet started locally", async () => {
+    const clock = fakeClock(1_000);
+    const { calls, target } = recordingTarget(clock);
+    const stoppedTarget: PlayoutTarget = { ...target, advancing: () => false };
+
+    await runCommand(
+      planCommand(playing, command("seek", { positionMs: 50_000, atServerMs: 1_500, playing: true }), 100),
+      stoppedTarget,
+      clock,
+      100,
+      () => true,
+    );
+
+    expect(calls.map((c) => c.call)).toEqual(["seek", "play"]);
+  });
 });

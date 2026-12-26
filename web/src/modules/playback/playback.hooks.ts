@@ -23,6 +23,8 @@ import {
   type PlayoutPriority,
   type PlayoutPriorityChange,
   type QualityCeilingChange,
+  type ReturnFromBreakResult,
+  type RoomBreakState,
   type RoomInfo,
   type RoomNotice,
   type RoomQualityCeiling,
@@ -97,6 +99,7 @@ import type { Correction } from "~/lib/sync/driftCorrection";
 import { isClockReadyToJoin, JOIN_SEEK_LEAD_MS, runJoin, type JoinPhase } from "~/lib/sync/joining";
 import { nextReconnectDelayMs } from "~/lib/sync/reconnect";
 import { DEFAULT_WAIT_TIMEOUT_MS, IDLE_WAIT, waitSecondsLeft } from "~/lib/sync/waitForAll";
+import { IDLE_BREAK_STATE, breakCountdownSecondsLeft } from "~/lib/sync/breakRequest";
 import { CLIENT_PLAYBACK_ZONES, ZONE_TICK_MS, type SyncZone } from "~/lib/sync/zones";
 import type {
   ClockStatus,
@@ -329,6 +332,9 @@ export function usePlaybackSync(
   const [zone, setZone] = useState<SyncZone>("inSync");
   const [soundBlocked, setSoundBlocked] = useState(false);
   const [awayState, setAwayState] = useState<boolean>(() => (typeof document !== "undefined" ? isAway() : false));
+  const [roomPlaying, setRoomPlaying] = useState(false);
+  const [breakSteppedAway, setBreakSteppedAway] = useState(false);
+  const [missedBreakBannerMs, setMissedBreakBannerMs] = useState<number | null>(null);
   const [viewers, setViewers] = useState<RoomViewer[]>([]);
   const [syncPolicy, setSyncPolicy] = useState<SyncPolicy>(DEFAULT_SYNC_POLICY);
   const [syncPolicyChange, setSyncPolicyChange] = useState<SyncPolicyChange | null>(null);
@@ -341,6 +347,7 @@ export function usePlaybackSync(
   const [waitTimeoutMs, setWaitTimeoutMs] = useState(DEFAULT_WAIT_TIMEOUT_MS);
   const [waitTimeoutChange, setWaitTimeoutChange] = useState<WaitTimeoutChange | null>(null);
   const [hostGrace, setHostGrace] = useState<HostGrace>(IDLE_HOST_GRACE);
+  const [breakState, setBreakState] = useState<RoomBreakState>(IDLE_BREAK_STATE);
   const [playbackControl, setPlaybackControl] = useState<PlaybackControl>("everyone");
   const [playbackControlChange, setPlaybackControlChange] = useState<PlaybackControlChange | null>(null);
   const [playoutPriorityChange, setPlayoutPriorityChange] = useState<PlayoutPriorityChange | null>(null);
@@ -350,6 +357,7 @@ export function usePlaybackSync(
   const [notices, setNotices] = useState<FormattedRoomNotice[]>([]);
   const [rejoinSeq, setRejoinSeq] = useState(0);
   const hubRef = useRef<HubConnection | null>(null);
+  const breakSteppedAwayRef = useRef(false);
   const offsetRef = useRef(0);
   const anchorRef = useRef<Anchor | null>(null);
   const seqRef = useRef(0);
@@ -393,7 +401,7 @@ export function usePlaybackSync(
     let currentZone: SyncZone = "inSync";
     let reportedState: ViewerState | null = null;
     let wasAway = isAway();
-    const settledState = (): ViewerState => (isAway() ? "away" : currentZone);
+    const settledState = (): ViewerState => (isAway() || breakSteppedAwayRef.current ? "away" : currentZone);
 
     const pushNotice = (notice: FormattedRoomNotice) => {
       if (!stopped) {
@@ -511,6 +519,9 @@ export function usePlaybackSync(
       }
       seqRef.current = command.seq;
       anchorRef.current = command.anchor;
+      if (!stopped) {
+        setRoomPlaying(command.anchor.playing);
+      }
       if (command.issuedBy !== WAIT_FOR_ALL_ISSUER) {
         pushNotice(
           formatPlaybackCommandNotice({
@@ -577,10 +588,12 @@ export function usePlaybackSync(
       joined = true;
       if (!stopped) {
         setConnection({ kind: "joined", room });
+        setRoomPlaying(room.anchor.playing);
         setSyncPolicy(room.syncPolicy);
         setWait(room.wait);
         setWaitTimeoutMs(room.waitTimeoutMs);
         setHostGrace(room.hostGrace ?? IDLE_HOST_GRACE);
+        setBreakState(room.breakState ?? IDLE_BREAK_STATE);
         setPlaybackControl(room.playbackControl);
         setSourceSpec(room.sourceSpec);
         setSourceSeq(room.sourceSeq);
@@ -649,7 +662,7 @@ export function usePlaybackSync(
         mediaTimeMs: frame.mediaTimeMs,
         shownAtMs: frame.presentedAtMs,
         anchor,
-        measuring: joined && !mergingRef.current && !isAway(),
+        measuring: joined && !mergingRef.current && !isAway() && !breakSteppedAwayRef.current,
       });
       applyCorrection(video, correction);
     };
@@ -661,6 +674,7 @@ export function usePlaybackSync(
           return;
         }
         const away = isAway();
+        const effectiveAway = away || breakSteppedAwayRef.current;
         if (away !== wasAway) {
           wasAway = away;
           drift.restart(false);
@@ -670,9 +684,14 @@ export function usePlaybackSync(
         }
         const nowMs = commandClock.serverNowMs();
         const activePlayback = joined && !mergingRef.current && !busy && Boolean(video.currentSrc);
-        if (away && activePlayback && anchor.playing && !video.paused && video.readyState >= VIDEO_HAS_FUTURE_DATA) {
-          // Tab ẩn: trình duyệt ngừng rVFC nhưng âm thanh vẫn chạy; Worker giữ Drift Correction theo currentTime
-          // để khi quay lại âm thanh vẫn đúng vị trí (sync-policy.md mục 14).
+        if (
+          effectiveAway &&
+          activePlayback &&
+          anchor.playing &&
+          !video.paused &&
+          video.readyState >= VIDEO_HAS_FUTURE_DATA
+        ) {
+          // Tab ẩn hoặc Đi luôn: Worker giữ Drift Correction theo currentTime (sync-policy.md mục 14, 23).
           applyCorrection(
             video,
             drift.audioSample({
@@ -686,7 +705,7 @@ export function usePlaybackSync(
         currentZone = drift.tick({
           atMs: nowMs,
           anchor,
-          measuring: activePlayback && !away,
+          measuring: activePlayback && !effectiveAway,
           videoStopped: video.paused || video.readyState < VIDEO_HAS_FUTURE_DATA,
           positionMs: video.currentTime * 1000,
           buffered: video.readyState >= VIDEO_HAS_FUTURE_DATA && !video.seeking,
@@ -698,7 +717,7 @@ export function usePlaybackSync(
           currentZone === "lagging" &&
           syncPolicyRef.current !== "free" &&
           activePlayback &&
-          !away &&
+          !effectiveAway &&
           anchor.playing &&
           video.paused &&
           !video.ended
@@ -766,6 +785,7 @@ export function usePlaybackSync(
       sourceSpecRef.current = change.source;
       lastVariantKeyRef.current = null;
       if (!stopped) {
+        setRoomPlaying(change.anchor.playing);
         setSourceSpec(change.source);
         setSourceSeq(change.sourceSeq);
         setSourceChange(change);
@@ -819,13 +839,21 @@ export function usePlaybackSync(
         setHostGrace(nextGrace);
       }
     });
+    hub.on(roomHub.breakStateChanged, (nextBreak: RoomBreakState) => {
+      if (!stopped) {
+        setBreakState(nextBreak);
+      }
+    });
     hub.on(roomHub.kicked, (notice: KickNotice) => {
       kickedByHost = true;
       joined = false;
       reportedState = null;
+      breakSteppedAwayRef.current = false;
       if (!stopped) {
         setJoining(null);
         setHostGrace(IDLE_HOST_GRACE);
+        setBreakState(IDLE_BREAK_STATE);
+        setBreakSteppedAway(false);
         setConnection({ kind: "kicked", kickedBy: notice.kickedByDisplayName });
       }
       void hub.stop();
@@ -965,11 +993,39 @@ export function usePlaybackSync(
     (targetViewerId: string) => hubRef.current?.invoke(roomHub.kickViewer, targetViewerId) ?? Promise.resolve(),
     [],
   );
-  const requestBreak = useCallback(
-    (note?: string) => hubRef.current?.invoke(roomHub.requestBreak, note ?? null) ?? Promise.resolve(),
-    [],
-  );
+  const requestBreak = useCallback(async (note?: string) => {
+    breakSteppedAwayRef.current = false;
+    setBreakSteppedAway(false);
+    setMissedBreakBannerMs(null);
+    await hubRef.current?.invoke(roomHub.requestBreak, note ?? null);
+  }, []);
+  const acknowledgeBreak = useCallback(() => hubRef.current?.invoke(roomHub.acknowledgeBreak) ?? Promise.resolve(), []);
+  const stepAwayFromBreak = useCallback(async () => {
+    await hubRef.current?.invoke(roomHub.stepAwayFromBreak);
+    breakSteppedAwayRef.current = true;
+    setBreakSteppedAway(true);
+    setMissedBreakBannerMs(null);
+  }, []);
+  const returnFromBreak = useCallback(async (): Promise<ReturnFromBreakResult> => {
+    if (!hubRef.current) {
+      return { succeeded: false, mode: "none", message: "Chưa kết nối tới Room." };
+    }
+    const res = await hubRef.current.invoke<ReturnFromBreakResult>(roomHub.returnFromBreak);
+    if (res.succeeded && res.mode === "awayReturn") {
+      breakSteppedAwayRef.current = false;
+      setBreakSteppedAway(false);
+      setMissedBreakBannerMs(res.missedMs ?? 0);
+      requestMergeRef.current?.(false);
+    }
+    return res;
+  }, []);
+  const cancelBreak = useCallback(() => hubRef.current?.invoke(roomHub.cancelBreak) ?? Promise.resolve(), []);
+  const dismissMissedBreak = useCallback(() => setMissedBreakBannerMs(null), []);
   const rejoinRoom = useCallback(() => {
+    breakSteppedAwayRef.current = false;
+    setBreakSteppedAway(false);
+    setMissedBreakBannerMs(null);
+    setBreakState(IDLE_BREAK_STATE);
     setConnection({ kind: "connecting" });
     setHostGrace(IDLE_HOST_GRACE);
     setJoining({ phase: "connecting", hidden: true });
@@ -1068,6 +1124,9 @@ export function usePlaybackSync(
     lastCommand,
     zone,
     isAway: awayState,
+    roomPlaying,
+    breakSteppedAway: ready ? breakSteppedAway : false,
+    missedBreakBannerMs: ready ? missedBreakBannerMs : null,
     viewers,
     syncPolicy,
     syncPolicyChange,
@@ -1080,6 +1139,7 @@ export function usePlaybackSync(
     waitTimeoutMs,
     waitTimeoutChange,
     hostGrace: ready ? hostGrace : IDLE_HOST_GRACE,
+    breakState: ready ? breakState : IDLE_BREAK_STATE,
     playbackControl,
     playbackControlChange,
     playoutPriorityChange,
@@ -1099,6 +1159,11 @@ export function usePlaybackSync(
     claimHost,
     kickViewer,
     requestBreak,
+    acknowledgeBreak,
+    stepAwayFromBreak,
+    returnFromBreak,
+    cancelBreak,
+    dismissMissedBreak,
     rejoinRoom,
     reportServerDegrade,
     reportViewerCapabilities,
@@ -1142,6 +1207,11 @@ export function useWaitCountdown(wait: RoomWait, serverNowMs: () => number): num
 export function useHostGraceCountdown(hostGrace: HostGrace, serverNowMs: () => number): number {
   const sample = useCallback(() => hostGraceSecondsLeft(hostGrace, serverNowMs()), [hostGrace, serverNowMs]);
   return useCountdown(hostGrace.active, sample);
+}
+
+export function useBreakCountdown(breakState: RoomBreakState, serverNowMs: () => number): number {
+  const sample = useCallback(() => breakCountdownSecondsLeft(breakState, serverNowMs()), [breakState, serverNowMs]);
+  return useCountdown(breakState.active && breakState.phase === "resuming", sample);
 }
 
 // Thông báo hợp nhất trong app cho cả phòng (toast AntD, không dùng OS notification; user-journey.md mục 2).

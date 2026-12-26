@@ -30,6 +30,14 @@ public sealed class WaitForAllWorker(
                 await group.SendAsync(RoomHubEvents.HostGraceChanged, expired.EndedHostGrace, stoppingToken);
                 await group.SendAsync(RoomHubEvents.HostChanged, expired.Change, stoppingToken);
             }
+
+            foreach (var endedBreak in playback.ExpireBreakCountdowns())
+            {
+                await hub.Clients.Group(endedBreak.RoomId).SendAsync(
+                    RoomHubEvents.BreakStateChanged,
+                    endedBreak.BreakState,
+                    stoppingToken);
+            }
         }
     }
 }
