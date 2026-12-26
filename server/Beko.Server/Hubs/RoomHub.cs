@@ -494,7 +494,7 @@ public sealed class RoomHub(
         foreach (var expired in playback.ExpireHostGraces())
         {
             var group = Clients.Group(expired.RoomId);
-            await group.SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(expired.RoomId));
+            await BroadcastViewers(expired.RoomId);
             await group.SendAsync(RoomHubEvents.HostGraceChanged, expired.EndedHostGrace);
             await group.SendAsync(RoomHubEvents.HostChanged, expired.Change);
         }
@@ -506,7 +506,7 @@ public sealed class RoomHub(
             : Clients.Group(outcome.RoomId).SendAsync(RoomHubEvents.RoomNotice, outcome.Notice);
 
     private Task BroadcastViewers(string roomId) =>
-        Clients.Group(roomId).SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(roomId));
+        RoomBroadcast.SendViewersAsync(Clients, playback, roomId);
 
     private async Task BroadcastPlayback(PlaybackActionOutcome outcome)
     {
@@ -580,5 +580,24 @@ public static class RoomBroadcast
         }
 
         await group.SendAsync(RoomHubEvents.RoomNotice, outcome.Notice, ct);
+    }
+
+    // Lấy danh sách rồi mới gửi, nên hai lượt chồng nhau có thể gửi bản cũ sau bản mới. Gửi xong mà danh sách đã đổi thì gửi
+    // lại: bản cuối cùng mọi người nhận luôn là bản hiện tại.
+    public static async Task SendViewersAsync(
+        IHubClients<IClientProxy> clients,
+        RoomPlaybackService playback,
+        string roomId,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(clients);
+        ArgumentNullException.ThrowIfNull(playback);
+        IReadOnlyList<RoomViewer> sent;
+        do
+        {
+            sent = playback.Viewers(roomId);
+            await clients.Group(roomId).SendAsync(RoomHubEvents.RoomViewers, sent, ct);
+        }
+        while (!playback.Viewers(roomId).SequenceEqual(sent));
     }
 }

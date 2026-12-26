@@ -1,6 +1,8 @@
 using Beko.Server.Contracts;
 using Beko.Server.Domain;
+using Beko.Server.Hubs;
 using Beko.Server.Services;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -32,6 +34,53 @@ public sealed class RoomPlaybackServiceTests
         _hostToken = created.Payload.HostToken;
         _hostViewerId = created.Payload.Room.HostViewerId;
         _playback = new RoomPlaybackService(_rooms, _telemetry, _clock, NullLogger<RoomPlaybackService>.Instance);
+    }
+
+    // Hai lượt phát danh sách chồng nhau: Viewer đổi trạng thái sau khi lượt này đã lấy danh sách.
+    [Fact]
+    public async Task LastBroadcastViewersAreCurrentWhenTheyChangeDuringASend()
+    {
+        var host = _playback.Join("c1", _inviteCode, "An", _hostToken)!;
+        var clients = new RecordingClients(
+            () => _playback.ReportViewerEvent("c1", StateChanged(ViewerStates.InSync)));
+
+        await RoomBroadcast.SendViewersAsync(clients, _playback, host.RoomId, TestContext.Current.CancellationToken);
+
+        Assert.Equal(_playback.Viewers(host.RoomId), clients.Sent[^1]);
+    }
+
+    private sealed class RecordingClients(Action duringFirstSend) : IHubClients<IClientProxy>, IClientProxy
+    {
+        public List<IReadOnlyList<RoomViewer>> Sent { get; } = [];
+
+        public IClientProxy All => this;
+
+        public Task SendCoreAsync(string method, object?[] args, CancellationToken cancellationToken = default)
+        {
+            Sent.Add((IReadOnlyList<RoomViewer>)args[0]!);
+            if (Sent.Count == 1)
+            {
+                duringFirstSend();
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public IClientProxy AllExcept(IReadOnlyList<string> excludedConnectionIds) => this;
+
+        public IClientProxy Client(string connectionId) => this;
+
+        public IClientProxy Clients(IReadOnlyList<string> connectionIds) => this;
+
+        public IClientProxy Group(string groupName) => this;
+
+        public IClientProxy GroupExcept(string groupName, IReadOnlyList<string> excludedConnectionIds) => this;
+
+        public IClientProxy Groups(IReadOnlyList<string> groupNames) => this;
+
+        public IClientProxy User(string userId) => this;
+
+        public IClientProxy Users(IReadOnlyList<string> userIds) => this;
     }
 
     [Fact]
