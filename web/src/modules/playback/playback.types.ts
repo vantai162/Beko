@@ -1,4 +1,7 @@
 import type {
+  ClaimHostRequest,
+  ClaimHostResponse,
+  HostGrace,
   InviteChange,
   OpenPlaybackRequest,
   PlaybackCommandKind,
@@ -44,6 +47,7 @@ export type PlaybackConnection =
   | { kind: "idle" }
   | { kind: "connecting" }
   | { kind: "joined"; room: RoomSnapshot }
+  | { kind: "kicked"; kickedBy: string }
   | { kind: "error"; message: string };
 
 export type InviteLookupState =
@@ -96,6 +100,7 @@ export type PlaybackSync = {
   wait: RoomWait;
   waitTimeoutMs: number;
   waitTimeoutChange: WaitTimeoutChange | null;
+  hostGrace: HostGrace;
   playbackControl: PlaybackControl;
   playbackControlChange: PlaybackControlChange | null;
   playoutPriorityChange: PlayoutPriorityChange | null;
@@ -112,7 +117,10 @@ export type PlaybackSync = {
   changeQualityCeiling: (request: SetQualityCeilingRequest) => Promise<void>;
   changeSource: (request: SetSourceRequest) => Promise<void>;
   transferHost: (targetViewerId: string) => Promise<void>;
+  claimHost: (request: ClaimHostRequest) => Promise<ClaimHostResponse>;
+  kickViewer: (targetViewerId: string) => Promise<void>;
   requestBreak: (note?: string) => Promise<void>;
+  rejoinRoom: () => void;
   reportServerDegrade: (detail?: string) => Promise<void>;
   reportViewerCapabilities: (report: ViewerCapabilityReportRequest) => Promise<void>;
   openPlayback: (request: OpenPlaybackRequest) => Promise<PlaybackGrant>;

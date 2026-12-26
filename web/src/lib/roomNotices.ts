@@ -1,6 +1,7 @@
 import type {
   DeliveryMode,
   HostChange,
+  HostGrace,
   InviteChange,
   PlaybackCommandKind,
   PlaybackControl,
@@ -16,12 +17,31 @@ import type {
   WaitTimeoutChange,
 } from "./contracts";
 
+// Lựa chọn UX (user-journey.md, sync-policy.md mục 17): giữ quyền Host 60 s khi Host thoát trước khi tự chuyển.
+export const DEFAULT_HOST_GRACE_MS = 60_000;
+
 // Lựa chọn UX (user-journey.md mục 2): sự kiện nhỏ đứng ngắn (4s), sự kiện lớn ảnh hưởng cả phòng đứng lâu hơn (8s).
 export const SMALL_EVENT_NOTICE_DURATION_SEC = 4;
 export const MAJOR_EVENT_NOTICE_DURATION_SEC = 8;
 
 // Lựa chọn UX: giữ 20 thông báo gần nhất trong nhật ký sự kiện của Room để Viewer xem lại vừa vào thấy gì.
 export const MAX_ROOM_NOTICE_HISTORY = 20;
+
+export const IDLE_HOST_GRACE: HostGrace = {
+  active: false,
+  deadlineAtServerMs: null,
+  hostViewerId: null,
+  hostDisplayName: null,
+  endReason: null,
+};
+
+export function hostGraceSecondsLeft(grace: HostGrace, nowMs: number): number {
+  if (!grace.active || grace.deadlineAtServerMs === null) {
+    return 0;
+  }
+
+  return Math.max(0, Math.ceil((grace.deadlineAtServerMs - nowMs) / 1000));
+}
 
 export type RoomEventCategory =
   | "playbackCommand"
@@ -96,28 +116,51 @@ export function formatRoomNoticeEvent(notice: RoomNotice): FormattedRoomNotice {
   const durationSec = notice.isMajor ? MAJOR_EVENT_NOTICE_DURATION_SEC : SMALL_EVENT_NOTICE_DURATION_SEC;
 
   switch (notice.kind) {
-    case "viewerJoined":
+    case "viewerJoined": {
+      const text =
+        detail === "hostReturned"
+          ? `Host ${actor} đã quay lại trong thời gian chờ, giữ nguyên quyền Host`
+          : detail === "rejoined"
+            ? `${actor} đã vào lại Room`
+            : `${actor} đã vào Room`;
       return {
         id: `notice-${notice.kind}-${notice.atServerMs}-${actor}`,
         category: "membership",
         severity: "info",
-        text: detail === "rejoined" ? `${actor} đã vào lại Room` : `${actor} đã vào Room`,
+        text,
         actorName: actor,
         durationSec,
         isMajor: notice.isMajor,
         atServerMs: notice.atServerMs,
       };
+    }
     case "viewerLeft":
       return {
         id: `notice-${notice.kind}-${notice.atServerMs}-${actor}`,
         category: "membership",
-        severity: "info",
-        text: `${actor} đã rời Room`,
+        severity: detail === "hostGrace" ? "warning" : "info",
+        text:
+          detail === "hostGrace"
+            ? `Host ${actor} đã thoát — giữ quyền trong ${DEFAULT_HOST_GRACE_MS / 1000}s; phòng vẫn phát bình thường`
+            : `${actor} đã rời Room`,
         actorName: actor,
         durationSec,
         isMajor: notice.isMajor,
         atServerMs: notice.atServerMs,
       };
+    case "viewerKicked": {
+      const target = notice.targetName?.trim() || "một Viewer";
+      return {
+        id: `notice-${notice.kind}-${notice.atServerMs}-${actor}-${target}`,
+        category: "membership",
+        severity: "warning",
+        text: `${actor} đã mời ${target} ra khỏi Room (vào lại được bằng link nếu chưa đổi link)`,
+        actorName: actor,
+        durationSec,
+        isMajor: notice.isMajor,
+        atServerMs: notice.atServerMs,
+      };
+    }
     case "viewerSkipped":
       return {
         id: `notice-${notice.kind}-${notice.atServerMs}-${actor}`,
@@ -155,12 +198,23 @@ export function formatRoomNoticeEvent(notice: RoomNotice): FormattedRoomNotice {
 }
 
 export function formatHostChangeNotice(change: HostChange, atServerMs: number): FormattedRoomNotice {
+  let text: string;
+  let actorName = change.changedBy;
+  if (change.reason === "graceExpired") {
+    text = `Hết ${DEFAULT_HOST_GRACE_MS / 1000}s chờ Host (${change.changedBy}): quyền Host tự chuyển cho ${change.newHostDisplayName}`;
+  } else if (change.reason === "adminReclaim") {
+    actorName = change.newHostDisplayName;
+    text = `${change.newHostDisplayName} đã lấy lại quyền Host bằng admin password`;
+  } else {
+    text = `${change.changedBy} đã chuyển quyền Host cho ${change.newHostDisplayName}`;
+  }
+
   return {
-    id: `host-${change.newHostViewerId}-${atServerMs}`,
+    id: `host-${change.newHostViewerId}-${change.reason}-${atServerMs}`,
     category: "hostTransfer",
     severity: "info",
-    text: `${change.changedBy} đã chuyển quyền Host cho ${change.newHostDisplayName}`,
-    actorName: change.changedBy,
+    text,
+    actorName,
     durationSec: MAJOR_EVENT_NOTICE_DURATION_SEC,
     isMajor: true,
     atServerMs,

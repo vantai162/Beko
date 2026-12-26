@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFAULT_HOST_GRACE_MS,
   MAJOR_EVENT_NOTICE_DURATION_SEC,
   SMALL_EVENT_NOTICE_DURATION_SEC,
   formatHostChangeNotice,
@@ -18,6 +19,7 @@ import {
   formatWaitEndedByActorNotice,
   formatWaitFallbackNotice,
   formatWaitTimeoutNotice,
+  hostGraceSecondsLeft,
   type FormattedRoomNotice,
   type RoomEventCategory,
 } from "./roomNotices";
@@ -108,12 +110,20 @@ describe("roomNotices", () => {
         9000,
       ),
       formatInviteChangeNotice({ changedBy: "Minh" }, 10_000),
-      // 4. chuyển Host
+      // 4. chuyển Host (thủ công, hết grace, admin lấy lại)
       formatHostChangeNotice(
         { newHostViewerId: "v-2", newHostDisplayName: "Lan", changedBy: "Minh", reason: "manual" },
         11_000,
       ),
-      // 5. vào / ra
+      formatHostChangeNotice(
+        { newHostViewerId: "v-2", newHostDisplayName: "Lan", changedBy: "Minh", reason: "graceExpired" },
+        11_200,
+      ),
+      formatHostChangeNotice(
+        { newHostViewerId: "v-1", newHostDisplayName: "Minh", changedBy: "Minh", reason: "adminReclaim" },
+        11_400,
+      ),
+      // 5. vào / ra / Host thoát giữ grace / mời ra
       formatRoomNoticeEvent({
         kind: "viewerJoined",
         actorName: "Lan",
@@ -123,12 +133,36 @@ describe("roomNotices", () => {
         isMajor: false,
       }),
       formatRoomNoticeEvent({
+        kind: "viewerJoined",
+        actorName: "Minh",
+        targetName: null,
+        detail: "hostReturned",
+        atServerMs: 12_500,
+        isMajor: false,
+      }),
+      formatRoomNoticeEvent({
         kind: "viewerLeft",
         actorName: "Lan",
         targetName: null,
         detail: null,
         atServerMs: 13_000,
         isMajor: false,
+      }),
+      formatRoomNoticeEvent({
+        kind: "viewerLeft",
+        actorName: "Minh",
+        targetName: null,
+        detail: "hostGrace",
+        atServerMs: 13_300,
+        isMajor: true,
+      }),
+      formatRoomNoticeEvent({
+        kind: "viewerKicked",
+        actorName: "Minh",
+        targetName: "Chi",
+        detail: null,
+        atServerMs: 13_600,
+        isMajor: true,
       }),
       // 6. bị Skip (cả trực tiếp lẫn Wait for All rơi về Degrade then Skip)
       formatRoomNoticeEvent({
@@ -184,6 +218,24 @@ describe("roomNotices", () => {
 
     const seekNotice = events.find((e) => e.id.startsWith("cmd-3-"));
     expect(seekNotice?.text).toBe("Minh đã tua tới 1:02:10");
+
+    expect(
+      hostGraceSecondsLeft(
+        {
+          active: true,
+          deadlineAtServerMs: 100_000 + DEFAULT_HOST_GRACE_MS,
+          hostViewerId: "v-1",
+          hostDisplayName: "Minh",
+        },
+        130_000,
+      ),
+    ).toBe(30);
+    expect(
+      hostGraceSecondsLeft(
+        { active: false, deadlineAtServerMs: null, hostViewerId: null, hostDisplayName: null },
+        130_000,
+      ),
+    ).toBe(0);
   });
 
   it("never uses OS notifications anywhere in web/src", () => {

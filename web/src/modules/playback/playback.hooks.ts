@@ -7,10 +7,14 @@ import {
   api,
   roomHub,
   type Anchor,
+  type ClaimHostRequest,
+  type ClaimHostResponse,
   type ClockPong,
   type HostChange,
+  type HostGrace,
   type InstanceOverview,
   type InviteChange,
+  type KickNotice,
   type OpenPlaybackRequest,
   type PlaybackCommand,
   type PlaybackControl,
@@ -40,6 +44,7 @@ import {
   WAIT_FOR_ALL_ISSUER,
 } from "~/lib/contracts";
 import {
+  IDLE_HOST_GRACE,
   MAX_ROOM_NOTICE_HISTORY,
   formatHostChangeNotice,
   formatInviteChangeNotice,
@@ -53,9 +58,15 @@ import {
   formatWaitEndedByActorNotice,
   formatWaitFallbackNotice,
   formatWaitTimeoutNotice,
+  hostGraceSecondsLeft,
   type FormattedRoomNotice,
 } from "~/lib/roomNotices";
-import { loadRememberedAdminSession, loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
+import {
+  loadRememberedAdminSession,
+  loadSavedViewerIdentity,
+  saveRememberedAdminSession,
+  saveViewerIdentity,
+} from "~/lib/adminAuth";
 import { playOrMute, restoreSound } from "~/lib/playback/autoplay";
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
 import { createDirectPlayer, type MediaPlayer, type RoomTarget } from "~/lib/playback/mediaPlayer";
@@ -329,6 +340,7 @@ export function usePlaybackSync(
   const [wait, setWait] = useState<RoomWait>(IDLE_WAIT);
   const [waitTimeoutMs, setWaitTimeoutMs] = useState(DEFAULT_WAIT_TIMEOUT_MS);
   const [waitTimeoutChange, setWaitTimeoutChange] = useState<WaitTimeoutChange | null>(null);
+  const [hostGrace, setHostGrace] = useState<HostGrace>(IDLE_HOST_GRACE);
   const [playbackControl, setPlaybackControl] = useState<PlaybackControl>("everyone");
   const [playbackControlChange, setPlaybackControlChange] = useState<PlaybackControlChange | null>(null);
   const [playoutPriorityChange, setPlayoutPriorityChange] = useState<PlayoutPriorityChange | null>(null);
@@ -336,6 +348,7 @@ export function usePlaybackSync(
   const [qualityCeilingChange, setQualityCeilingChange] = useState<QualityCeilingChange | null>(null);
   const [latestNotice, setLatestNotice] = useState<FormattedRoomNotice | null>(null);
   const [notices, setNotices] = useState<FormattedRoomNotice[]>([]);
+  const [rejoinSeq, setRejoinSeq] = useState(0);
   const hubRef = useRef<HubConnection | null>(null);
   const offsetRef = useRef(0);
   const anchorRef = useRef<Anchor | null>(null);
@@ -358,6 +371,7 @@ export function usePlaybackSync(
     }
 
     let stopped = false;
+    let kickedByHost = false;
     const hub = new HubConnectionBuilder()
       .withUrl(roomHub.path)
       .withAutomaticReconnect({
@@ -566,6 +580,7 @@ export function usePlaybackSync(
         setSyncPolicy(room.syncPolicy);
         setWait(room.wait);
         setWaitTimeoutMs(room.waitTimeoutMs);
+        setHostGrace(room.hostGrace ?? IDLE_HOST_GRACE);
         setPlaybackControl(room.playbackControl);
         setSourceSpec(room.sourceSpec);
         setSourceSeq(room.sourceSeq);
@@ -799,6 +814,22 @@ export function usePlaybackSync(
       }
       pushNotice(formatHostChangeNotice(change, commandClock.serverNowMs()));
     });
+    hub.on(roomHub.hostGraceChanged, (nextGrace: HostGrace) => {
+      if (!stopped) {
+        setHostGrace(nextGrace);
+      }
+    });
+    hub.on(roomHub.kicked, (notice: KickNotice) => {
+      kickedByHost = true;
+      joined = false;
+      reportedState = null;
+      if (!stopped) {
+        setJoining(null);
+        setHostGrace(IDLE_HOST_GRACE);
+        setConnection({ kind: "kicked", kickedBy: notice.kickedByDisplayName });
+      }
+      void hub.stop();
+    });
     hub.on(roomHub.roomNotice, (notice: RoomNotice) => {
       pushNotice(formatRoomNoticeEvent(notice));
     });
@@ -823,7 +854,7 @@ export function usePlaybackSync(
     hub.onclose((error) => {
       joined = false;
       reportedState = null;
-      if (!stopped) {
+      if (!stopped && !kickedByHost) {
         setJoining(null);
         setConnection({
           kind: "error",
@@ -840,7 +871,7 @@ export function usePlaybackSync(
         void requestMerge(true);
         await pingLoop();
       } catch (error) {
-        if (!stopped) {
+        if (!stopped && !kickedByHost) {
           setJoining(null);
           setConnection({ kind: "error", message: error instanceof Error ? error.message : String(error) });
         }
@@ -859,7 +890,7 @@ export function usePlaybackSync(
       document.removeEventListener("visibilitychange", reportVisibility);
       void hub.stop();
     };
-  }, [inviteCode, displayName, enabled, playerRef, videoRef]);
+  }, [inviteCode, displayName, enabled, playerRef, videoRef, rejoinSeq]);
 
   useEffect(() => () => stopSamplerRef.current?.(), []);
 
@@ -920,10 +951,30 @@ export function usePlaybackSync(
     (targetViewerId: string) => hubRef.current?.invoke(roomHub.transferHost, targetViewerId) ?? Promise.resolve(),
     [],
   );
+  const claimHost = useCallback(async (request: ClaimHostRequest): Promise<ClaimHostResponse> => {
+    if (!hubRef.current) {
+      return { succeeded: false, code: "not_connected", message: "Chưa kết nối tới Room." };
+    }
+    const response = await hubRef.current.invoke<ClaimHostResponse>(roomHub.claimHost, request);
+    if (response.adminSession) {
+      saveRememberedAdminSession(response.adminSession);
+    }
+    return response;
+  }, []);
+  const kickViewer = useCallback(
+    (targetViewerId: string) => hubRef.current?.invoke(roomHub.kickViewer, targetViewerId) ?? Promise.resolve(),
+    [],
+  );
   const requestBreak = useCallback(
     (note?: string) => hubRef.current?.invoke(roomHub.requestBreak, note ?? null) ?? Promise.resolve(),
     [],
   );
+  const rejoinRoom = useCallback(() => {
+    setConnection({ kind: "connecting" });
+    setHostGrace(IDLE_HOST_GRACE);
+    setJoining({ phase: "connecting", hidden: true });
+    setRejoinSeq((n) => n + 1);
+  }, []);
   const reportServerDegrade = useCallback(
     (detail?: string) => hubRef.current?.invoke(roomHub.reportServerDegrade, detail ?? null) ?? Promise.resolve(),
     [],
@@ -1028,6 +1079,7 @@ export function usePlaybackSync(
     wait,
     waitTimeoutMs,
     waitTimeoutChange,
+    hostGrace: ready ? hostGrace : IDLE_HOST_GRACE,
     playbackControl,
     playbackControlChange,
     playoutPriorityChange,
@@ -1044,7 +1096,10 @@ export function usePlaybackSync(
     changeQualityCeiling,
     changeSource,
     transferHost,
+    claimHost,
+    kickViewer,
     requestBreak,
+    rejoinRoom,
     reportServerDegrade,
     reportViewerCapabilities,
     openPlayback,
@@ -1065,18 +1120,28 @@ export function usePlaybackSync(
 // Đếm ngược của màn chờ: vài lần mỗi giây là đủ cho số giây (AGENTS.md, State và hiệu năng).
 const WAIT_COUNTDOWN_REFRESH_MS = 250;
 
-export function useWaitCountdown(wait: RoomWait, serverNowMs: () => number): number {
-  const [secondsLeft, setSecondsLeft] = useState(() => waitSecondsLeft(wait, serverNowMs()));
+function useCountdown(active: boolean, sample: () => number): number {
+  const [secondsLeft, setSecondsLeft] = useState(sample);
   useEffect(() => {
-    const refresh = () => setSecondsLeft(waitSecondsLeft(wait, serverNowMs()));
+    const refresh = () => setSecondsLeft(sample());
     refresh();
-    if (!wait.active) {
+    if (!active) {
       return undefined;
     }
     const timer = setInterval(refresh, WAIT_COUNTDOWN_REFRESH_MS);
     return () => clearInterval(timer);
-  }, [wait, serverNowMs]);
+  }, [active, sample]);
   return secondsLeft;
+}
+
+export function useWaitCountdown(wait: RoomWait, serverNowMs: () => number): number {
+  const sample = useCallback(() => waitSecondsLeft(wait, serverNowMs()), [wait, serverNowMs]);
+  return useCountdown(wait.active, sample);
+}
+
+export function useHostGraceCountdown(hostGrace: HostGrace, serverNowMs: () => number): number {
+  const sample = useCallback(() => hostGraceSecondsLeft(hostGrace, serverNowMs()), [hostGrace, serverNowMs]);
+  return useCountdown(hostGrace.active, sample);
 }
 
 // Thông báo hợp nhất trong app cho cả phòng (toast AntD, không dùng OS notification; user-journey.md mục 2).

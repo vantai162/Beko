@@ -1,3 +1,4 @@
+using Beko.Server.Contracts;
 using Beko.Server.Hubs;
 using Microsoft.AspNetCore.SignalR;
 
@@ -20,6 +21,14 @@ public sealed class WaitForAllWorker(
             foreach (var update in playback.ExpireWaits())
             {
                 await RoomBroadcast.SendAsync(hub.Clients, update);
+            }
+
+            foreach (var expired in playback.ExpireHostGraces())
+            {
+                var group = hub.Clients.Group(expired.RoomId);
+                await group.SendAsync(RoomHubEvents.RoomViewers, playback.Viewers(expired.RoomId), stoppingToken);
+                await group.SendAsync(RoomHubEvents.HostGraceChanged, expired.EndedHostGrace, stoppingToken);
+                await group.SendAsync(RoomHubEvents.HostChanged, expired.Change, stoppingToken);
             }
         }
     }

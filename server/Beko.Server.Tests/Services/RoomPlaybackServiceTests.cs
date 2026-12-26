@@ -678,4 +678,143 @@ public sealed class RoomPlaybackServiceTests
         _clock.Advance(TimeSpan.FromMilliseconds(RoomPlaybackService.TicketGraceAfterLeaveMs + 1));
         Assert.Null(_playback.FindTicket(ticket)?.File);
     }
+
+    [Fact]
+    public void HostExitKeepsRoomPlayingUnderWaitForAllAndHostReturningWithinGraceKeepsRole()
+    {
+        var host = _playback.Join("c1", _inviteCode, "Host", _hostToken)!;
+        _playback.Join("c2", _inviteCode, "Lan", null);
+        _playback.Play("c1");
+        _playback.ReportViewerEvent("c1", StateChanged(ViewerStates.InSync));
+        _playback.ReportViewerEvent("c2", StateChanged(ViewerStates.InSync));
+
+        var left = _playback.Leave("c1")!;
+        Assert.Null(left.Update);
+        Assert.NotNull(left.HostGrace);
+        Assert.True(left.HostGrace!.Active);
+        Assert.Equal(StartMs + HostGraceRules.DefaultGraceMs, left.HostGrace.DeadlineAtServerMs);
+
+        // Chưa hết grace: không tự chuyển quyền Host; phòng vẫn đang chạy (không tạo đợt chờ Wait for All).
+        _clock.Advance(TimeSpan.FromMilliseconds(HostGraceRules.DefaultGraceMs - 1));
+        Assert.Empty(_playback.ExpireHostGraces());
+
+        var returned = _playback.Join("c3", _inviteCode, "Host", host.ViewerToken)!;
+        Assert.True(returned.IsHost);
+        Assert.NotNull(returned.HostGrace);
+        Assert.False(returned.HostGrace!.Active);
+        Assert.Equal(HostGraceEndReasons.Returned, returned.HostGrace.EndReason);
+
+        // Đã quay lại trước hạn -> vượt quá hạn cũ cũng không mất quyền Host.
+        _clock.Advance(TimeSpan.FromSeconds(10));
+        Assert.Empty(_playback.ExpireHostGraces());
+        Assert.True(_playback.Viewers(host.RoomId).Single(v => v.ViewerId == host.ViewerId).IsHost);
+    }
+
+    [Fact]
+    public void ExpiredHostGraceTransfersRoleToOldestOnlineViewerInRoom()
+    {
+        var host = _playback.Join("h1", _inviteCode, "Host", _hostToken)!;
+        // An vào đầu tiên nhưng mất kết nối trước khi grace hết hạn -> bỏ qua; Lan vào cùng ms với Chi nhưng trước Chi theo JoinSeq.
+        _playback.Join("c-an", _inviteCode, "An", null);
+        _playback.Leave("c-an");
+        var lan = _playback.Join("c-lan", _inviteCode, "Lan", null)!;
+        var chi = _playback.Join("c-chi", _inviteCode, "Chi", null)!;
+
+        _playback.Play("h1");
+        _playback.Leave("h1");
+
+        _clock.Advance(TimeSpan.FromMilliseconds(HostGraceRules.DefaultGraceMs - 1));
+        Assert.Empty(_playback.ExpireHostGraces());
+
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        var expired = Assert.Single(_playback.ExpireHostGraces());
+        Assert.Equal(host.RoomId, expired.RoomId);
+        Assert.Equal(lan.ViewerId, expired.Change.NewHostViewerId);
+        Assert.Equal("Lan", expired.Change.NewHostDisplayName);
+        Assert.Equal("graceExpired", expired.Change.Reason);
+        Assert.Equal(HostGraceEndReasons.Expired, expired.EndedHostGrace.EndReason);
+
+        var viewers = _playback.Viewers(host.RoomId);
+        Assert.True(viewers.Single(v => v.ViewerId == lan.ViewerId).IsHost);
+        Assert.False(viewers.Single(v => v.ViewerId == chi.ViewerId).IsHost);
+
+        // Host cũ quay lại sau khi hết grace chỉ là Viewer thường.
+        var oldHostReturned = _playback.Join("h2", _inviteCode, "Host", host.ViewerToken)!;
+        Assert.False(oldHostReturned.IsHost);
+    }
+
+    [Fact]
+    public void AdminPasswordAndSessionTokenAlwaysReclaimHostWithRateLimiting()
+    {
+        var host = _playback.Join("h1", _inviteCode, "Host", _hostToken)!;
+        var lan = _playback.Join("g1", _inviteCode, "Lan", null)!;
+        var chi = _playback.Join("g2", _inviteCode, "Chi", null)!;
+
+        // Chi đoán sai quá giới hạn -> bị khoá tạm.
+        for (var i = 0; i < InstanceDefaults.AdminMaxFailedAttempts; i++)
+        {
+            var wrong = _playback.ClaimHost("g2", "caller-chi", new ClaimHostRequest("wrong"));
+            Assert.False(wrong.Response.Succeeded);
+        }
+
+        var lockedOut = _playback.ClaimHost("g2", "caller-chi", new ClaimHostRequest("test-admin-secret"));
+        Assert.False(lockedOut.Response.Succeeded);
+        Assert.Equal("admin_rate_limited", lockedOut.Response.Code);
+
+        // Lan có admin password đúng và lưu phiên admin -> lấy lại quyền Host ngay.
+        var claimed = _playback.ClaimHost("g1", "caller-lan", new ClaimHostRequest("test-admin-secret", null, RememberAdmin: true));
+        Assert.True(claimed.Response.Succeeded);
+        Assert.NotNull(claimed.Response.AdminSession);
+        Assert.Equal(lan.ViewerId, claimed.Change!.NewHostViewerId);
+        Assert.Equal("adminReclaim", claimed.Change.Reason);
+        Assert.Equal(SyncPolicyResult.Changed, _playback.SetSyncPolicy("g1", SyncPolicies.DegradeThenSkip).Result);
+        Assert.Equal(SyncPolicyResult.NotHost, _playback.SetSyncPolicy("h1", SyncPolicies.WaitForAll).Result);
+
+        // Chủ phòng (Host cũ) dùng admin session token đã lưu lấy lại quyền Host mà không cần gõ lại password.
+        var reclaimedByToken = _playback.ClaimHost(
+            "h1",
+            "caller-host",
+            new ClaimHostRequest(null, claimed.Response.AdminSession!.Token, RememberAdmin: false));
+        Assert.True(reclaimedByToken.Response.Succeeded);
+        Assert.Equal(host.ViewerId, reclaimedByToken.Change!.NewHostViewerId);
+        Assert.False(_playback.Viewers(host.RoomId).Single(v => v.ViewerId == chi.ViewerId).IsHost);
+    }
+
+    [Fact]
+    public void HostCanKickViewerWhoCanRejoinWithSameLinkUnlessInviteRotatesNoBanList()
+    {
+        var host = _playback.Join("h1", _inviteCode, "Host", _hostToken)!;
+        var lan = _playback.Join("g1", _inviteCode, "Lan", null)!;
+        var chi = _playback.Join("g2", _inviteCode, "Chi", null)!;
+        _playback.Play("h1");
+        var file = new PlaybackFile("/media/a.mp4", "video/mp4", 10, 1);
+        var ticket = _playback.IssueTicket("g1", 1, file)!;
+        _playback.ReportViewerEvent("g1", StateChanged(ViewerStates.Lagging));
+
+        Assert.Equal(KickViewerResult.NotHost, _playback.KickViewer("g2", lan.ViewerId).Result);
+        Assert.Equal(KickViewerResult.CannotKickSelf, _playback.KickViewer("h1", host.ViewerId).Result);
+
+        var kicked = _playback.KickViewer("h1", lan.ViewerId);
+        Assert.Equal(KickViewerResult.Kicked, kicked.Result);
+        Assert.Equal(["g1"], kicked.KickedConnectionIds);
+        // Đang Wait for All cho Lan thì rút ra để Room phát tiếp, vé phát bị thu hồi và kết nối cũ mất quyền.
+        Assert.Equal(PlaybackCommandKind.Play, kicked.WaitUpdate!.Command!.Kind);
+        Assert.Null(_playback.FindTicket(ticket));
+        Assert.False(_playback.Play("g1").Allowed);
+        Assert.DoesNotContain(_playback.Viewers(host.RoomId), v => v.ViewerId == lan.ViewerId);
+
+        // Không có danh sách cấm: Lan vẫn vào lại bằng chính link mời cũ.
+        var rejoinedByLink = _playback.Join("g3", _inviteCode, "Lan", lan.ViewerToken)!;
+        Assert.Equal("Lan", rejoinedByLink.DisplayName);
+        Assert.False(rejoinedByLink.IsHost);
+
+        // Host mời ra lần nữa và đổi link mời -> link cũ hết hiệu lực, link mới vẫn vào được bình thường.
+        _playback.KickViewer("h1", rejoinedByLink.ViewerId);
+        var rotated = _playback.RotateInvite("h1");
+        Assert.Null(_playback.Join("g4", _inviteCode, "Lan", lan.ViewerToken));
+        Assert.Contains(_playback.Viewers(host.RoomId), v => v.ViewerId == chi.ViewerId && v.Online);
+
+        var joinedNewLink = _playback.Join("g5", rotated.InviteCode!, "Lan", lan.ViewerToken);
+        Assert.NotNull(joinedNewLink);
+    }
 }

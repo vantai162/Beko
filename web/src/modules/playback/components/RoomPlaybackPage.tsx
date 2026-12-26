@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Flex, Form, Input, Layout, Tag, Typography } from "antd";
+import { Alert, Button, Card, Flex, Form, Input, Layout, Space, Tag, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
@@ -9,7 +9,9 @@ import { playbackRequestFor, type PlayedTrack } from "~/lib/playback/playbackReq
 import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
 import { DELIVERY_MODE_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
+import { ClaimHostModal } from "~/modules/playback/components/ClaimHostModal";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
+import { HostGraceBanner } from "~/modules/playback/components/HostGraceBanner";
 import { InviteLinkCard } from "~/modules/playback/components/InviteLinkCard";
 import { JoiningNotice } from "~/modules/playback/components/JoiningNotice";
 import { MediaFileVideo } from "~/modules/playback/components/MediaFileVideo";
@@ -23,6 +25,7 @@ import { ViewerCapabilityCard } from "~/modules/playback/components/ViewerCapabi
 import { WaitBanner } from "~/modules/playback/components/WaitBanner";
 import {
   useDeviceBaselineProbe,
+  useHostGraceCountdown,
   useMediaFilePlayback,
   usePlaybackSync,
   useRoomForecastContext,
@@ -44,6 +47,7 @@ export function RoomPlaybackPage() {
     savedIdentity.viewerToken && savedIdentity.displayName ? savedIdentity.displayName : null,
   );
   const [draftName, setDraftName] = useState(() => savedIdentity.displayName ?? "");
+  const [claimHostOpen, setClaimHostOpen] = useState(false);
 
   const inviteLookup = useRoomInviteLookup(joinInviteCode);
   const baselineProbe = useDeviceBaselineProbe();
@@ -203,6 +207,7 @@ export function RoomPlaybackPage() {
 
   useRoomNoticeToast(sync.latestNotice, sync.wait, selfViewerId);
   const secondsLeft = useWaitCountdown(sync.wait, sync.serverNowMs);
+  const graceSecondsLeft = useHostGraceCountdown(sync.hostGrace, sync.serverNowMs);
 
   const handleConfirmName = () => {
     const trimmed = draftName.trim();
@@ -305,6 +310,30 @@ export function RoomPlaybackPage() {
     );
   }
 
+  if (sync.connection.kind === "kicked") {
+    return (
+      <Layout.Content style={{ padding: 24, maxWidth: 640, margin: "0 auto", width: "100%" }}>
+        <Flex vertical gap="middle">
+          <Alert
+            type="warning"
+            showIcon
+            data-testid="kicked-alert"
+            title={`Bạn đã được Host (${sync.connection.kickedBy}) mời ra khỏi Room`}
+            description="Beko không có danh sách cấm: bạn vẫn có thể vào lại bằng link này trừ khi Host đã đổi link mời."
+          />
+          <Space wrap>
+            <Button type="primary" onClick={sync.rejoinRoom} data-testid="rejoin-after-kick-btn">
+              Vào lại Room
+            </Button>
+            <Link to="/">
+              <Button>Về trang chủ</Button>
+            </Link>
+          </Space>
+        </Flex>
+      </Layout.Content>
+    );
+  }
+
   const joinedRoom = sync.connection.kind === "joined" ? sync.connection.room : null;
   const joined = joinedRoom !== null;
   const roomTitle = joinedRoom ? joinedRoom.name : inviteLookup.room.name;
@@ -353,6 +382,8 @@ export function RoomPlaybackPage() {
         )}
 
         {sync.joining && playback.grant?.status !== "unavailable" && <JoiningNotice phase={sync.joining.phase} />}
+
+        <HostGraceBanner hostGrace={sync.hostGrace} secondsLeft={graceSecondsLeft} />
 
         <WaitBanner
           wait={sync.wait}
@@ -466,8 +497,15 @@ export function RoomPlaybackPage() {
           viewers={sync.viewers}
           selfViewerId={selfViewerId}
           selfIsHost={isHost}
+          joined={joined}
+          adminPasswordConfigured={forecastCtx.overview?.adminPasswordConfigured ?? true}
           onTransferHost={sync.transferHost}
+          onKickViewer={sync.kickViewer}
+          onOpenClaimHost={() => setClaimHostOpen(true)}
         />
+        {claimHostOpen && (
+          <ClaimHostModal open={claimHostOpen} onCancel={() => setClaimHostOpen(false)} onClaimHost={sync.claimHost} />
+        )}
         <RoomSettingsCard
           syncPolicy={sync.syncPolicy}
           waitTimeoutMs={sync.waitTimeoutMs}

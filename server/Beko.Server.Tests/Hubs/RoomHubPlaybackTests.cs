@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Beko.Server.Tests.Hubs;
 
@@ -723,6 +725,143 @@ public sealed class RoomHubPlaybackTests(BekoAppFactory factory)
         {
             Assert.Contains(notices, n => n.Kind == RoomNoticeKinds.ViewerJoined && n.ActorName == "Lan");
         }
+    }
+
+    [Fact]
+    public async Task HostGraceAutoTransferAdminReclaimAndKickWorkEndToEndOverSignalR()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var fakeClock = new FakeTimeProvider(DateTimeOffset.FromUnixTimeMilliseconds(1_765_000_000_000));
+        await using var app = factory.WithWebHostBuilder(host =>
+        {
+            host.ConfigureAppConfiguration((_, cfg) =>
+                cfg.AddInMemoryCollection(new Dictionary<string, string?> { ["BEKO_ADMIN_PASSWORD"] = "test-admin-secret" }));
+            host.ConfigureServices(services => services.AddSingleton<TimeProvider>(fakeClock));
+        });
+        using var http = app.CreateClient();
+        var created = await http.PostAsJsonAsync(
+            "/api/rooms",
+            new CreateRoomRequest("test-admin-secret", "Phim", "Minh", null, false, null, null, null),
+            ct);
+        var room = (await created.Content.ReadFromJsonAsync<CreateRoomResponse>(ct))!;
+
+        await using var host = Connect(app);
+        await using var lan = Connect(app);
+        await using var chi = Connect(app);
+
+        var graceStarted = new TaskCompletionSource<HostGrace>();
+        var graceReturned = new TaskCompletionSource<HostGrace>();
+        var graceExpiredTransfer = new TaskCompletionSource<HostChange>();
+        var adminReclaimed = new TaskCompletionSource<HostChange>();
+        var chiKicked = new TaskCompletionSource<KickNotice>();
+        var lanSawKickNotice = new TaskCompletionSource<RoomNotice>();
+        var pausedOnHostLeave = false;
+
+        lan.On<PlaybackCommand>(RoomHubEvents.PlaybackCommand, c =>
+        {
+            if (c.Kind == PlaybackCommandKind.Pause && c.IssuedBy == PlaybackIssuers.WaitForAll)
+            {
+                pausedOnHostLeave = true;
+            }
+        });
+        lan.On<HostGrace>(RoomHubEvents.HostGraceChanged, g =>
+        {
+            if (g.Active)
+            {
+                graceStarted.TrySetResult(g);
+            }
+            else if (g.EndReason == HostGraceEndReasons.Returned)
+            {
+                graceReturned.TrySetResult(g);
+            }
+        });
+        lan.On<HostChange>(RoomHubEvents.HostChanged, c =>
+        {
+            if (c.Reason == "graceExpired")
+            {
+                graceExpiredTransfer.TrySetResult(c);
+            }
+            else if (c.Reason == "adminReclaim")
+            {
+                adminReclaimed.TrySetResult(c);
+            }
+        });
+        lan.On<RoomNotice>(RoomHubEvents.RoomNotice, n =>
+        {
+            if (n.Kind == RoomNoticeKinds.ViewerKicked)
+            {
+                lanSawKickNotice.TrySetResult(n);
+            }
+        });
+        chi.On<KickNotice>(RoomHubEvents.Kicked, k => chiKicked.TrySetResult(k));
+
+        await host.StartAsync(ct);
+        await lan.StartAsync(ct);
+        await chi.StartAsync(ct);
+
+        var minhSnap = await host.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", room.HostToken, ct);
+        var lanSnap = await lan.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Lan", null, ct);
+        var chiSnap = await chi.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Chi", null, ct);
+        await lan.InvokeAsync("ReportViewerEvent", new ViewerEventReport(ViewerEventKinds.StateChanged, 0, ViewerStates.InSync, null, null), ct);
+        await host.InvokeAsync("Play", ct);
+
+        // 1. Host thoát: phòng vẫn phát (không Wait pause) và bắt đầu grace.
+        await host.DisposeAsync();
+        var grace = await graceStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.True(grace.Active);
+        Assert.Equal("Minh", grace.HostDisplayName);
+        Assert.False(pausedOnHostLeave);
+
+        // 2. Host quay lại trong grace -> giữ quyền Host.
+        fakeClock.Advance(TimeSpan.FromSeconds(30));
+        await using var hostReturned = Connect(app);
+        await hostReturned.StartAsync(ct);
+        var returnedSnap = await hostReturned.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", minhSnap.ViewerToken, ct);
+        Assert.True(returnedSnap.IsHost);
+        var returnedGrace = await graceReturned.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.False(returnedGrace.Active);
+
+        // 3. Host thoát hẳn và hết grace -> WaitForAllWorker tự chuyển quyền cho Lan (ở trong Room lâu nhất).
+        await hostReturned.DisposeAsync();
+        fakeClock.Advance(TimeSpan.FromMilliseconds(HostGraceRules.DefaultGraceMs + 200));
+        var autoChange = await graceExpiredTransfer.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(lanSnap.ViewerId, autoChange.NewHostViewerId);
+        Assert.Equal("Lan", autoChange.NewHostDisplayName);
+
+        // 4. Người có admin password lấy lại quyền Host.
+        await using var adminRejoin = Connect(app);
+        await adminRejoin.StartAsync(ct);
+        var rejoinedAsGuest = await adminRejoin.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Minh", minhSnap.ViewerToken, ct);
+        Assert.False(rejoinedAsGuest.IsHost);
+        var claimResult = await adminRejoin.InvokeAsync<ClaimHostResponse>(
+            "ClaimHost",
+            new ClaimHostRequest("test-admin-secret", null, RememberAdmin: false),
+            ct);
+        Assert.True(claimResult.Succeeded);
+        var reclaimEvt = await adminReclaimed.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(rejoinedAsGuest.ViewerId, reclaimEvt.NewHostViewerId);
+
+        // 5. Host mời Chi ra; Chi vẫn vào lại được bằng link cũ trừ khi Host đổi link.
+        await adminRejoin.InvokeAsync("KickViewer", chiSnap.ViewerId, ct);
+        var kickEvt = await chiKicked.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Minh", kickEvt.KickedByDisplayName);
+        var notice = await lanSawKickNotice.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("Chi", notice.TargetName);
+        var deniedPlay = await Assert.ThrowsAsync<HubException>(() => chi.InvokeAsync("Play", ct));
+        Assert.Contains("not_allowed", deniedPlay.Message, StringComparison.Ordinal);
+
+        await using var chiRejoin = Connect(app);
+        await chiRejoin.StartAsync(ct);
+        var chiBack = await chiRejoin.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Chi", chiSnap.ViewerToken, ct);
+        Assert.False(chiBack.IsHost);
+
+        await adminRejoin.InvokeAsync("KickViewer", chiBack.ViewerId, ct);
+        await adminRejoin.InvokeAsync<string>("RotateInvite", ct);
+        await using var chiOldLink = Connect(app);
+        await chiOldLink.StartAsync(ct);
+        var refused = await Assert.ThrowsAsync<HubException>(() =>
+            chiOldLink.InvokeAsync<RoomSnapshot>("JoinRoom", room.Room.InviteCode, "Chi", chiSnap.ViewerToken, ct));
+        Assert.Contains("room_not_found", refused.Message, StringComparison.Ordinal);
     }
 
     private static HubConnection Connect(WebApplicationFactory<Program> app) =>

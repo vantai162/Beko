@@ -23,6 +23,9 @@ public static class TelemetryKinds
     public const string PlayoutPriority = "playoutPriority";
     public const string QualityCeiling = "qualityCeiling";
     public const string HostChanged = "hostChanged";
+    public const string HostGraceStarted = "hostGraceStarted";
+    public const string HostGraceCancelled = "hostGraceCancelled";
+    public const string ViewerKicked = "viewerKicked";
     public const string BreakRequested = "breakRequested";
     public const string ViewerSkipped = "viewerSkipped";
     public const string ServerDegraded = "serverDegraded";

@@ -122,7 +122,8 @@ public sealed record RoomSnapshot(
     RoomSourceSpec SourceSpec,
     int SourceSeq,
     IReadOnlyList<ViewerCapabilitySnapshot> ViewerCapabilities,
-    RoomQualityCeiling Ceiling);
+    RoomQualityCeiling Ceiling,
+    HostGrace? HostGrace = null);
 
 // Sync Policy của Room (CONTEXT.md, sync-policy.md mục 2). Free không chống spoil: chỉ để đo đối chứng.
 public static class SyncPolicies
@@ -171,6 +172,10 @@ public static class RoomHubEvents
 
     public const string HostChanged = "HostChanged";
 
+    public const string HostGraceChanged = "HostGraceChanged";
+
+    public const string Kicked = "Kicked";
+
     public const string RoomNotice = "RoomNotice";
 }
 
@@ -180,10 +185,44 @@ public sealed record HostChange(
     string ChangedBy,
     string Reason);
 
+public static class HostGraceEndReasons
+{
+    public const string Returned = "returned";
+    public const string Expired = "expired";
+    public const string Transferred = "transferred";
+    public const string Claimed = "claimed";
+}
+
+// Thời gian ân hạn khi Host thoát trước khi quyền Host tự chuyển cho Viewer ở trong Room lâu nhất (sync-policy.md mục 17).
+public sealed record HostGrace(
+    bool Active,
+    long? DeadlineAtServerMs,
+    string? HostViewerId,
+    string? HostDisplayName,
+    string? EndReason = null);
+
+public sealed record KickNotice(string RoomId, string KickedByDisplayName);
+
+public sealed record ClaimHostRequest(
+    string? AdminPassword,
+    string? AdminToken = null,
+    bool RememberAdmin = false);
+
+public sealed record ClaimHostResponse(
+    bool Succeeded,
+    string Code,
+    string Message,
+    int? RemainingAttempts = null,
+    long? LockedUntilMs = null,
+    long? RetryAfterMs = null,
+    AdminSessionTicket? AdminSession = null,
+    HostChange? HostChange = null);
+
 public static class RoomNoticeKinds
 {
     public const string ViewerJoined = "viewerJoined";
     public const string ViewerLeft = "viewerLeft";
+    public const string ViewerKicked = "viewerKicked";
     public const string ViewerSkipped = "viewerSkipped";
     public const string ServerDegraded = "serverDegraded";
     public const string BreakRequested = "breakRequested";
