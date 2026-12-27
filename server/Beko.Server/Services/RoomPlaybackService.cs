@@ -359,17 +359,11 @@ public sealed partial class RoomPlaybackService(
             MarkTicketLocked(_viewers[connectionId], leftAtMs: null);
             state.States[member.ViewerId] = ViewerStates.Joining;
 
-            // Grace hết lúc phòng trống: người vào lại đầu tiên nhận quyền ngay trong snapshot. Còn ai khác online thì để
-            // WaitForAllWorker chuyển quyền, vì phải báo cho cả phòng.
-            if (!_viewers.Any(kv => kv.Key != connectionId && kv.Value.RoomId == room.RoomId) &&
-                ExpireHostGraceLocked(room.RoomId, state, nowMs) is not null)
-            {
-                member = state.Members[tokenHash];
-            }
-
-            // Server vừa restart nên không có đợt grace nào, mà Host cũ có thể không quay lại (sync-policy.md mục 17).
+            // Grace đã hết lúc phòng trống, hoặc server vừa restart: người vào trước mở một đợt grace mới để Host cũ còn cơ
+            // hội giữ quyền mà phòng vẫn không kẹt không có Host (sync-policy.md mục 17).
+            var aloneInRoom = !_viewers.Any(kv => kv.Key != connectionId && kv.Value.RoomId == room.RoomId);
             if (!member.IsHost &&
-                state.HostGraceDeadlineMs is null &&
+                (state.HostGraceDeadlineMs is null || (aloneInRoom && state.HostGraceDeadlineMs <= nowMs)) &&
                 state.Members.Values.FirstOrDefault(m => m.IsHost) is { } absentHost &&
                 !_viewers.Values.Any(v => v.RoomId == room.RoomId && v.ViewerId == absentHost.ViewerId))
             {
@@ -1224,6 +1218,7 @@ public sealed partial class RoomPlaybackService(
             return null;
         }
 
+        room.HostGraceDeadlineMs = null;
         var currentHostEntry = room.Members.FirstOrDefault(kv => kv.Value.IsHost);
         var onlineIds = _viewers.Values
             .Where(v => string.Equals(v.RoomId, roomId, StringComparison.Ordinal))
@@ -1238,11 +1233,15 @@ public sealed partial class RoomPlaybackService(
 
         if (nextHostEntry.Key is null)
         {
-            // Phòng trống: giữ hạn đã qua, để người vào lại đầu tiên nhận quyền Host thay vì phòng không còn Host.
+            telemetry.Record(
+                roomId,
+                currentHostEntry.Key is not null ? currentHostEntry.Value.ViewerId : null,
+                nowMs,
+                TelemetryKinds.HostGraceCancelled,
+                new { endReason = HostGraceEndReasons.Expired, transferred = false });
             return null;
         }
 
-        room.HostGraceDeadlineMs = null;
         var previousHostName = currentHostEntry.Key is not null ? currentHostEntry.Value.DisplayName : "Host";
         var change = PromoteHostLocked(
             roomId,
