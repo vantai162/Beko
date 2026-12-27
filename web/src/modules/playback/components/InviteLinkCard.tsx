@@ -2,6 +2,7 @@ import { App, Button, Card, Flex, Space, Typography } from "antd";
 import { useState } from "react";
 
 import { buildInviteUrl, isThisMachineOnlyUrl } from "~/lib/adminAuth";
+import { copyText } from "~/lib/copyText";
 import { LocalInviteWarning } from "~/shared/components/LocalInviteWarning";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
@@ -29,7 +30,7 @@ export function InviteLinkCard({
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(inviteUrl);
+      await copyText(inviteUrl);
       void message.success("Đã copy link mời Room.");
     } catch {
       void message.error("Không copy được vào clipboard; hãy copy trực tiếp link bên dưới.");

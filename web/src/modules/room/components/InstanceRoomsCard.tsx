@@ -2,6 +2,7 @@ import { Alert, App, Button, Card, Descriptions, Flex, Space, Tag, Typography } 
 import { Link } from "react-router";
 
 import { buildInviteUrl, isThisMachineOnlyUrl } from "~/lib/adminAuth";
+import { copyText } from "~/lib/copyText";
 import type { RoomLobbyState } from "~/modules/room/room.types";
 import { UploadBudgetCard } from "~/modules/room/components/UploadBudgetCard";
 import { LocalInviteWarning } from "~/shared/components/LocalInviteWarning";
@@ -50,7 +51,7 @@ export function InstanceRoomsCard({
 
   const handleCopyInviteUrl = async (inviteCode: string) => {
     try {
-      await navigator.clipboard.writeText(buildInviteUrl(inviteCode, overview.publicUrl));
+      await copyText(buildInviteUrl(inviteCode, overview.publicUrl));
       void message.success("Đã copy link mời Room.");
     } catch {
       void message.error("Không copy được link mời.");

@@ -1992,6 +1992,49 @@ export function useFullscreen(): { fullscreen: boolean; toggleFullscreen: () => 
   return { fullscreen, toggleFullscreen };
 }
 
+// Lựa chọn UX: đủ lâu để tìm nút, đủ ngắn để không che phim.
+const CONTROLS_IDLE_MS = 3_000;
+
+// Ẩn thanh điều khiển khi chuột và bàn phím đứng yên; con trỏ còn nằm trên thanh (đang định bấm) thì giữ.
+export function useIdleHidden(active: boolean, controlsRef: RefObject<HTMLElement | null>): boolean {
+  const [idle, setIdle] = useState(false);
+  useEffect(() => {
+    if (!active) {
+      return undefined;
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    let pointer = "";
+    const arm = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => (controlsRef.current?.matches(":hover") ? arm() : setIdle(true)), CONTROLS_IDLE_MS);
+    };
+    const wake = () => {
+      setIdle(false);
+      arm();
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      // Chrome tự bắn pointermove khi trang vẽ lại dưới con trỏ đang đứng yên.
+      const position = `${event.screenX},${event.screenY}`;
+      if (position !== pointer) {
+        pointer = position;
+        wake();
+      }
+    };
+    arm();
+    document.addEventListener("pointermove", onPointerMove);
+    document.addEventListener("pointerdown", wake);
+    document.addEventListener("keydown", wake);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("pointerdown", wake);
+      document.removeEventListener("keydown", wake);
+      setIdle(false);
+    };
+  }, [active, controlsRef]);
+  return active && idle;
+}
+
 // Thông báo hợp nhất trong app cho cả phòng (toast AntD, không dùng OS notification; user-journey.md mục 2).
 export function useRoomNoticeToast(
   latestNotice: FormattedRoomNotice | null,
