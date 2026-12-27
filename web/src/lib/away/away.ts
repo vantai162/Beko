@@ -44,6 +44,14 @@ export const CLIENT_PLAYBACK_LOCKED_LOWEST_REASON = "chỉ có bản gốc; trì
 
 export const SERVER_STREAM_SINGLE_VARIANT_LOCKED_REASON = "chỉ có một Variant; không có mức thấp hơn để hạ";
 
+export const NO_AUDIO_TRACK_LOCKED_REASON = "file này không có track âm thanh";
+
+export const EXTERNAL_URL_LOCKED_LOWEST_REASON =
+  "External URL do bên thứ ba phát; Beko không đổi được chất lượng bên thứ ba";
+
+export const EXTERNAL_URL_LOCKED_AUDIO_ONLY_REASON =
+  "External URL do bên thứ ba phát; Beko không tách riêng luồng âm thanh";
+
 export type VisibilitySignal = {
   visibilityState: DocumentVisibilityState;
   inPictureInPicture: boolean;
@@ -102,6 +110,9 @@ export type AwayStateEvent =
       variants: readonly PlaybackVariant[];
       selectedVariant: PlaybackVariant;
       deliveryMode: DeliveryMode;
+      hasAudio?: boolean;
+      lowestLockedReasonOverride?: string | null;
+      audioOnlyLockedReasonOverride?: string | null;
     }
   | {
       type: "tick";
@@ -110,6 +121,9 @@ export type AwayStateEvent =
       variants: readonly PlaybackVariant[];
       selectedVariant: PlaybackVariant;
       deliveryMode: DeliveryMode;
+      hasAudio?: boolean;
+      lowestLockedReasonOverride?: string | null;
+      audioOnlyLockedReasonOverride?: string | null;
     }
   | {
       type: "frameRendered";
@@ -127,10 +141,13 @@ export type AwayStateEvent =
       variants: readonly PlaybackVariant[];
       selectedVariant: PlaybackVariant;
       deliveryMode: DeliveryMode;
+      hasAudio?: boolean;
+      lowestLockedReasonOverride?: string | null;
+      audioOnlyLockedReasonOverride?: string | null;
     };
 
 export type ViewerAwayCoordination = {
-  syncStatus: Exclude<ViewerSyncStatus, "lagging" | "joining"> | "returning";
+  syncStatus: Exclude<ViewerSyncStatus, "lagging" | "joining">;
   isAway: boolean;
   // Phòng không bao giờ chờ Viewer Away (sync-policy.md §12).
   shouldRoomWaitForViewer: boolean;
@@ -203,27 +220,33 @@ export function resolveAwayOptionAvailability(params: {
   deliveryMode: DeliveryMode;
   variants: readonly PlaybackVariant[];
   currentVariant?: PlaybackVariant;
+  hasAudio?: boolean;
+  lowestLockedReasonOverride?: string | null;
+  audioOnlyLockedReasonOverride?: string | null;
 }): AwayOptionAvailability[] {
   const lowest = findLowestAvailableVariant(params.variants, params.currentVariant);
   const lowestLabel = lowest ? `Mức thấp nhất hiện có (${lowest.label})` : "Mức thấp nhất hiện có";
   const lowestLockedReason =
-    lowest !== null
+    params.lowestLockedReasonOverride ??
+    (lowest !== null
       ? null
       : params.deliveryMode === "clientPlayback"
         ? CLIENT_PLAYBACK_LOCKED_LOWEST_REASON
-        : SERVER_STREAM_SINGLE_VARIANT_LOCKED_REASON;
+        : SERVER_STREAM_SINGLE_VARIANT_LOCKED_REASON);
+  const audioOnlyLockedReason =
+    params.audioOnlyLockedReasonOverride ?? (params.hasAudio === false ? NO_AUDIO_TRACK_LOCKED_REASON : null);
 
   return [
     {
       mode: "audioOnly",
       label: "Chỉ âm thanh",
-      enabled: true,
-      lockedReason: null,
+      enabled: audioOnlyLockedReason === null,
+      lockedReason: audioOnlyLockedReason,
     },
     {
       mode: "lowestVariant",
       label: lowestLabel,
-      enabled: lowest !== null,
+      enabled: lowest !== null && params.lowestLockedReasonOverride == null,
       lockedReason: lowestLockedReason,
     },
     {
@@ -240,6 +263,9 @@ export function resolveEffectiveAwayPlan(params: {
   preferences: AwayPreferences;
   variants: readonly PlaybackVariant[];
   selectedVariant: PlaybackVariant;
+  hasAudio?: boolean;
+  lowestLockedReasonOverride?: string | null;
+  audioOnlyLockedReasonOverride?: string | null;
   avgKeyframeDistanceMs?: number | null;
 }): EffectiveAwayPlan {
   if (!params.preferences.featureEnabled || params.preferences.mode === "keepOriginal") {
@@ -254,6 +280,18 @@ export function resolveEffectiveAwayPlan(params: {
   }
 
   if (params.preferences.mode === "audioOnly") {
+    const audioLock =
+      params.audioOnlyLockedReasonOverride ?? (params.hasAudio === false ? NO_AUDIO_TRACK_LOCKED_REASON : null);
+    if (audioLock !== null) {
+      return {
+        effectiveMode: "keepOriginal",
+        lowerVariant: null,
+        audioPreserved: true,
+        transcodeForced: false,
+        pictureReducedWhileAway: false,
+        browserNote: audioLock,
+      };
+    }
     return {
       effectiveMode: "audioOnly",
       lowerVariant: null,
@@ -264,6 +302,17 @@ export function resolveEffectiveAwayPlan(params: {
         params.deliveryMode === "clientPlayback"
           ? "Client Playback giữ âm thanh, tắt hiển thị hình và để trình duyệt tự tiết kiệm decode."
           : "Server Stream tạm dừng luồng hình video RTP và giữ nguyên âm thanh.",
+    };
+  }
+
+  if (params.lowestLockedReasonOverride != null) {
+    return {
+      effectiveMode: "keepOriginal",
+      lowerVariant: null,
+      audioPreserved: true,
+      transcodeForced: false,
+      pictureReducedWhileAway: false,
+      browserNote: params.lowestLockedReasonOverride,
     };
   }
 
@@ -291,9 +340,8 @@ export function resolveEffectiveAwayPlan(params: {
     lowerVariant: null,
     audioPreserved: true,
     transcodeForced: false,
-    // Trên Client Playback khi không có mức thấp sẵn, Chromium vẫn ngưng render compositor (rVFC=0)
-    // và tắt video track sau 10 s nếu GOP < 5.5 s, không tốn thêm transcode.
-    pictureReducedWhileAway: params.deliveryMode === "clientPlayback",
+    // Beko không hạ chất lượng hay ép transcode khi chỉ có bản gốc, nên không báo nhầm "đã giảm chất lượng" lúc quay về.
+    pictureReducedWhileAway: false,
     browserNote:
       params.deliveryMode === "clientPlayback"
         ? gopTooLongForChromium
@@ -322,33 +370,10 @@ function enterAwayOrReturn(
   nowMs: number,
   hiddenNow: boolean,
   preferences: AwayPreferences,
-  variants: readonly PlaybackVariant[],
   selectedVariant: PlaybackVariant,
   deliveryMode: DeliveryMode,
 ): AwayMachineState {
-  if (!preferences.featureEnabled) {
-    if (state.phase === "away" || state.phase === "returning") {
-      return {
-        ...state,
-        phase: "watching",
-        pendingSinceMs: null,
-        awaySinceMs: null,
-        returningSinceMs: null,
-        activeAwayMode: null,
-        activeVariantId: selectedVariant.id,
-        targetVariantId: selectedVariant.id,
-        targetWidth: selectedVariant.width,
-        targetHeight: selectedVariant.height,
-        recoveryStageNote: null,
-      };
-    }
-    return {
-      ...state,
-      phase: "watching",
-      pendingSinceMs: null,
-    };
-  }
-
+  // Tắt giảm hình khi Away KHÔNG tắt trạng thái Away: tab ẩn vẫn là Away để Wait for All không chờ (sync-policy.md §12).
   if (hiddenNow) {
     if (state.phase === "away") {
       return state;
@@ -375,15 +400,10 @@ function enterAwayOrReturn(
   }
 
   if (state.phase === "away") {
-    const plan = resolveEffectiveAwayPlan({
-      deliveryMode,
-      preferences,
-      variants,
-      selectedVariant,
-    });
-    const hadVisualReduction =
-      state.activeAwayMode === "audioOnly" || state.activeAwayMode === "lowestVariant" || plan.pictureReducedWhileAway;
-    if (!hadVisualReduction) {
+    const hadVisualReduction = state.activeAwayMode === "audioOnly" || state.activeAwayMode === "lowestVariant";
+    // Client Playback vẫn dừng render khi tab ẩn nên luôn mở cửa sổ ổn định ngắn tránh gắn nhầm Lagging Viewer.
+    const needsReturnSettle = hadVisualReduction || deliveryMode === "clientPlayback";
+    if (!needsReturnSettle) {
       return {
         ...state,
         phase: "watching",
@@ -394,6 +414,7 @@ function enterAwayOrReturn(
         targetVariantId: selectedVariant.id,
         targetWidth: selectedVariant.width,
         targetHeight: selectedVariant.height,
+        showReturnReminder: false,
         recoveryStageNote: null,
       };
     }
@@ -407,7 +428,7 @@ function enterAwayOrReturn(
       targetVariantId: selectedVariant.id,
       targetWidth: selectedVariant.width,
       targetHeight: selectedVariant.height,
-      showReturnReminder: !preferences.dontRemindOnReturn,
+      showReturnReminder: hadVisualReduction && !preferences.dontRemindOnReturn,
       recoveryStageNote: resolveRecoveryStageNote(deliveryMode, state.activeAwayMode),
     };
   }
@@ -459,7 +480,6 @@ export function transitionAwayState(state: AwayMachineState, event: AwayStateEve
       event.nowMs,
       hiddenNow,
       event.preferences,
-      event.variants,
       event.selectedVariant,
       event.deliveryMode,
     );
@@ -480,22 +500,14 @@ export function transitionAwayState(state: AwayMachineState, event: AwayStateEve
       showReturnReminder: event.preferences.dontRemindOnReturn ? false : state.showReturnReminder,
     };
     if (hiddenNow && updated.phase === "away") {
-      if (!event.preferences.featureEnabled) {
-        return enterAwayOrReturn(
-          updated,
-          event.nowMs,
-          hiddenNow,
-          event.preferences,
-          event.variants,
-          event.selectedVariant,
-          event.deliveryMode,
-        );
-      }
       const plan = resolveEffectiveAwayPlan({
         deliveryMode: event.deliveryMode,
         preferences: event.preferences,
         variants: event.variants,
         selectedVariant: event.selectedVariant,
+        hasAudio: event.hasAudio,
+        lowestLockedReasonOverride: event.lowestLockedReasonOverride,
+        audioOnlyLockedReasonOverride: event.audioOnlyLockedReasonOverride,
       });
       return {
         ...updated,
@@ -513,7 +525,6 @@ export function transitionAwayState(state: AwayMachineState, event: AwayStateEve
       event.nowMs,
       hiddenNow,
       event.preferences,
-      event.variants,
       event.selectedVariant,
       event.deliveryMode,
     );
@@ -525,14 +536,14 @@ export function transitionAwayState(state: AwayMachineState, event: AwayStateEve
     state.pendingSinceMs !== null &&
     event.nowMs - state.pendingSinceMs >= AWAY_DEBOUNCE_MS
   ) {
-    if (!event.preferences.featureEnabled) {
-      return { ...state, phase: "watching", pendingSinceMs: null };
-    }
     const plan = resolveEffectiveAwayPlan({
       deliveryMode: event.deliveryMode,
       preferences: event.preferences,
       variants: event.variants,
       selectedVariant: event.selectedVariant,
+      hasAudio: event.hasAudio,
+      lowestLockedReasonOverride: event.lowestLockedReasonOverride,
+      audioOnlyLockedReasonOverride: event.audioOnlyLockedReasonOverride,
     });
     return {
       ...state,
@@ -575,7 +586,7 @@ export function deriveViewerAwayCoordination(
   const isAway = state.phase === "away";
   const isReturning = state.phase === "returning";
   return {
-    syncStatus: isAway ? "away" : isReturning ? "returning" : "inSync",
+    syncStatus: isAway ? "away" : isReturning ? "correcting" : "inSync",
     isAway,
     shouldRoomWaitForViewer: !isAway,
     isExemptFromLagging: isAway || isReturning,

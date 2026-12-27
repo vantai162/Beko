@@ -2,11 +2,15 @@ import { Alert, Button, Card, Flex, Form, Input, Layout, Space, Tag, Typography 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
-import { loadAwayPreferences } from "~/lib/away/awaySettings";
+import {
+  EXTERNAL_URL_LOCKED_AUDIO_ONLY_REASON,
+  EXTERNAL_URL_LOCKED_LOWEST_REASON,
+  type PlaybackVariant,
+} from "~/lib/away/away";
 import { isPlayedTrack, tracksFromMediaAnalysis } from "~/lib/playback/analysisTracks";
 import { isSameStep } from "~/lib/playback/degradeSteps";
 import type { MediaPlayer } from "~/lib/playback/mediaPlayer";
-import { playbackRequestFor, type PlayedTrack } from "~/lib/playback/playbackRequest";
+import { playbackRequestFor, type PlaybackChoice, type PlayedTrack } from "~/lib/playback/playbackRequest";
 import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
 import { DELIVERY_MODE_LABELS, SOURCE_LABELS, isLiveSourceKind } from "~/lib/source/sourceRules";
 import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
@@ -47,9 +51,13 @@ import {
 } from "~/modules/playback/playback.hooks";
 import type { DegradeHandle, ExternalPlayoutHandle } from "~/modules/playback/playback.types";
 import { formatQualityCeilingSummary, jumpToLiveAccess } from "~/lib/roomSettings";
-import { useViewerCapabilities } from "~/modules/player/player.hooks";
+import { AwayReturnBreadcrumb } from "~/modules/player/components/AwayReturnBreadcrumb";
+import { AwaySettingsCard } from "~/modules/player/components/AwaySettingsCard";
+import { useRoomAwayController, useViewerCapabilities } from "~/modules/player/player.hooks";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
+
+const AUTO_PLAYBACK_CHOICE: PlaybackChoice = { kind: "auto" };
 
 export function RoomPlaybackPage() {
   const { inviteCode: routeInviteCode = "" } = useParams();
@@ -61,6 +69,10 @@ export function RoomPlaybackPage() {
   );
   const [draftName, setDraftName] = useState(() => savedIdentity.displayName ?? "");
   const [claimHostOpen, setClaimHostOpen] = useState(false);
+  const [userChoiceState, setUserChoiceState] = useState<{ sourceSeq: number | null; choice: PlaybackChoice }>({
+    sourceSeq: null,
+    choice: AUTO_PLAYBACK_CHOICE,
+  });
 
   const inviteLookup = useRoomInviteLookup(joinInviteCode);
   const baselineProbe = useDeviceBaselineProbe();
@@ -69,6 +81,8 @@ export function RoomPlaybackPage() {
   const degradeRef = useRef<DegradeHandle>(null);
   const externalPlayoutRef = useRef<ExternalPlayoutHandle>(null);
   const sourceCardRef = useRef<HTMLDivElement>(null);
+  const awaySettingsRef = useRef<HTMLDivElement>(null);
+  const awaySavedChoiceRef = useRef<{ sourceSeq: number; choice: PlaybackChoice } | null>(null);
   const [videoMeta, setVideoMeta] = useState<{ sourceKey: string; width: number; height: number } | null>(null);
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
   const sync = usePlaybackSync(
@@ -167,6 +181,125 @@ export function RoomPlaybackPage() {
     [granted, lagDetail, lagFromLabel, playback.choice],
   );
   const hasAudio = (sync.sourceSpec.media?.audio.length ?? 0) > 0;
+  const isExternalUrl = sync.sourceSpec.source === "externalUrl";
+  const sourceVideo = sync.sourceSpec.media?.video ?? null;
+  const sourceFpsRaw = sync.sourceSpec.media?.fps?.trueFps || sync.sourceSpec.media?.fps?.claimedFps || 0;
+  const baseFps = sourceFpsRaw > 0 ? Math.round(sourceFpsRaw * 1000) / 1000 : 24;
+  const baseHeight = sourceVideo?.height ?? activeVideoDims?.height ?? 720;
+  const baseWidth = sourceVideo?.width ?? activeVideoDims?.width ?? Math.round((baseHeight * 16) / 9);
+  const originalVariant = useMemo<PlaybackVariant>(
+    () => ({
+      id: "original",
+      label: sourceVideo ? `${sourceVideo.height}p · ${baseFps} fps · Original` : "Original",
+      width: baseWidth,
+      height: baseHeight,
+      fps: baseFps,
+      isOriginal: true,
+    }),
+    [baseFps, baseHeight, baseWidth, sourceVideo],
+  );
+  // Client Playback không ép transcode khi Away: chỉ xét Variant thấp đã đang chạy trên server.
+  const eligibleAwayOptions = useMemo(
+    () =>
+      !isMediaFile || !granted
+        ? []
+        : granted.options.filter((o) =>
+            sync.sourceSpec.deliveryMode === "serverStream" ? o.available : o.available && o.running,
+          ),
+    [granted, isMediaFile, sync.sourceSpec.deliveryMode],
+  );
+  const awayVariants = useMemo<PlaybackVariant[]>(() => {
+    const ratio = baseHeight > 0 && baseWidth > 0 ? baseWidth / baseHeight : 16 / 9;
+    const extras = eligibleAwayOptions.map((o) => ({
+      id: `v:${o.height}:${o.maxFps}`,
+      label: o.label,
+      width: Math.round(o.height * ratio),
+      height: o.height,
+      fps: o.maxFps > 0 ? o.maxFps : baseFps,
+      isOriginal: false,
+    }));
+    return [originalVariant, ...extras];
+  }, [baseFps, baseHeight, baseWidth, eligibleAwayOptions, originalVariant]);
+  const userChoice: PlaybackChoice =
+    userChoiceState.sourceSeq === sync.sourceSeq ? userChoiceState.choice : AUTO_PLAYBACK_CHOICE;
+  const handleUserChoose = (next: PlaybackChoice) => {
+    awaySavedChoiceRef.current = null;
+    setUserChoiceState({ sourceSeq: sync.sourceSeq, choice: next });
+    playback.choose(next);
+  };
+  const awaySelectedVariant = useMemo(() => {
+    if (userChoice.kind === "variant") {
+      const match = awayVariants.find((v) => v.id === `v:${userChoice.height}:${userChoice.maxFps}`);
+      if (match) {
+        return match;
+      }
+    }
+    return originalVariant;
+  }, [awayVariants, originalVariant, userChoice]);
+  const awayHasAudio = isMediaFile ? hasAudio : false;
+  const awayAudioLockReason = isExternalUrl ? EXTERNAL_URL_LOCKED_AUDIO_ONLY_REASON : null;
+  const awayLowestLockReason = isExternalUrl ? EXTERNAL_URL_LOCKED_LOWEST_REASON : null;
+  const away = useRoomAwayController({
+    videoRef,
+    settingsSectionRef: awaySettingsRef,
+    deliveryMode: sync.sourceSpec.deliveryMode,
+    variants: awayVariants,
+    selectedVariant: awaySelectedVariant,
+    hasAudio: awayHasAudio,
+    audioOnlyLockedReasonOverride: awayAudioLockReason,
+    lowestLockedReasonOverride: awayLowestLockReason,
+  });
+  const playbackChoose = playback.choose;
+  const playbackChoice = playback.choice;
+  useEffect(() => {
+    if (!isMediaFile || !granted) {
+      awaySavedChoiceRef.current = null;
+      return;
+    }
+    if (awaySavedChoiceRef.current && awaySavedChoiceRef.current.sourceSeq !== sync.sourceSeq) {
+      awaySavedChoiceRef.current = null;
+    }
+    if (away.machine.phase === "away" && away.machine.activeAwayMode === "audioOnly" && awayHasAudio) {
+      if (!awaySavedChoiceRef.current) {
+        awaySavedChoiceRef.current = { sourceSeq: sync.sourceSeq, choice: userChoice };
+      }
+      if (playbackChoice.kind !== "audioOnly") {
+        playbackChoose({ kind: "audioOnly" });
+      }
+      return;
+    }
+    if (
+      away.machine.phase === "away" &&
+      away.machine.activeAwayMode === "lowestVariant" &&
+      away.machine.activeVariantId?.startsWith("v:")
+    ) {
+      const [, hRaw, fRaw] = away.machine.activeVariantId.split(":");
+      const targetStep = { height: Number(hRaw), maxFps: Number(fRaw) };
+      if (!awaySavedChoiceRef.current) {
+        awaySavedChoiceRef.current = { sourceSeq: sync.sourceSeq, choice: userChoice };
+      }
+      if (!isSameStep(playbackChoice.kind === "variant" ? playbackChoice : null, targetStep)) {
+        playbackChoose({ kind: "variant", ...targetStep });
+      }
+      return;
+    }
+    if (awaySavedChoiceRef.current && awaySavedChoiceRef.current.sourceSeq === sync.sourceSeq) {
+      const saved = awaySavedChoiceRef.current.choice;
+      awaySavedChoiceRef.current = null;
+      playbackChoose(saved);
+    }
+  }, [
+    away.machine.activeAwayMode,
+    away.machine.activeVariantId,
+    away.machine.phase,
+    awayHasAudio,
+    granted,
+    isMediaFile,
+    playbackChoice,
+    playbackChoose,
+    sync.sourceSeq,
+    userChoice,
+  ]);
   // Lý do cố định cho mỗi loại, để số Mbit/s thay đổi không thành một thông báo mới.
   const shortage = granted?.code ?? granted?.status;
   const overloadDetail =
@@ -236,18 +369,19 @@ export function RoomPlaybackPage() {
     if (sync.connection.kind !== "joined" || trackCapabilities.pending) {
       return;
     }
-    const awayPrefs = loadAwayPreferences();
     const report = buildViewerQualityReport({
       sourceSpec: sync.sourceSpec,
       playing,
       videoDims: activeVideoDims,
       trackDecisions: playedTracks,
       isAway: sync.isAway || sync.breakSteppedAway,
-      awayFeatureEnabled: awayPrefs.featureEnabled,
-      awayMode: awayPrefs.mode,
+      awayFeatureEnabled: away.preferences.featureEnabled,
+      awayMode: away.plan.effectiveMode,
     });
     sync.reportVariant(report.variantId, report.reason, report.degradedFrom, report.detail);
   }, [
+    away.plan.effectiveMode,
+    away.preferences.featureEnabled,
     playing,
     activeVideoDims,
     sync,
@@ -466,6 +600,17 @@ export function RoomPlaybackPage() {
 
         {sync.joining && (playback.grant === null || mediaUrl !== null) && <JoiningNotice phase={sync.joining.phase} />}
 
+        <AwayReturnBreadcrumb
+          visible={away.coordination.showReturnBreadcrumb}
+          onDisableFeature={() => away.setFeatureEnabled(false)}
+          onOpenSettings={away.openSettingsFromBreadcrumb}
+          onDontRemind={() => away.setDontRemindOnReturn(true)}
+        />
+
+        {away.coordination.recoveryStageNote && (
+          <Alert type="info" showIcon data-testid="away-recovery-stage" title={away.coordination.recoveryStageNote} />
+        )}
+
         <HostGraceBanner hostGrace={sync.hostGrace} secondsLeft={graceSecondsLeft} />
 
         <BreakRequestBanner
@@ -566,7 +711,7 @@ export function RoomPlaybackPage() {
                     choice={playback.choice}
                     previewing={playback.player !== null}
                     hasAudio={hasAudio}
-                    onChoose={playback.choose}
+                    onChoose={handleUserChoose}
                   />
                 )}
                 {playback.slow && (
@@ -580,7 +725,7 @@ export function RoomPlaybackPage() {
                 )}
                 <LagNotice
                   allowDegrade={playback.allowDegrade}
-                  choose={playback.choose}
+                  choose={handleUserChoose}
                   degraded={playback.degraded}
                   dismissSkipped={playback.dismissSkipped}
                   restoreChosen={playback.restoreChosen}
@@ -621,7 +766,7 @@ export function RoomPlaybackPage() {
                     options={granted?.options ?? []}
                     choice={playback.choice}
                     hasAudio={hasAudio}
-                    onChoose={playback.choose}
+                    onChoose={handleUserChoose}
                     onRefresh={playback.refresh}
                   />
                 )}
@@ -762,6 +907,17 @@ export function RoomPlaybackPage() {
           onChangePlayoutPriority={sync.changePlayoutPriority}
           onChangeQualityCeiling={sync.changeQualityCeiling}
         />
+        <div ref={awaySettingsRef}>
+          <AwaySettingsCard
+            contextLabel={`${SOURCE_LABELS[sync.sourceSpec.source]} · ${DELIVERY_MODE_LABELS[sync.sourceSpec.deliveryMode]}`}
+            preferences={away.preferences}
+            options={away.options}
+            plan={away.plan}
+            onSelectMode={away.selectAwayMode}
+            onToggleFeature={away.setFeatureEnabled}
+            onToggleDontRemind={away.setDontRemindOnReturn}
+          />
+        </div>
         <ClockStatusCard clock={sync.clock} lastCommand={sync.lastCommand} />
       </Flex>
     </Layout.Content>

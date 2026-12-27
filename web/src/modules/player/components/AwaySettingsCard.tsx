@@ -1,4 +1,4 @@
-import { Card, Flex, Radio, Select, Space, Switch, Typography, theme } from "antd";
+import { Card, Flex, Radio, Space, Switch, Typography, theme } from "antd";
 
 import {
   AWAY_DEBOUNCE_MS,
@@ -10,28 +10,23 @@ import {
   type AwayPreferences,
   type EffectiveAwayPlan,
 } from "~/lib/away/away";
-import type { DeliveryScenarioPreset, DeliveryScenarioPresetId } from "~/modules/player/player.types";
 import { tabularNums } from "~/shared/theme/tokens";
 
 type AwaySettingsCardProps = {
-  presets: readonly DeliveryScenarioPreset[];
-  activePreset: DeliveryScenarioPreset;
+  contextLabel: string;
   preferences: AwayPreferences;
   options: readonly AwayOptionAvailability[];
   plan: EffectiveAwayPlan;
-  onSelectPreset: (id: DeliveryScenarioPresetId) => void;
   onSelectMode: (mode: AwayModeSetting) => void;
   onToggleFeature: (enabled: boolean) => void;
   onToggleDontRemind: (dontRemind: boolean) => void;
 };
 
 export function AwaySettingsCard({
-  presets,
-  activePreset,
+  contextLabel,
   preferences,
   options,
   plan,
-  onSelectPreset,
   onSelectMode,
   onToggleFeature,
   onToggleDontRemind,
@@ -39,24 +34,18 @@ export function AwaySettingsCard({
   const { token } = theme.useToken();
 
   return (
-    <Card size="small" title="Viewer Settings · Khi ẩn tab (Away)">
+    <Card size="small" title="Viewer Settings · Khi ẩn tab (Away)" data-testid="away-settings-card">
       <Flex vertical gap="middle">
-        <Flex vertical gap={4}>
-          <Typography.Text strong>Delivery Mode &amp; tập Variant của Room</Typography.Text>
-          <Select
-            data-testid="delivery-preset-select"
-            value={activePreset.id}
-            onChange={(value) => onSelectPreset(value)}
-            options={presets.map((p) => ({ value: p.id, label: p.label }))}
-          />
-          <Typography.Text type="secondary">{activePreset.description}</Typography.Text>
-        </Flex>
+        <Typography.Text type="secondary" data-testid="away-settings-context">
+          Áp dụng cho {contextLabel}. Thay đổi chỉ ảnh hưởng máy bạn, không ép các Viewer khác.
+        </Typography.Text>
 
-        <Flex justify="space-between" align="center">
+        <Flex justify="space-between" align="center" gap="small">
           <Space vertical size={0}>
-            <Typography.Text strong>Tự tiết kiệm hình khi tab ẩn</Typography.Text>
+            <Typography.Text strong>Tự giảm chất lượng hình khi tab ẩn</Typography.Text>
             <Typography.Text type="secondary">
-              Âm thanh luôn giữ nguyên; Picture-in-Picture luôn được miễn.
+              Âm thanh luôn giữ nguyên; Picture-in-Picture luôn được miễn. Khi tắt, hình giữ nguyên nhưng bạn vẫn ở
+              trạng thái Away để phòng không chờ bạn.
             </Typography.Text>
           </Space>
           <Switch checked={preferences.featureEnabled} onChange={onToggleFeature} data-testid="away-feature-switch" />
@@ -95,7 +84,7 @@ export function AwaySettingsCard({
           </Radio.Group>
         </Flex>
 
-        <Flex justify="space-between" align="center">
+        <Flex justify="space-between" align="center" gap="small">
           <Typography.Text>Nhắc lại bằng breadcrumb mỗi lần quay về tab</Typography.Text>
           <Switch
             checked={!preferences.dontRemindOnReturn}
@@ -112,7 +101,7 @@ export function AwaySettingsCard({
 
         <Typography.Text type="secondary" style={{ ...tabularNums, fontSize: token.fontSizeSM }}>
           Ngưỡng: debounce {AWAY_DEBOUNCE_MS} ms (lựa chọn UX) · Drift Worker {DRIFT_TICK_INTERVAL_MS} ms · ổn định quay
-          lại {AWAY_RETURN_CLIENT_SETTLE_MS} ms (Client) / {AWAY_RETURN_WEBRTC_SETTLE_MS} ms (Server Stream).
+          lại {AWAY_RETURN_CLIENT_SETTLE_MS} ms (Client Playback) / {AWAY_RETURN_WEBRTC_SETTLE_MS} ms (Server Stream).
         </Typography.Text>
       </Flex>
     </Card>

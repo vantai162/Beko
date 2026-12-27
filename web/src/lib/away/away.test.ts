@@ -5,6 +5,9 @@ import {
   AWAY_RETURN_CLIENT_SETTLE_MS,
   AWAY_RETURN_WEBRTC_SETTLE_MS,
   CLIENT_PLAYBACK_LOCKED_LOWEST_REASON,
+  EXTERNAL_URL_LOCKED_AUDIO_ONLY_REASON,
+  EXTERNAL_URL_LOCKED_LOWEST_REASON,
+  NO_AUDIO_TRACK_LOCKED_REASON,
   createDefaultAwayPreferences,
   createInitialAwayMachineState,
   deriveViewerAwayCoordination,
@@ -171,6 +174,54 @@ describe("Delivery Mode quality options & locked reasons", () => {
     expect(plan.lowerVariant?.id).toBe(LOW_360P.id);
     expect(plan.audioPreserved).toBe(true);
   });
+
+  it("locks audioOnly when file has no audio track and locks both reduction modes on External URL", () => {
+    const noAudioOpts = resolveAwayOptionAvailability({
+      deliveryMode: "clientPlayback",
+      variants: [ORIGINAL_720P],
+      currentVariant: ORIGINAL_720P,
+      hasAudio: false,
+    });
+    expect(noAudioOpts.find((o) => o.mode === "audioOnly")).toMatchObject({
+      enabled: false,
+      lockedReason: NO_AUDIO_TRACK_LOCKED_REASON,
+    });
+
+    const noAudioPlan = resolveEffectiveAwayPlan({
+      deliveryMode: "clientPlayback",
+      preferences: { ...createDefaultAwayPreferences(), mode: "audioOnly" },
+      variants: [ORIGINAL_720P],
+      selectedVariant: ORIGINAL_720P,
+      hasAudio: false,
+    });
+    expect(noAudioPlan.effectiveMode).toBe("keepOriginal");
+    expect(noAudioPlan.pictureReducedWhileAway).toBe(false);
+
+    const extOpts = resolveAwayOptionAvailability({
+      deliveryMode: "clientPlayback",
+      variants: [ORIGINAL_720P],
+      currentVariant: ORIGINAL_720P,
+      hasAudio: false,
+      audioOnlyLockedReasonOverride: EXTERNAL_URL_LOCKED_AUDIO_ONLY_REASON,
+      lowestLockedReasonOverride: EXTERNAL_URL_LOCKED_LOWEST_REASON,
+    });
+    expect(extOpts.find((o) => o.mode === "audioOnly")?.lockedReason).toBe(EXTERNAL_URL_LOCKED_AUDIO_ONLY_REASON);
+    expect(extOpts.find((o) => o.mode === "lowestVariant")?.lockedReason).toBe(EXTERNAL_URL_LOCKED_LOWEST_REASON);
+    expect(extOpts.find((o) => o.mode === "keepOriginal")?.enabled).toBe(true);
+
+    const extPlan = resolveEffectiveAwayPlan({
+      deliveryMode: "clientPlayback",
+      preferences: { ...createDefaultAwayPreferences(), mode: "audioOnly" },
+      variants: [ORIGINAL_720P],
+      selectedVariant: ORIGINAL_720P,
+      hasAudio: false,
+      audioOnlyLockedReasonOverride: EXTERNAL_URL_LOCKED_AUDIO_ONLY_REASON,
+      lowestLockedReasonOverride: EXTERNAL_URL_LOCKED_LOWEST_REASON,
+    });
+    expect(extPlan.effectiveMode).toBe("keepOriginal");
+    expect(extPlan.pictureReducedWhileAway).toBe(false);
+    expect(extPlan.browserNote).toBe(EXTERNAL_URL_LOCKED_AUDIO_ONLY_REASON);
+  });
 });
 
 describe("Return recovery stage, lagging exemption, and return breadcrumb", () => {
@@ -210,6 +261,7 @@ describe("Return recovery stage, lagging exemption, and return breadcrumb", () =
 
     const returningCoord = deriveViewerAwayCoordination(state, prefs);
     expect(state.phase).toBe("returning");
+    expect(returningCoord.syncStatus).toBe("correcting");
     expect(returningCoord.isExemptFromLagging).toBe(true);
     expect(returningCoord.recoveryStageNote).not.toBeNull();
     expect(returningCoord.showReturnBreadcrumb).toBe(true);
@@ -282,7 +334,7 @@ describe("Return recovery stage, lagging exemption, and return breadcrumb", () =
     expect(AWAY_RETURN_WEBRTC_SETTLE_MS).toBeGreaterThan(AWAY_RETURN_CLIENT_SETTLE_MS);
   });
 
-  it("suppresses return breadcrumb when dontRemindOnReturn or featureEnabled=false", () => {
+  it("keeps Viewer in Away state when featureEnabled=false or mode=keepOriginal so Wait for All never waits", () => {
     const disabled = { ...createDefaultAwayPreferences(), featureEnabled: false };
     let state = createInitialAwayMachineState("serverStream", ORIGINAL_720P);
     state = transitionAwayState(state, {
@@ -294,9 +346,29 @@ describe("Return recovery stage, lagging exemption, and return breadcrumb", () =
       selectedVariant: ORIGINAL_720P,
       deliveryMode: "serverStream",
     });
+    expect(state.phase).toBe("pendingAway");
     state = transitionAwayState(state, {
       type: "tick",
+      nowMs: 1_000 + AWAY_DEBOUNCE_MS,
+      preferences: disabled,
+      variants: [ORIGINAL_720P, LOW_360P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "serverStream",
+    });
+    const awayCoord = deriveViewerAwayCoordination(state, disabled);
+    expect(state.phase).toBe("away");
+    expect(state.activeAwayMode).toBe("keepOriginal");
+    expect(state.activeVariantId).toBe(ORIGINAL_720P.id);
+    expect(awayCoord.isAway).toBe(true);
+    expect(awayCoord.shouldRoomWaitForViewer).toBe(false);
+    expect(awayCoord.isExemptFromLagging).toBe(true);
+    expect(awayCoord.showReturnBreadcrumb).toBe(false);
+
+    // Quay về tab khi tắt giảm hình: không báo nhầm đã giảm chất lượng.
+    state = transitionAwayState(state, {
+      type: "visibility",
       nowMs: 5_000,
+      signal: { visibilityState: "visible", inPictureInPicture: false },
       preferences: disabled,
       variants: [ORIGINAL_720P, LOW_360P],
       selectedVariant: ORIGINAL_720P,
@@ -304,6 +376,123 @@ describe("Return recovery stage, lagging exemption, and return breadcrumb", () =
     });
     expect(state.phase).toBe("watching");
     expect(deriveViewerAwayCoordination(state, disabled).showReturnBreadcrumb).toBe(false);
+
+    // Tắt giảm hình trong lúc đang Away (đang hạ 360p): giữ nguyên trạng thái Away, khôi phục Variant gốc.
+    const enabled = createDefaultAwayPreferences();
+    let loweredWhileAway = createInitialAwayMachineState("serverStream", ORIGINAL_720P);
+    loweredWhileAway = transitionAwayState(loweredWhileAway, {
+      type: "visibility",
+      nowMs: 1_000,
+      signal: { visibilityState: "hidden", inPictureInPicture: false },
+      preferences: enabled,
+      variants: [ORIGINAL_720P, LOW_360P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "serverStream",
+    });
+    loweredWhileAway = transitionAwayState(loweredWhileAway, {
+      type: "tick",
+      nowMs: 1_000 + AWAY_DEBOUNCE_MS,
+      preferences: enabled,
+      variants: [ORIGINAL_720P, LOW_360P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "serverStream",
+    });
+    expect(loweredWhileAway.activeVariantId).toBe(LOW_360P.id);
+
+    loweredWhileAway = transitionAwayState(loweredWhileAway, {
+      type: "configChanged",
+      nowMs: 3_000,
+      preferences: disabled,
+      variants: [ORIGINAL_720P, LOW_360P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "serverStream",
+    });
+    expect(loweredWhileAway.phase).toBe("away");
+    expect(loweredWhileAway.activeAwayMode).toBe("keepOriginal");
+    expect(loweredWhileAway.activeVariantId).toBe(ORIGINAL_720P.id);
+    expect(deriveViewerAwayCoordination(loweredWhileAway, disabled).shouldRoomWaitForViewer).toBe(false);
+
+    // Chọn Giữ nguyên: vẫn vào Away và không báo nhầm breadcrumb khi quay lại.
+    const keepOriginal = { ...createDefaultAwayPreferences(), mode: "keepOriginal" as const };
+    let keepState = createInitialAwayMachineState("clientPlayback", ORIGINAL_720P);
+    keepState = transitionAwayState(keepState, {
+      type: "visibility",
+      nowMs: 1_000,
+      signal: { visibilityState: "hidden", inPictureInPicture: false },
+      preferences: keepOriginal,
+      variants: [ORIGINAL_720P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "clientPlayback",
+    });
+    keepState = transitionAwayState(keepState, {
+      type: "tick",
+      nowMs: 1_000 + AWAY_DEBOUNCE_MS,
+      preferences: keepOriginal,
+      variants: [ORIGINAL_720P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "clientPlayback",
+    });
+    expect(keepState.phase).toBe("away");
+    expect(keepState.activeAwayMode).toBe("keepOriginal");
+    expect(deriveViewerAwayCoordination(keepState, keepOriginal).shouldRoomWaitForViewer).toBe(false);
+    keepState = transitionAwayState(keepState, {
+      type: "visibility",
+      nowMs: 4_000,
+      signal: { visibilityState: "visible", inPictureInPicture: false },
+      preferences: keepOriginal,
+      variants: [ORIGINAL_720P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "clientPlayback",
+    });
+    expect(deriveViewerAwayCoordination(keepState, keepOriginal).showReturnBreadcrumb).toBe(false);
+  });
+
+  it("does not show return breadcrumb claiming reduced quality on Client Playback with only Original", () => {
+    const prefs = createDefaultAwayPreferences();
+    const plan = resolveEffectiveAwayPlan({
+      deliveryMode: "clientPlayback",
+      preferences: prefs,
+      variants: [ORIGINAL_720P],
+      selectedVariant: ORIGINAL_720P,
+    });
+    expect(plan.effectiveMode).toBe("keepOriginal");
+    expect(plan.pictureReducedWhileAway).toBe(false);
+    expect(plan.transcodeForced).toBe(false);
+
+    let state = createInitialAwayMachineState("clientPlayback", ORIGINAL_720P);
+    state = transitionAwayState(state, {
+      type: "visibility",
+      nowMs: 1_000,
+      signal: { visibilityState: "hidden", inPictureInPicture: false },
+      preferences: prefs,
+      variants: [ORIGINAL_720P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "clientPlayback",
+    });
+    state = transitionAwayState(state, {
+      type: "tick",
+      nowMs: 1_000 + AWAY_DEBOUNCE_MS,
+      preferences: prefs,
+      variants: [ORIGINAL_720P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "clientPlayback",
+    });
+    expect(state.phase).toBe("away");
+    expect(state.activeAwayMode).toBe("keepOriginal");
+
+    state = transitionAwayState(state, {
+      type: "visibility",
+      nowMs: 5_000,
+      signal: { visibilityState: "visible", inPictureInPicture: false },
+      preferences: prefs,
+      variants: [ORIGINAL_720P],
+      selectedVariant: ORIGINAL_720P,
+      deliveryMode: "clientPlayback",
+    });
+    const backCoord = deriveViewerAwayCoordination(state, prefs);
+    expect(state.phase).toBe("returning");
+    expect(backCoord.isExemptFromLagging).toBe(true);
+    expect(backCoord.showReturnBreadcrumb).toBe(false);
   });
 });
 

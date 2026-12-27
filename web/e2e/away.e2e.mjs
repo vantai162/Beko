@@ -1,123 +1,127 @@
-// End-to-end test trên Chrome/Edge thật cho story #14 (Away khi ẩn tab, mất focus không tính, miễn PiP,
-// khoá lựa chọn kèm lý do, breadcrumb quay lại, Dedicated Worker không bị throttle).
-// Chạy sau `npm run build`: node e2e/away.e2e.mjs [--browser both|chrome|edge]
+// End-to-end test trên Chrome/Edge thật cho Away trong Room thật (/rooms/:inviteCode):
+//   1. Route nháp /away đã bị gỡ (không còn AwayPlayerWorkspace).
+//   2. Cài đặt Away hiện trong Room thật, khoá rõ lý do với External URL (không ép transcode / tách tiếng).
+//   3. Ẩn tab -> chip chuyển Away (chỉ dùng thuật ngữ CONTEXT.md), Wait for All không chờ Viewer Away.
+//   4. Quay về tab không báo nhầm "hình đã được giảm chất lượng" khi Beko không giảm chất lượng.
+//   5. Tắt công tắc giảm hình khi Away -> ẩn tab vẫn vào trạng thái Away để Wait for All không chờ.
+//
+// Chạy sau `dotnet build server/Beko.slnx -c Release` (hoặc Debug):
+//   node e2e/away.e2e.mjs [--browser both|chrome|edge]
 
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import http from "node:http";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const webRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const webDir = path.resolve(__dirname, "..");
+const repoRoot = path.resolve(webDir, "..");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ADMIN_SECRET = "e2e-away-secret";
 
 function parseArgs(argv) {
   const idx = argv.indexOf("--browser");
-  return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : "both";
+  if (idx >= 0 && idx + 1 < argv.length) return argv[idx + 1].toLowerCase();
+  const eq = argv.find((a) => a.startsWith("--browser="));
+  return eq ? eq.slice("--browser=".length).toLowerCase() : "both";
 }
 
-function resolveBrowserPath(name) {
-  if (name === "chrome") {
-    if (process.env.BEKO_CHROME) return process.env.BEKO_CHROME;
-    const candidates = [
-      "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-      "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-      "/usr/bin/google-chrome",
-      "/usr/bin/chromium",
-      "/usr/bin/chromium-browser",
-    ];
-    return candidates.find((p) => existsSync(p)) ?? null;
-  }
-  if (process.env.BEKO_EDGE) return process.env.BEKO_EDGE;
-  const candidates = [
-    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
-    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
-    "/usr/bin/microsoft-edge",
-  ];
-  return candidates.find((p) => existsSync(p)) ?? null;
+function resolveBrowserPath(kind) {
+  const candidates =
+    kind === "chrome"
+      ? [
+          process.env.BEKO_CHROME,
+          process.env.CHROME_PATH,
+          "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+          "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+          "/usr/bin/google-chrome",
+          "/usr/bin/chromium",
+          "/usr/bin/chromium-browser",
+        ]
+      : [
+          process.env.BEKO_EDGE,
+          process.env.EDGE_PATH,
+          "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+          "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+          "/usr/bin/microsoft-edge",
+        ];
+  return candidates.find((p) => p && existsSync(p)) ?? null;
 }
 
-function getFreePort() {
-  return new Promise((resolvePort, reject) => {
-    const srv = createServer();
+function assert(cond, msg) {
+  if (!cond) throw new Error(msg);
+}
+
+async function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
     srv.listen(0, "127.0.0.1", () => {
       const addr = srv.address();
-      const port = typeof addr === "object" && addr ? addr.port : 0;
-      srv.close(() => resolvePort(port));
+      srv.close(() => resolve(typeof addr === "object" && addr ? addr.port : 0));
     });
-    srv.on("error", reject);
   });
 }
 
-async function startPreviewServer(port) {
-  const logs = [];
-  const proc = spawn(
-    "node",
-    ["node_modules/vite/bin/vite.js", "preview", "--host", "127.0.0.1", "--port", String(port), "--strictPort"],
-    {
-      cwd: webRoot,
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  proc.stdout.on("data", (d) => logs.push(d.toString()));
-  proc.stderr.on("data", (d) => logs.push(d.toString()));
-
-  for (let i = 0; i < 60; i++) {
+async function waitForHttpHealth(url, timeoutMs = 30_000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
     try {
-      const res = await fetch(`http://127.0.0.1:${port}/`);
-      if (res.ok) return proc;
+      const res = await fetch(url);
+      if (res.ok) return;
     } catch {
-      await sleep(150);
+      // Đợi service khởi động
     }
+    await sleep(200);
   }
-  proc.kill();
-  throw new Error(`Vite preview failed to start:\n${logs.join("")}`);
+  throw new Error(`Timeout waiting for health at ${url}`);
 }
 
 class CdpClient {
-  constructor(wsUrl) {
-    this.ws = new WebSocket(wsUrl);
-    this.seq = 0;
+  constructor(ws) {
+    this.ws = ws;
+    this.nextId = 1;
     this.pending = new Map();
-    this.ready = new Promise((resolveReady, rejectReady) => {
-      this.ws.addEventListener("open", () => resolveReady(), { once: true });
-      this.ws.addEventListener("error", (err) => rejectReady(new Error(`CDP WS error: ${String(err)}`)), {
-        once: true,
-      });
-    });
-    this.ws.addEventListener("message", (ev) => {
-      const msg = JSON.parse(String(ev.data));
+    ws.addEventListener("message", (evt) => {
+      const msg = JSON.parse(String(evt.data));
       if (msg.id && this.pending.has(msg.id)) {
-        const entry = this.pending.get(msg.id);
+        const p = this.pending.get(msg.id);
         this.pending.delete(msg.id);
-        if (msg.error) entry.reject(new Error(`CDP ${entry.method}: ${JSON.stringify(msg.error)}`));
-        else entry.resolve(msg.result);
+        if (msg.error) p.reject(new Error(`CDP ${p.method}: ${msg.error.message}`));
+        else p.resolve(msg.result);
       }
     });
   }
 
-  async init() {
-    await this.ready;
+  static connect(wsUrl) {
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(wsUrl);
+      ws.addEventListener("open", () => resolve(new CdpClient(ws)), { once: true });
+      ws.addEventListener("error", (err) => reject(new Error(`CDP connect error: ${String(err)}`)), { once: true });
+    });
   }
 
-  send(method, params = {}, sessionId = undefined) {
-    const id = ++this.seq;
-    return new Promise((resolveCmd, rejectCmd) => {
+  send(method, params = {}, sessionId = undefined, timeoutMs = 20_000) {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        rejectCmd(new Error(`CDP timeout calling ${method}`));
-      }, 15000);
+        reject(new Error(`CDP timeout: ${method}`));
+      }, timeoutMs);
       this.pending.set(id, {
         method,
-        resolve: (val) => {
+        resolve: (v) => {
           clearTimeout(timer);
-          resolveCmd(val);
+          resolve(v);
         },
-        reject: (err) => {
+        reject: (e) => {
           clearTimeout(timer);
-          rejectCmd(err);
+          reject(e);
         },
       });
       const payload = { id, method, params };
@@ -126,14 +130,15 @@ class CdpClient {
     });
   }
 
-  async evalIn(sessionId, expression, userGesture = false) {
+  async evalIn(sessionId, expression, userGesture = false, timeoutMs = 20_000) {
     const res = await this.send(
       "Runtime.evaluate",
       { expression, awaitPromise: true, returnByValue: true, userGesture },
       sessionId,
+      timeoutMs,
     );
     if (res.exceptionDetails) {
-      throw new Error(`Page exception: ${JSON.stringify(res.exceptionDetails)}`);
+      throw new Error(`Page eval exception: ${JSON.stringify(res.exceptionDetails)}`);
     }
     return res.result?.value;
   }
@@ -145,579 +150,505 @@ class CdpClient {
 
 async function waitForDevToolsWs(proc, stderrChunks) {
   const start = Date.now();
-  while (Date.now() - start < 20000) {
+  while (Date.now() - start < 20_000) {
     const text = stderrChunks.join("");
     const m = text.match(/DevTools listening on (ws:\/\/[^\s\r\n]+)/);
     if (m) return m[1];
     if (proc.exitCode !== null) {
-      throw new Error(`Browser exited early (${proc.exitCode}): ${text}`);
+      throw new Error(`Browser exited (${proc.exitCode}): ${text}`);
     }
     await sleep(100);
   }
-  throw new Error(`Timeout waiting for DevTools WebSocket:\n${stderrChunks.join("")}`);
+  throw new Error(`Timeout waiting DevTools WS: ${stderrChunks.join("")}`);
 }
 
-function assert(cond, msg) {
-  if (!cond) throw new Error(msg);
-}
-
-async function waitUntil(fn, timeoutMs = 4000, label = "condition") {
-  const start = Date.now();
-  let last = null;
-  while (Date.now() - start < timeoutMs) {
-    last = await fn();
-    if (last.ok) return last;
-    await sleep(80);
-  }
-  throw new Error(`Timeout waiting for ${label}: last=${JSON.stringify(last)}`);
-}
-
-const WIN32_HELPER_CS = `
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class BekoRaise {
-  public delegate bool EnumProc(IntPtr h, IntPtr l);
-  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
-  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
-  [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
-  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr a, int x, int y, int w, int ht, uint f);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  private static IntPtr FindChromeWindow(string hint) {
-    IntPtr found = IntPtr.Zero;
-    EnumWindows((h, l) => {
-      if (!IsWindowVisible(h)) return true;
-      var cls = new StringBuilder(128);
-      GetClassName(h, cls, cls.Capacity);
-      if (cls.ToString() != "Chrome_WidgetWin_1") return true;
-      var sb = new StringBuilder(512);
-      GetWindowText(h, sb, sb.Capacity);
-      if (sb.ToString().Contains(hint)) {
-        found = h;
-        return false;
-      }
-      return true;
-    }, IntPtr.Zero);
-    return found;
-  }
-  private static void PinTopMostNoActivate(IntPtr h) {
-    if (h == IntPtr.Zero) return;
-    ShowWindow(h, 9);
-    // Giữ cửa sổ test nổi trên các ứng dụng nền khác trong lúc chạy E2E để Win32 native occlusion không làm kẹt visibilityState.
-    SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0013);
-  }
-  private static void FocusHandle(IntPtr h) {
-    if (h == IntPtr.Zero) return;
-    ShowWindow(h, 9);
-    SetWindowPos(h, new IntPtr(-1), 0, 0, 0, 0, 0x0043);
-    IntPtr fg = GetForegroundWindow();
-    uint dummy;
-    uint fgT = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out dummy) : 0;
-    uint tgtT = GetWindowThreadProcessId(h, out dummy);
-    uint curT = GetCurrentThreadId();
-    bool a1 = fgT != 0 && fgT != curT && AttachThreadInput(curT, fgT, true);
-    bool a2 = tgtT != 0 && tgtT != curT && tgtT != fgT && AttachThreadInput(curT, tgtT, true);
-    BringWindowToTop(h);
-    SetForegroundWindow(h);
-    if (a2) AttachThreadInput(curT, tgtT, false);
-    if (a1) AttachThreadInput(curT, fgT, false);
-  }
-  public static void Raise(string hint) {
-    IntPtr h = FindChromeWindow(hint);
-    PinTopMostNoActivate(h);
-    FocusHandle(h);
-  }
-  public static void ArrangeSideBySide(string mainHint, string otherHint) {
-    PinTopMostNoActivate(FindChromeWindow(mainHint));
-    FocusHandle(FindChromeWindow(otherHint));
-  }
-}
-`;
-
-function runWin32Ps(actionExpr) {
-  if (process.platform !== "win32") return;
-  const ps = `Add-Type @"\n${WIN32_HELPER_CS}\n"@\n${actionExpr}`;
-  execFileSync("powershell.exe", ["-NoProfile", "-EncodedCommand", Buffer.from(ps, "utf16le").toString("base64")], {
-    stdio: "ignore",
-  });
-}
-
-function raiseWindowWin32(titleHint) {
-  const escaped = titleHint.replaceAll("'", "''");
-  runWin32Ps(`[BekoRaise]::Raise('${escaped}')`);
-}
-
-function arrangeSideWindowsWin32(mainHint, otherHint) {
-  const escMain = mainHint.replaceAll("'", "''");
-  const escOther = otherHint.replaceAll("'", "''");
-  runWin32Ps(`[BekoRaise]::ArrangeSideBySide('${escMain}', '${escOther}')`);
-}
-
-async function runBrowserE2E(browserName, browserPath, baseUrl) {
-  console.error(`\n== Running Away E2E on ${browserName} (${browserPath}) ==`);
-  const profileDir = await mkdtemp(join(tmpdir(), `beko-away-e2e-${browserName}-`));
-  await writeFile(join(profileDir, "First Run"), "");
-
-  const extraFlags = browserName === "edge" ? ["--disable-features=msEdgeFirstRunExperiences"] : [];
-  const stderrChunks = [];
+async function launchBrowser(browserBin, browserKind) {
+  const profileDir = await mkdtemp(path.join(os.tmpdir(), `beko-away-${browserKind}-`));
+  await writeFile(path.join(profileDir, "First Run"), "");
+  const disabledFeatures =
+    browserKind === "edge" ? "CalculateNativeWinOcclusion,msEdgeFirstRunExperiences" : "CalculateNativeWinOcclusion";
   const proc = spawn(
-    browserPath,
+    browserBin,
     [
       `--user-data-dir=${profileDir}`,
       "--remote-debugging-port=0",
+      "--headless=new",
       "--no-first-run",
       "--no-default-browser-check",
       "--disable-extensions",
       "--disable-popup-blocking",
-      "--window-position=40,40",
-      "--window-size=920,760",
-      ...extraFlags,
-      baseUrl,
+      "--disable-sync",
+      "--mute-audio",
+      "--autoplay-policy=no-user-gesture-required",
+      `--disable-features=${disabledFeatures}`,
+      "--disable-backgrounding-occluded-windows",
+      "--window-size=1280,900",
+      "about:blank",
     ],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["ignore", "ignore", "pipe"] },
   );
-  proc.stderr.on("data", (d) => stderrChunks.push(d.toString()));
+  const stderr = [];
+  proc.stderr.on("data", (d) => stderr.push(String(d)));
+  const wsUrl = await waitForDevToolsWs(proc, stderr);
+  const cdp = await CdpClient.connect(wsUrl);
+  return { proc, profileDir, cdp };
+}
 
-  let cdp = null;
+async function closeBrowser(instance) {
+  instance.cdp.close();
+  instance.proc.kill();
+  await sleep(350);
+  await rm(instance.profileDir, { recursive: true, force: true }).catch(() => {});
+}
+
+async function waitUntil(fn, timeoutMs = 15_000, label = "condition") {
+  const start = Date.now();
+  let last = null;
+  while (Date.now() - start < timeoutMs) {
+    last = await fn();
+    if (last?.ok) return last;
+    await sleep(100);
+  }
+  throw new Error(`Timeout (${timeoutMs}ms) waiting for ${label}: last=${JSON.stringify(last)}`);
+}
+
+async function recordSampleWebmBytes(cdp, durationMs = 18_000) {
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   try {
-    const browserWsUrl = await waitForDevToolsWs(proc, stderrChunks);
-    cdp = new CdpClient(browserWsUrl);
-    await cdp.init();
-
-    const targetsRes = await cdp.send("Target.getTargets");
-    const pageTargets = targetsRes.targetInfos.filter((t) => t.type === "page");
-    const mainTarget = pageTargets[0];
-    assert(Boolean(mainTarget), `[${browserName}] missing initial page target`);
-
-    const { sessionId } = await cdp.send("Target.attachToTarget", {
-      targetId: mainTarget.targetId,
-      flatten: true,
-    });
-    await cdp.send("Runtime.enable", {}, sessionId);
-
-    const readSnap = () =>
-      cdp.evalIn(
-        sessionId,
-        `(() => {
-          const text = (id) => document.querySelector('[data-testid="' + id + '"]')?.textContent?.trim() ?? null;
-          const exists = (id) => Boolean(document.querySelector('[data-testid="' + id + '"]'));
-          const video = document.querySelector('[data-testid="away-video"]');
-          const stream = video && video.srcObject;
-          const vTrack = stream && typeof stream.getVideoTracks === "function" ? stream.getVideoTracks()[0] : null;
-          const aTrack = stream && typeof stream.getAudioTracks === "function" ? stream.getAudioTracks()[0] : null;
-          const lowestNode = document.querySelector('[data-testid="away-mode-lowestVariant"]');
-          const lowestRadio = lowestNode?.matches?.("input") ? lowestNode : lowestNode?.querySelector?.("input");
-          const featureSwitch = document.querySelector('[data-testid="away-feature-switch"]');
-          return {
-            pathname: location.pathname,
-            visibilityState: document.visibilityState,
-            hasFocus: document.hasFocus(),
-            inPip: document.pictureInPictureElement !== null,
-            phaseBadge: text("away-phase-badge"),
-            roomWaitTag: text("room-wait-tag"),
-            laggingTag: text("lagging-exempt-tag"),
-            visualMode: text("active-visual-mode"),
-            workerTicks: text("worker-tick-count"),
-            lastRecovery: text("last-recovery-ms"),
-            recoveryStage: text("away-recovery-stage"),
-            breadcrumb: text("away-return-breadcrumb"),
-            hasDisableBtn: exists("away-disable-btn"),
-            hasSettingsBtn: exists("away-settings-btn"),
-            hasDontRemindBtn: exists("away-dont-remind-btn"),
-            lowestDisabled: Boolean(
-              (lowestRadio && lowestRadio.disabled) ||
-              lowestNode?.closest?.(".ant-radio-wrapper-disabled") ||
-              lowestNode?.classList?.contains("ant-radio-wrapper-disabled"),
-            ),
-            lowestLockReason: text("away-lock-reason-lowestVariant"),
-            featureChecked: featureSwitch?.getAttribute("aria-checked") ?? null,
-            videoPaused: video ? video.paused : null,
-            videoMuted: video ? video.muted : null,
-            videoWidth: video ? video.videoWidth : 0,
-            videoHeight: video ? video.videoHeight : 0,
-            videoTrackEnabled: vTrack ? vTrack.enabled : null,
-            audioTrackEnabled: aTrack ? aTrack.enabled : null,
-          };
-        })()`,
-      );
-
-    const parseWorkerCount = (txt) => {
-      const m = String(txt ?? "").match(/^(\d+)\s+ticks\s+\(([^)]+)\)/);
-      return m ? { count: Number(m[1]), mode: m[2] } : { count: 0, mode: "unknown" };
-    };
-
-    // 1. Mở thẳng route nháp /away (đã tạm ẩn nút trên HomePage) và bật phát media + Worker ticker.
-    await cdp.evalIn(sessionId, `window.location.assign(${JSON.stringify(baseUrl + "away")})`, true);
-    await waitUntil(
-      async () => {
-        const s = await readSnap();
-        return { ok: s.pathname === "/away" && Boolean(s.phaseBadge), s };
-      },
-      5000,
-      "/away route mount",
+    const b64 = await cdp.evalIn(
+      sessionId,
+      `(async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 480;
+        canvas.height = 270;
+        const ctx = canvas.getContext('2d');
+        const stream = canvas.captureStream(12);
+        const rec = new MediaRecorder(stream, { mimeType: 'video/webm;codecs=vp8' });
+        const chunks = [];
+        rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) chunks.push(e.data); };
+        const stopped = new Promise((r) => { rec.onstop = r; });
+        rec.start(200);
+        const t0 = performance.now();
+        while (performance.now() - t0 < ${durationMs}) {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = 'bold 28px sans-serif';
+          ctx.fillText('BEKO AWAY ' + Math.round(performance.now() - t0), 40, 140);
+          await new Promise((r) => setTimeout(r, 83));
+        }
+        rec.stop();
+        await stopped;
+        const blob = new Blob(chunks, { type: 'video/webm' });
+        const buf = new Uint8Array(await blob.arrayBuffer());
+        let binary = '';
+        for (let i = 0; i < buf.length; i++) binary += String.fromCharCode(buf[i]);
+        return btoa(binary);
+      })()`,
+      true,
+      durationMs + 20_000,
     );
+    return Buffer.from(b64, "base64");
+  } finally {
+    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+  }
+}
 
-    // Tạo tab thứ 2 để chuyển tab thật khi test ẩn tab, sau đó kích hoạt lại tab /away và bảo đảm cửa sổ không bị che nền.
-    const winToken = `BekoAway-${Date.now()}`;
-    const { targetId: bgTargetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
-    await cdp.send("Target.activateTarget", { targetId: mainTarget.targetId });
-    await cdp.evalIn(sessionId, `document.title = ${JSON.stringify(winToken)}`);
-    await sleep(180);
-    raiseWindowWin32(winToken);
-    await waitUntil(
-      async () => {
-        const s = await readSnap();
-        if (s.visibilityState === "visible") return { ok: true, s };
-        raiseWindowWin32(winToken);
-        return { ok: false, s };
-      },
-      4000,
-      "visible main window",
-    );
-
-    await cdp.evalIn(sessionId, `document.querySelector('[data-testid="away-play-btn"]').click()`, true);
-    const playReady = await waitUntil(
-      async () => {
-        const s = await readSnap();
-        const wt = parseWorkerCount(s.workerTicks);
-        return {
-          ok:
-            s.visibilityState === "visible" &&
-            s.videoPaused === false &&
-            s.videoWidth === 1280 &&
-            wt.count >= 2 &&
-            wt.mode === "worker",
-          s,
-        };
-      },
-      5000,
-      "video playback & Dedicated Worker startup",
-    );
-    assert(playReady.s.videoMuted === false, `[${browserName}] video must not start with element.muted=true`);
-    console.error(`  [pass] 1. Home -> /away navigation, Web Worker (${playReady.s.workerTicks}), and video playback`);
-
-    // 2. Mở cửa sổ mới đặt cạnh bên lấy focus khỏi cửa sổ chính (unfocused nhưng KHÔNG bị ẩn) -> KHÔNG được vào Away.
-    const otherToken = `${winToken}-Side`;
-    const { windowId: mainWinId } = await cdp.send("Browser.getWindowForTarget", { targetId: mainTarget.targetId });
-    await cdp.send("Browser.setWindowBounds", {
-      windowId: mainWinId,
-      bounds: { left: 40, top: 40, width: 660, height: 640, windowState: "normal" },
-    });
-    const { targetId: otherWinTargetId } = await cdp.send("Target.createTarget", {
-      url: "about:blank",
-      newWindow: true,
-    });
-    const { sessionId: otherSessionId } = await cdp.send("Target.attachToTarget", {
-      targetId: otherWinTargetId,
-      flatten: true,
-    });
-    await cdp.send("Runtime.enable", {}, otherSessionId);
-    await cdp.evalIn(otherSessionId, `document.title = ${JSON.stringify(otherToken)}`);
-    const { windowId: otherWinId } = await cdp.send("Browser.getWindowForTarget", { targetId: otherWinTargetId });
-    await cdp.send("Browser.setWindowBounds", {
-      windowId: otherWinId,
-      bounds: { left: 740, top: 40, width: 560, height: 480, windowState: "normal" },
-    });
-    arrangeSideWindowsWin32(winToken, otherToken);
-    await cdp.send("Target.activateTarget", { targetId: otherWinTargetId });
-    try {
-      await waitUntil(
-        async () => {
-          const s = await readSnap();
-          if (s.visibilityState === "visible" && s.hasFocus === false) {
-            return { ok: true, s };
-          }
-          arrangeSideWindowsWin32(winToken, otherToken);
-          await cdp.send("Target.activateTarget", { targetId: otherWinTargetId });
-          return { ok: false, s };
-        },
-        3000,
-        "unfocused side window visible state",
-      );
-    } catch (err) {
-      const mb = await cdp.send("Browser.getWindowBounds", { windowId: mainWinId }).catch(() => null);
-      const ob = await cdp.send("Browser.getWindowBounds", { windowId: otherWinId }).catch(() => null);
-      throw new Error(`${err.message} mainBounds=${JSON.stringify(mb)} otherBounds=${JSON.stringify(ob)}`);
+async function startAuxMediaServer(port, webmBuffer) {
+  const srv = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Access-Control-Allow-Headers", "Range");
+    if (req.method === "OPTIONS") {
+      res.writeHead(204);
+      res.end();
+      return;
     }
-    await sleep(1350);
+    if (req.method === "GET" && reqUrl.pathname === "/v1/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ bootId: "e2e-away-media", version: "e2e" }));
+      return;
+    }
+    if (reqUrl.pathname === "/external/clip.webm") {
+      const total = webmBuffer.length;
+      const range = req.headers.range;
+      res.setHeader("Accept-Ranges", "bytes");
+      res.setHeader("Content-Type", "video/webm");
+      if (range) {
+        const m = /^bytes=(\d+)-(\d*)$/.exec(range);
+        if (m) {
+          const start = Number(m[1]);
+          const end = m[2] ? Math.min(total - 1, Number(m[2])) : total - 1;
+          res.writeHead(206, {
+            "Content-Range": `bytes ${start}-${end}/${total}`,
+            "Content-Length": end - start + 1,
+          });
+          if (req.method === "HEAD") res.end();
+          else res.end(webmBuffer.subarray(start, end + 1));
+          return;
+        }
+      }
+      res.writeHead(200, { "Content-Length": total });
+      if (req.method === "HEAD") res.end();
+      else res.end(webmBuffer);
+      return;
+    }
+    res.writeHead(404);
+    res.end();
+  });
+  await new Promise((resolve) => srv.listen(port, "127.0.0.1", resolve));
+  return srv;
+}
 
-    const unfocusSnap = await readSnap();
-    assert(unfocusSnap.visibilityState === "visible", `[${browserName}] unfocused side window should remain visible`);
-    assert(unfocusSnap.hasFocus === false, `[${browserName}] unfocused side window should report hasFocus=false`);
-    assert(
-      unfocusSnap.phaseBadge?.includes("Đang xem"),
-      `[${browserName}] losing focus must NOT trigger Away, got ${unfocusSnap.phaseBadge}`,
-    );
-    assert(!unfocusSnap.breadcrumb, `[${browserName}] unfocused window must not trigger return breadcrumb`);
+async function createRoomViaApi(baseUrl, sourceTarget) {
+  const res = await fetch(`${baseUrl}/api/rooms`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      adminPassword: ADMIN_SECRET,
+      roomName: "Away Room E2E",
+      hostDisplayName: "Minh",
+      rememberAdmin: true,
+      syncPolicy: "waitForAll",
+      playbackControl: "everyone",
+      source: "externalUrl",
+      deliveryMode: "clientPlayback",
+      sourceTarget,
+    }),
+  });
+  const body = await res.json();
+  assert(res.ok, `Create room failed: HTTP ${res.status} ${JSON.stringify(body)}`);
+  return body;
+}
 
-    await cdp.send("Target.closeTarget", { targetId: otherWinTargetId });
-    await cdp.send("Target.activateTarget", { targetId: mainTarget.targetId });
+async function openViewerPage(cdp, baseUrl, inviteCode, displayName, hostIdentity = null) {
+  const roomUrl = `${baseUrl}/rooms/${inviteCode}`;
+  const startUrl = hostIdentity ? baseUrl : roomUrl;
+  const { targetId } = await cdp.send("Target.createTarget", { url: startUrl });
+  await cdp.send("Target.activateTarget", { targetId });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  await cdp.send("Page.enable", {}, sessionId);
+
+  if (hostIdentity) {
     await waitUntil(
-      async () => {
-        const s = await readSnap();
-        if (s.visibilityState === "visible") return { ok: true, s };
-        raiseWindowWin32(winToken);
-        return { ok: false, s };
-      },
-      3000,
-      "restore main window visibility after closing side window",
+      async () => ({
+        ok: await cdp
+          .evalIn(sessionId, `location.protocol.startsWith('http') && Boolean(document.body)`)
+          .catch(() => false),
+      }),
+      10_000,
+      "origin storage ready",
     );
-    console.error(`  [pass] 2. Focus loss stays Đang xem (hasFocus=false, visibilityState=visible)`);
-
-    // 3. Chuyển sang tab nền -> vào Away sau 1s, phòng không chờ, miễn Lagging, Worker vẫn chạy, về tab hiện breadcrumb.
-    const beforeTicks = parseWorkerCount((await readSnap()).workerTicks).count;
-    await cdp.send("Target.activateTarget", { targetId: bgTargetId });
-    await sleep(1500);
-
-    const awaySnap = await readSnap();
-    const duringTicks = parseWorkerCount(awaySnap.workerTicks).count;
-    assert(awaySnap.visibilityState === "hidden", `[${browserName}] bg tab switch should make visibilityState=hidden`);
-    assert(awaySnap.phaseBadge === "Away", `[${browserName}] expected phaseBadge=Away, got ${awaySnap.phaseBadge}`);
-    assert(
-      awaySnap.roomWaitTag === "Phòng không chờ Viewer Away",
-      `[${browserName}] unexpected roomWaitTag: ${awaySnap.roomWaitTag}`,
-    );
-    assert(
-      awaySnap.laggingTag === "Miễn tính Lagging Viewer",
-      `[${browserName}] unexpected laggingTag: ${awaySnap.laggingTag}`,
-    );
-    assert(
-      awaySnap.visualMode?.includes("180p"),
-      `[${browserName}] expected downgraded 180p Variant while Away, got ${awaySnap.visualMode}`,
-    );
-    assert(awaySnap.videoPaused === false, `[${browserName}] audio/video playhead must not pause while Away`);
-    assert(
-      duringTicks - beforeTicks >= 4,
-      `[${browserName}] Dedicated Worker stalled while hidden: ${beforeTicks}->${duringTicks}`,
-    );
-
-    await cdp.send("Target.activateTarget", { targetId: mainTarget.targetId });
-    const backSnap = await waitUntil(
-      async () => {
-        const s = await readSnap();
-        return {
-          ok: Boolean(s.phaseBadge?.includes("Đang xem")) && Boolean(s.breadcrumb) && s.lastRecovery !== "chưa đo",
-          s,
-        };
-      },
-      3000,
-      "return recovery & breadcrumb",
-    );
-    assert(
-      backSnap.s.breadcrumb?.includes("Lúc bạn ở tab khác, hình đã được giảm chất lượng"),
-      `[${browserName}] unexpected breadcrumb text: ${backSnap.s.breadcrumb}`,
-    );
-    assert(
-      backSnap.s.hasDisableBtn && backSnap.s.hasSettingsBtn && backSnap.s.hasDontRemindBtn,
-      `[${browserName}] missing breadcrumb action buttons`,
-    );
-    console.error(
-      `  [pass] 3. Tab hidden -> Away (180p, no wait, no Lagging, Worker +${duringTicks - beforeTicks} ticks) -> return (${backSnap.s.lastRecovery}) + breadcrumb`,
-    );
-
-    // 4. Picture-in-Picture được miễn khi ẩn tab.
-    await cdp.evalIn(sessionId, `document.querySelector('[data-testid="away-pip-btn"]').click()`, true);
-    await waitUntil(
-      async () => {
-        const s = await readSnap();
-        return { ok: s.inPip === true, s };
-      },
-      4000,
-      "enter PiP",
-    );
-
-    await cdp.send("Target.activateTarget", { targetId: bgTargetId });
-    await sleep(1500);
-    const pipHiddenSnap = await readSnap();
-    assert(pipHiddenSnap.visibilityState === "hidden", `[${browserName}] tab should be hidden while PiP active`);
-    assert(pipHiddenSnap.inPip === true, `[${browserName}] PiP should remain active while hidden`);
-    assert(
-      pipHiddenSnap.phaseBadge?.includes("Đang xem"),
-      `[${browserName}] PiP must exempt Viewer from Away, got ${pipHiddenSnap.phaseBadge}`,
-    );
-
-    await cdp.send("Target.activateTarget", { targetId: mainTarget.targetId });
-    await sleep(200);
-    await cdp.evalIn(sessionId, `document.querySelector('[data-testid="away-pip-btn"]').click()`, true);
-    await waitUntil(
-      async () => {
-        const s = await readSnap();
-        return { ok: s.inPip === false, s };
-      },
-      4000,
-      "exit PiP",
-    );
-    console.error(`  [pass] 4. PiP exempts Viewer when tab is hidden`);
-
-    // 5. Client Playback (chỉ có bản gốc): khoá Mức thấp nhất hiện có kèm lý do; chế độ Chỉ âm thanh.
     await cdp.evalIn(
       sessionId,
-      `document.querySelector('[data-testid="delivery-preset-select"] .ant-select-selector, [data-testid="delivery-preset-select"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`,
+      `(() => {
+        localStorage.setItem('beko:viewer-token:v1', ${JSON.stringify(hostIdentity.viewerToken)});
+        localStorage.setItem('beko:viewer-display-name:v1', ${JSON.stringify(displayName)});
+        localStorage.setItem('beko:admin-session:v1', JSON.stringify(${JSON.stringify(hostIdentity.adminSession)}));
+      })()`,
+    );
+    await cdp.send("Page.navigate", { url: roomUrl }, sessionId);
+  } else {
+    await waitUntil(
+      async () => ({
+        ok: await cdp.evalIn(sessionId, `Boolean(document.querySelector('[data-testid="viewer-display-name-input"]'))`),
+      }),
+      15_000,
+      `${displayName} name gate visible`,
+    );
+    await cdp.evalIn(
+      sessionId,
+      `(() => {
+        const inp = document.querySelector('[data-testid="viewer-display-name-input"]');
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+        setter.call(inp, ${JSON.stringify(displayName)});
+        inp.dispatchEvent(new Event('input', { bubbles: true }));
+        inp.dispatchEvent(new Event('change', { bubbles: true }));
+      })()`,
       true,
     );
     await waitUntil(
-      async () => {
-        const clicked = await cdp.evalIn(
+      async () => ({
+        ok: await cdp.evalIn(
           sessionId,
-          `(() => {
-          const item = Array.from(document.querySelectorAll('.ant-select-item-option')).find(el => el.textContent && el.textContent.includes('Client Playback (chỉ có bản gốc)'));
-          if (!item) return false;
-          item.click();
-          return true;
-        })()`,
-          true,
-        );
-        return { ok: Boolean(clicked) };
-      },
-      3000,
-      "select Client Playback original-only option",
+          `Boolean(document.querySelector('[data-testid="join-room-submit-btn"]') && !document.querySelector('[data-testid="join-room-submit-btn"]').disabled)`,
+        ),
+      }),
+      10_000,
+      `${displayName} join ready`,
     );
+    await cdp.evalIn(sessionId, `document.querySelector('[data-testid="join-room-submit-btn"]').click()`, true);
+  }
 
-    const clientLockSnap = await waitUntil(
-      async () => {
-        const s = await readSnap();
-        return { ok: s.lowestDisabled === true && Boolean(s.lowestLockReason), s };
-      },
-      3000,
-      "locked lowestVariant reason",
+  await waitUntil(
+    async () => ({
+      ok: await cdp.evalIn(sessionId, `Boolean(document.querySelector('[data-testid="self-identity-badge"]'))`),
+    }),
+    15_000,
+    `${displayName} joined room`,
+  );
+  return { targetId, sessionId };
+}
+
+async function runBrowserE2E(browserKind, browserBin, baseUrl, auxPort) {
+  console.error(`\n== Running Room Away E2E on ${browserKind} ==`);
+  const hostB = await launchBrowser(browserBin, browserKind);
+  const guestB = await launchBrowser(browserBin, browserKind);
+  const hostCdp = hostB.cdp;
+  const guestCdp = guestB.cdp;
+
+  try {
+    // 1. Route nháp /away đã bị gỡ.
+    const draftTab = await hostCdp.send("Target.createTarget", { url: `${baseUrl}/away` });
+    const { sessionId: draftSid } = await hostCdp.send("Target.attachToTarget", {
+      targetId: draftTab.targetId,
+      flatten: true,
+    });
+    await sleep(600);
+    const draftCheck = await hostCdp.evalIn(
+      draftSid,
+      `({
+        hasDraftBtn: Boolean(document.querySelector('[data-testid="away-play-btn"]')),
+        hasDraftSelect: Boolean(document.querySelector('[data-testid="delivery-preset-select"]')),
+        text: document.body?.textContent ?? '',
+      })`,
     );
     assert(
-      clientLockSnap.s.lowestLockReason?.includes("chỉ có bản gốc; trình duyệt sẽ tự tiết kiệm khi tab ẩn"),
-      `[${browserName}] unexpected lock reason: ${clientLockSnap.s.lowestLockReason}`,
+      !draftCheck.hasDraftBtn &&
+        !draftCheck.hasDraftSelect &&
+        !draftCheck.text.includes("Đang hồi phục") &&
+        !draftCheck.text.includes("Chờ Away"),
+      `[${browserKind}] draft /away page should be removed: ${JSON.stringify(draftCheck)}`,
     );
+    await hostCdp.send("Target.closeTarget", { targetId: draftTab.targetId });
+    console.error(`  [pass] 1. Draft /away route removed`);
 
-    await cdp.evalIn(sessionId, `document.querySelector('[data-testid="away-mode-audioOnly"]').click()`, true);
-    await cdp.send("Target.activateTarget", { targetId: bgTargetId });
-    await sleep(1500);
-    const audioOnlySnap = await readSnap();
-    assert(
-      audioOnlySnap.visualMode === "Chỉ âm thanh (giữ tiếng)",
-      `[${browserName}] expected audio-only visual status, got ${audioOnlySnap.visualMode}`,
-    );
-    assert(audioOnlySnap.videoTrackEnabled === false, `[${browserName}] videoTrack should disable in audioOnly`);
-    assert(audioOnlySnap.audioTrackEnabled === true, `[${browserName}] audioTrack must stay enabled in audioOnly`);
+    // 2. Mở Room thật /rooms/:inviteCode với Wait for All và External URL direct video.
+    const created = await createRoomViaApi(baseUrl, `http://127.0.0.1:${auxPort}/external/clip.webm`);
+    const host = await openViewerPage(hostCdp, baseUrl, created.room.inviteCode, "Minh", {
+      viewerToken: created.hostToken,
+      adminSession: created.adminSession,
+    });
+    const guest = await openViewerPage(guestCdp, baseUrl, created.room.inviteCode, "Lan", null);
 
-    await cdp.send("Target.activateTarget", { targetId: mainTarget.targetId });
-    await waitUntil(
-      async () => {
-        const s = await readSnap();
-        return { ok: s.videoTrackEnabled === true && Boolean(s.breadcrumb), s };
-      },
-      3000,
-      "restore video track from audioOnly",
-    );
-
-    // 6. Test [Đừng nhắc lại] và [Tắt tính năng này].
-    await cdp.evalIn(sessionId, `document.querySelector('[data-testid="away-dont-remind-btn"]').click()`, true);
-    await waitUntil(
-      async () => {
-        const s = await readSnap();
-        return { ok: !s.breadcrumb, s };
-      },
-      3000,
-      "dismiss breadcrumb with Đừng nhắc lại",
-    );
-
-    await cdp.send("Target.activateTarget", { targetId: bgTargetId });
-    await waitUntil(
-      async () => ({ ok: (await readSnap()).phaseBadge === "Away" }),
-      3000,
-      "enter Away after dontRemind",
-    );
-    await cdp.send("Target.activateTarget", { targetId: mainTarget.targetId });
-    await waitUntil(
-      async () => ({ ok: (await readSnap()).phaseBadge?.includes("Đang xem") }),
-      3000,
-      "return after dontRemind",
-    );
-    assert(!(await readSnap()).breadcrumb, `[${browserName}] breadcrumb must stay hidden after Đừng nhắc lại`);
-
-    // Bật lại nhắc nhở, ẩn/hiện lại rồi test [Tắt tính năng này].
-    await cdp.evalIn(sessionId, `document.querySelector('[data-testid="away-reminder-switch"]').click()`, true);
     await waitUntil(
       async () => ({
-        ok:
-          (await cdp.evalIn(
-            sessionId,
-            `document.querySelector('[data-testid="away-reminder-switch"]')?.getAttribute("aria-checked")`,
-          )) === "true",
+        ok: await guestCdp.evalIn(
+          guest.sessionId,
+          `Boolean(document.querySelector('[data-testid="away-settings-card"]') && document.querySelector('video')?.readyState >= 2)`,
+        ),
       }),
-      2000,
-      "reminder switch checked",
-    );
-    await cdp.send("Target.activateTarget", { targetId: bgTargetId });
-    await waitUntil(
-      async () => ({ ok: (await readSnap()).phaseBadge === "Away" }),
-      3000,
-      "enter Away before return breadcrumb",
-    );
-    await cdp.send("Target.activateTarget", { targetId: mainTarget.targetId });
-    await waitUntil(async () => ({ ok: Boolean((await readSnap()).breadcrumb) }), 3000, "breadcrumb re-enabled");
-
-    await cdp.evalIn(sessionId, `document.querySelector('[data-testid="away-disable-btn"]').click()`, true);
-    await waitUntil(
-      async () => {
-        const s = await readSnap();
-        return { ok: s.featureChecked === "false" && !s.breadcrumb, s };
-      },
-      3000,
-      "disable Away feature from breadcrumb",
+      15_000,
+      "Room Away settings card and video ready",
     );
 
-    await cdp.send("Target.activateTarget", { targetId: bgTargetId });
-    await sleep(1300);
-    const disabledAwaySnap = await readSnap();
+    const cardSnap = await guestCdp.evalIn(
+      guest.sessionId,
+      `(() => {
+        const text = (id) => document.querySelector('[data-testid="' + id + '"]')?.textContent?.trim() ?? '';
+        const radioDisabled = (id) => {
+          const el = document.querySelector('[data-testid="' + id + '"]');
+          const inp = el?.matches?.('input') ? el : el?.querySelector?.('input');
+          return Boolean(inp?.disabled || el?.closest?.('.ant-radio-wrapper-disabled'));
+        };
+        return {
+          lowestDisabled: radioDisabled('away-mode-lowestVariant'),
+          lowestReason: text('away-lock-reason-lowestVariant'),
+          audioDisabled: radioDisabled('away-mode-audioOnly'),
+          audioReason: text('away-lock-reason-audioOnly'),
+          bodyText: document.body.textContent ?? '',
+        };
+      })()`,
+    );
     assert(
-      disabledAwaySnap.phaseBadge?.includes("Đang xem"),
-      `[${browserName}] disabled Away feature must keep phase Watching, got ${disabledAwaySnap.phaseBadge}`,
+      cardSnap.lowestDisabled && cardSnap.lowestReason.includes("External URL"),
+      `Expected locked lowestVariant: ${JSON.stringify(cardSnap)}`,
     );
-    console.error(`  [pass] 5-6. Locked option reason, audioOnly, Đừng nhắc lại, and Tắt tính năng này`);
+    assert(
+      cardSnap.audioDisabled && cardSnap.audioReason.includes("External URL"),
+      `Expected locked audioOnly: ${JSON.stringify(cardSnap)}`,
+    );
+    assert(
+      !cardSnap.bodyText.includes("Đang hồi phục") && !cardSnap.bodyText.includes("Chờ Away"),
+      "Non-glossary Away label appeared in Room",
+    );
+    console.error(`  [pass] 2. Away settings wired into real Room with locked reasons and glossary labels`);
+
+    // 3. Bật phát, ẩn tab Guest -> chip Away, Wait for All không chờ Away; quay lại không báo nhầm breadcrumb.
+    await hostCdp.evalIn(host.sessionId, `document.querySelector('[data-testid="play"]').click()`, true);
+    await waitUntil(
+      async () => ({
+        ok: await guestCdp.evalIn(
+          guest.sessionId,
+          `Boolean(document.querySelector('video') && !document.querySelector('video').paused)`,
+        ),
+      }),
+      10_000,
+      "Guest video playing",
+    );
+
+    const coverTab = await guestCdp.send("Target.createTarget", { url: "about:blank" });
+    await waitUntil(
+      async () => ({
+        ok: await hostCdp.evalIn(
+          host.sessionId,
+          `(document.querySelector('[data-testid="room-viewers-card"]')?.textContent ?? '').includes('Away')`,
+        ),
+      }),
+      8_000,
+      "Host sees Guest as Away when tab is hidden",
+    );
+    await sleep(1_200);
+    const awayHostSnap = await hostCdp.evalIn(
+      host.sessionId,
+      `({
+        hasWait: Boolean(document.querySelector('[data-testid="wait-banner"]')),
+        chips: document.querySelector('[data-testid="room-viewers-card"]')?.textContent ?? '',
+      })`,
+    );
+    assert(!awayHostSnap.hasWait, `Wait for All must not wait for Away viewer: ${JSON.stringify(awayHostSnap)}`);
+
+    await guestCdp.send("Target.closeTarget", { targetId: coverTab.targetId });
+    await waitUntil(
+      async () => ({
+        ok: await guestCdp.evalIn(guest.sessionId, `document.visibilityState === 'visible'`),
+      }),
+      5_000,
+      "Guest tab visible again",
+    );
+    await sleep(400);
+    const returnSnap = await guestCdp.evalIn(
+      guest.sessionId,
+      `({
+        hasBreadcrumb: Boolean(document.querySelector('[data-testid="away-return-breadcrumb"]')),
+        bodyText: document.body.textContent ?? '',
+      })`,
+    );
+    assert(!returnSnap.hasBreadcrumb, `Client Playback without reduction must NOT show reduced-quality breadcrumb`);
+    assert(
+      !returnSnap.bodyText.includes("Đang hồi phục") && !returnSnap.bodyText.includes("Chờ Away"),
+      "Non-glossary label on return",
+    );
+    console.error(`  [pass] 3. Hidden tab -> Away, Wait for All never waits, no false return breadcrumb`);
+
+    // 4. Tắt công tắc giảm hình khi Away -> ẩn tab vẫn ở trạng thái Away và Wait for All vẫn không chờ.
+    await guestCdp.evalIn(
+      guest.sessionId,
+      `document.querySelector('[data-testid="away-feature-switch"]').click()`,
+      true,
+    );
+    await waitUntil(
+      async () => ({
+        ok: await guestCdp.evalIn(
+          guest.sessionId,
+          `document.querySelector('[data-testid="away-feature-switch"]')?.getAttribute('aria-checked') === 'false'`,
+        ),
+      }),
+      5_000,
+      "Away reduction switch disabled",
+    );
+    const coverTab2 = await guestCdp.send("Target.createTarget", { url: "about:blank" });
+    await waitUntil(
+      async () => ({
+        ok: await hostCdp.evalIn(
+          host.sessionId,
+          `(document.querySelector('[data-testid="room-viewers-card"]')?.textContent ?? '').includes('Away')`,
+        ),
+      }),
+      8_000,
+      "Host still sees Guest as Away when reduction switch is off",
+    );
+    await sleep(1_200);
+    const disabledWaitSnap = await hostCdp.evalIn(
+      host.sessionId,
+      `Boolean(document.querySelector('[data-testid="wait-banner"]'))`,
+    );
+    assert(!disabledWaitSnap, "Wait for All must not wait for Away viewer even when reduction is disabled");
+    await guestCdp.send("Target.closeTarget", { targetId: coverTab2.targetId });
+    console.error(`  [pass] 4. Disabling Away reduction still marks hidden tab Away (no Wait)`);
   } finally {
-    cdp?.close();
-    proc.kill();
-    await sleep(700);
-    await rm(profileDir, { recursive: true, force: true }).catch(() => {});
+    await closeBrowser(hostB);
+    await closeBrowser(guestB);
   }
 }
 
 async function main() {
   const requested = parseArgs(process.argv.slice(2));
-  const candidates = requested === "both" ? ["chrome", "edge"] : [requested];
-  const port = await getFreePort();
-  const baseUrl = `http://127.0.0.1:${port}/`;
-  const previewProc = await startPreviewServer(port);
+  const browsers =
+    requested === "both" ? ["chrome", "edge"] : requested === "chrome" || requested === "edge" ? [requested] : [];
+  assert(browsers.length > 0, `Unsupported --browser=${requested}`);
+
+  const releaseDll = path.join(repoRoot, "server", "Beko.Server", "bin", "Release", "net10.0", "Beko.Server.dll");
+  const debugDll = path.join(repoRoot, "server", "Beko.Server", "bin", "Debug", "net10.0", "Beko.Server.dll");
+  const serverDll = existsSync(releaseDll) ? releaseDll : existsSync(debugDll) ? debugDll : null;
+  if (!serverDll) {
+    throw new Error("Missing built Beko.Server.dll. Run: dotnet build server/Beko.slnx -c Release");
+  }
+
+  const workDir = await mkdtemp(path.join(os.tmpdir(), "beko-away-e2e-"));
+  const dbPath = path.join(workDir, "beko.db");
+  const auxPort = await getFreePort();
+  const serverPort = await getFreePort();
+  const webPort = await getFreePort();
+
+  const firstKind = browsers.find((k) => resolveBrowserPath(k));
+  const firstBin = firstKind ? resolveBrowserPath(firstKind) : null;
+  assert(firstBin, "No Chrome/Edge binary found for Away E2E test");
+  const prep = await launchBrowser(firstBin, firstKind);
+  let sampleWebm;
+  try {
+    sampleWebm = await recordSampleWebmBytes(prep.cdp, 18_000);
+    await writeFile(path.join(workDir, "clip.webm"), sampleWebm);
+  } finally {
+    await closeBrowser(prep);
+  }
+
+  const auxSrv = await startAuxMediaServer(auxPort, sampleWebm);
+  const serverProc = spawn("dotnet", [serverDll], {
+    cwd: path.join(repoRoot, "server", "Beko.Server"),
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      ASPNETCORE_URLS: `http://127.0.0.1:${serverPort}`,
+      BEKO_ADMIN_PASSWORD: ADMIN_SECRET,
+      BEKO_DB_PATH: dbPath,
+      BEKO_MEDIA_URL: `http://127.0.0.1:${auxPort}`,
+      BEKO_MEDIA_ROOT: workDir,
+    },
+  });
+  await waitForHttpHealth(`http://127.0.0.1:${serverPort}/api/health`);
+
+  const viteBin = path.join(webDir, "node_modules", "vite", "bin", "vite.js");
+  const viteProc = spawn(process.execPath, [viteBin, "--port", String(webPort), "--strictPort"], {
+    cwd: webDir,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, BEKO_SERVER_URL: `http://127.0.0.1:${serverPort}` },
+  });
+  const baseUrl = `http://127.0.0.1:${webPort}`;
+  await waitForHttpHealth(baseUrl, 30_000);
 
   try {
     let ran = 0;
-    for (const b of candidates) {
-      const bin = resolveBrowserPath(b);
+    for (const kind of browsers) {
+      const bin = resolveBrowserPath(kind);
       if (!bin) {
-        if (requested !== "both") {
-          throw new Error(`Requested browser not found: ${b}`);
-        }
-        console.error(`[skip] ${b} binary not found on this machine`);
+        console.error(`[skip] ${kind} binary not found`);
         continue;
       }
-      await runBrowserE2E(b, bin, baseUrl);
+      await runBrowserE2E(kind, bin, baseUrl, auxPort);
       ran += 1;
     }
-    if (ran === 0) {
-      throw new Error("No supported browser (Chrome/Edge) found to run E2E tests.");
-    }
-    console.error(`\nAWAY E2E PASSED (${ran} browser(s) verified).`);
+    assert(ran > 0, "No supported browser found to run Away E2E.");
+    console.error(`\nROOM AWAY E2E PASSED (${ran} browser(s) verified).`);
   } finally {
-    previewProc.kill();
+    viteProc.kill();
+    serverProc.kill();
+    auxSrv.closeAllConnections?.();
+    auxSrv.close();
+    await sleep(500);
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+await main();
