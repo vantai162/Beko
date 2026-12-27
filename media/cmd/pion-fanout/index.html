@@ -127,6 +127,91 @@
         let finished = false;
         let lastFrameMeta = null;
 
+        // #5: vòng điều khiển kín. Trình duyệt chỉ đo và áp mức server trả về; luật điều khiển nằm ở playout_control.go.
+        const NTP_EPOCH_OFFSET_MS = 2208988800000;
+        const FLOOR_WINDOW_MS = 10000;
+        const controlled = serverOffer.control !== "none";
+        const receiverOf = (kind) => pc.getReceivers().find((r) => r.track?.kind === kind);
+        const median = (xs) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
+        let tickFrames = [];
+        let arrivals = [];
+        let lastJb = {};
+        let captureRef = null;
+
+        // PTS của frame theo giờ server, từ abs-capture-time (sai số <= 0,5 ms, #70), không dùng baseWallMs.
+        function ptsEpochMs(rtp) {
+          const src = receiverOf("video")?.getSynchronizationSources()[0];
+          if (src?.captureTimestamp) {
+            captureRef = { rtp: src.rtpTimestamp, ms: src.captureTimestamp - NTP_EPOCH_OFFSET_MS };
+          }
+          return captureRef ? captureRef.ms + ((rtp - captureRef.rtp) | 0) / 90 : null;
+        }
+
+        function noteFrame(metadata, presentedAtMs, submittedAtMs, receiveTimeMs) {
+          const pts = ptsEpochMs(metadata.rtpTimestamp);
+          if (pts === null || receiveTimeMs === null) return;
+          tickFrames.push({ e2e: presentedAtMs - pts, render: presentedAtMs - submittedAtMs });
+          arrivals.push({ at: presentedAtMs, transit: receiveTimeMs - pts });
+        }
+
+        function jbDelta(kind, stat) {
+          const prev = lastJb[kind];
+          lastJb[kind] = stat;
+          const n = prev && stat ? stat.jitterBufferEmittedCount - prev.jitterBufferEmittedCount : 0;
+          if (n <= 0) return null;
+          const avg = (key) => ((stat[key] - prev[key]) / n) * 1000;
+          return { actualMs: avg("jitterBufferDelay"), minimumMs: avg("jitterBufferMinimumDelay") };
+        }
+
+        async function controlTick() {
+          const stats = { video: null, audio: null };
+          (await pc.getStats()).forEach((s) => {
+            if (s.type === "inbound-rtp") stats[s.kind] = s;
+          });
+          const nowMs = toEpochMs(performance.now());
+          const frames = tickFrames;
+          tickFrames = [];
+          arrivals = arrivals.filter((a) => nowMs - a.at < FLOOR_WINDOW_MS);
+          const vJb = jbDelta("video", stats.video);
+          const aJb = jbDelta("audio", stats.audio);
+          const report = { nowMs, floorMs: 0, video: null, audio: null };
+          if (frames.length >= 5 && vJb) {
+            const e2eMs = median(frames.map((f) => f.e2e));
+            const sorted = arrivals.map((a) => a.transit).sort((a, b) => a - b);
+            const lateArrival = sorted[Math.floor((sorted.length - 1) * 0.99)];
+            // Sàn: thấp nhất mà Viewer này còn theo kịp, theo gói tới trễ nhất và theo mức tối thiểu tự nhiên của Chrome.
+            report.floorMs = Math.max(
+              lateArrival + median(frames.map((f) => f.render)),
+              e2eMs - vJb.actualMs + vJb.minimumMs,
+            );
+            report.video = { e2eMs, ...vJb };
+          }
+          if (aJb && stats.audio.estimatedPlayoutTimestamp) {
+            const e2eMs =
+              stats.audio.timestamp - (stats.audio.estimatedPlayoutTimestamp - NTP_EPOCH_OFFSET_MS);
+            report.audio = { e2eMs, ...aJb };
+            // NetEq cần đệm nhiều hơn hình trên mạng jitter cao; bỏ qua thì tiếng của Viewer chậm nhất trễ hơn cả Room.
+            if (report.video) report.floorMs = Math.max(report.floorMs, e2eMs - aJb.actualMs + aJb.minimumMs);
+          }
+          const resp = await fetch(`/control?viewer=${encodeURIComponent(viewerId)}`, {
+            method: "POST",
+            body: JSON.stringify(report),
+          });
+          const reply = await resp.json();
+          if (serverOffer.control === "pd") return;
+          if (reply.videoMs !== null) receiverOf("video").jitterBufferTarget = reply.videoMs;
+          if (reply.audioMs !== null) receiverOf("audio").jitterBufferTarget = reply.audioMs;
+        }
+
+        if (controlled) {
+          (async () => {
+            while (!finished) {
+              await controlTick().catch((err) => console.error(err));
+              await new Promise((r) => setTimeout(r, serverOffer.controlIntervalMs));
+            }
+          })();
+        }
+
         function onVideoFrame(_now, metadata) {
           const presentedAtMs = toEpochMs(metadata.expectedDisplayTime);
           const submittedAtMs = toEpochMs(metadata.presentationTime);
@@ -140,6 +225,7 @@
             }
           }
           lastFrameMeta = metadata;
+          if (controlled) noteFrame(metadata, presentedAtMs, submittedAtMs, receiveTimeMs);
           if (!finished && presentedAtMs >= measureStart && presentedAtMs <= measureEnd) {
             frames.push({
               rtpTimestamp: metadata.rtpTimestamp ?? null,
@@ -179,6 +265,9 @@
                   framesReceived: s.framesReceived ?? 0,
                   framesDecoded: s.framesDecoded ?? 0,
                   framesDropped: s.framesDropped ?? 0,
+                  freezeCount: s.freezeCount ?? 0,
+                  totalFreezesDuration: s.totalFreezesDuration ?? 0,
+                  frameHeight: s.frameHeight ?? 0,
                   keyFramesDecoded: s.keyFramesDecoded ?? 0,
                   jitter: s.jitter ?? 0,
                   jitterBufferDelay: s.jitterBufferDelay ?? 0,
@@ -209,6 +298,9 @@
                   estimatedPlayoutTimestamp: s.estimatedPlayoutTimestamp ?? null,
                   insertedSamplesForDeceleration: s.insertedSamplesForDeceleration ?? 0,
                   removedSamplesForAcceleration: s.removedSamplesForAcceleration ?? 0,
+                  concealedSamples: s.concealedSamples ?? 0,
+                  silentConcealedSamples: s.silentConcealedSamples ?? 0,
+                  totalSamplesReceived: s.totalSamplesReceived ?? 0,
                 };
               } else if (s.type === "candidate-pair" && s.state === "succeeded") {
                 pairStat = {

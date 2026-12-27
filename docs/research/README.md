@@ -28,3 +28,4 @@ tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](sc
 | [media-delivery.md](media-delivery.md) | Thiết kế #47: Direct Play, Remux, Transcode từ server, dùng chung Variant, trục thời gian PTS; cổng đo PTS và bộ cờ ffmpeg đã chốt |
 | [self-host-network.md](self-host-network.md) | Mạng khi self-host: port forwarding / TURN / tunnel, đo upload server và sai số |
 | [pion-fanout-skew.md](pion-fanout-skew.md) | Prototype Pion fan-out tới 5 tab: Skew tự nhiên LAN/mạng hỗn hợp/throttling, phân rã nguồn lệch, NACK, SR theo PTS và `abs-capture-time` |
+| [server-stream-sync.md](server-stream-sync.md) | Vòng điều khiển kín từng Viewer cho Server Stream: `jitterBufferTarget` so với `playout-delay`, độ trễ phải trả, đổi mạng và đổi Variant giữa chừng; mục tiêu Skew (Server Stream, Media File) |

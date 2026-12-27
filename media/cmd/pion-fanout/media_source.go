@@ -26,13 +26,15 @@ type AudioFrame struct {
 }
 
 type MediaAssets struct {
-	FPS          int
-	BitrateKbps  int
-	VideoFrames  []VideoFrame
-	AudioFrames  []AudioFrame
-	VideoPath    string
-	AudioPath    string
-	KeyframeStep int
+	FPS         int
+	BitrateKbps int
+	VideoFrames []VideoFrame
+	AudioFrames []AudioFrame
+	// LowVideoFrames cùng số frame và cùng vị trí keyframe với VideoFrames.
+	LowVideoFrames []VideoFrame
+	VideoPath      string
+	AudioPath      string
+	KeyframeStep   int
 }
 
 // ensureTestMedia tạo cặp video H.264 Baseline (không B-frame, repeat-headers=1, GOP = fps) và Opus 20 ms nếu chưa có.

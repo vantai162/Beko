@@ -42,6 +42,7 @@ type viewerSession struct {
 	PC        *webrtc.PeerConnection
 	Netem     *netemPacketConn
 	Telemetry *telemetryCollector
+	Control   *viewerControl
 	JoinedAt  time.Time
 }
 
@@ -51,6 +52,9 @@ type serverState struct {
 	absCaptureTime bool
 	flexFec        bool
 	nackSize       uint16
+	controlMode    string
+	commonMs       float64
+	room           *RoomTarget
 
 	mu      sync.Mutex
 	viewers map[string]*viewerSession
@@ -67,6 +71,11 @@ func main() {
 	flexFec := flag.Bool("flexfec", false, "đăng ký FlexFEC-03 trong SDP để kiểm chứng Chrome negotiate (#28 Q5)")
 	nackSize := flag.Uint("nack-size", NackResponderSizeDefault, "cỡ bộ đệm NACK responder (luỹ thừa của 2)")
 	encodeJitterMs := flag.Float64("encode-jitter-ms", 0, "dao động giả lập lúc encoder nhả frame (ms) để đối chiếu SR")
+	controlMode := flag.String("control", controlNone, "cơ chế Synchronized Playout: none | common | jbt | pd (#5)")
+	commonMs := flag.Float64("common-ms", 300, "jitterBufferTarget chung khi -control=common (ms)")
+	roomTargetMs := flag.Float64("room-target-ms", 0, "độ trễ đầu-cuối cố định của Room (ms); 0 là tự chọn theo Viewer chậm nhất")
+	marginMs := flag.Float64("margin-ms", RoomTargetMarginMs, "khoảng dư trên mức sàn của Viewer chậm nhất (ms)")
+	lowKbps := flag.Int("low-kbps", 0, "bitrate của Variant thấp để thử đổi Variant giữa chừng (kbit/s); 0 là tắt")
 	flag.Parse()
 
 	videoPath, audioPath, err := ensureTestMedia(*mediaDir, *fps, *durationS, *bitrateKbps)
@@ -91,6 +100,15 @@ func main() {
 		AudioPath:    audioPath,
 		KeyframeStep: *fps,
 	}
+	if *lowKbps > 0 {
+		lowPath, _, err := ensureTestMedia(*mediaDir, *fps, *durationS, *lowKbps)
+		if err != nil {
+			log.Fatalf("chuẩn bị Variant thấp thất bại: %v", err)
+		}
+		if assets.LowVideoFrames, err = loadH264Frames(lowPath); err != nil {
+			log.Fatalf("đọc Variant thấp thất bại: %v", err)
+		}
+	}
 	broadcaster, err := newBroadcaster(assets, *encodeJitterMs, time.Now)
 	if err != nil {
 		log.Fatalf("khởi tạo broadcaster thất bại: %v", err)
@@ -104,6 +122,9 @@ func main() {
 		absCaptureTime: *absCaptureTime,
 		flexFec:        *flexFec,
 		nackSize:       uint16(*nackSize),
+		controlMode:    *controlMode,
+		commonMs:       *commonMs,
+		room:           NewRoomTarget(*roomTargetMs, *marginMs),
 		viewers:        make(map[string]*viewerSession),
 	}
 
@@ -116,6 +137,10 @@ func main() {
 	mux.HandleFunc("/answer", state.handleAnswer)
 	mux.HandleFunc("/status", state.handleStatus)
 	mux.HandleFunc("/server-frames", state.handleServerFrames)
+	mux.HandleFunc("POST /control", state.handleControl)
+	mux.HandleFunc("/control-log", state.handleControlLog)
+	mux.HandleFunc("POST /profile", state.handleSetProfile)
+	mux.HandleFunc("POST /layer", state.handleSetLayer)
 
 	log.Printf("pion-fanout nghe tại http://%s (fps=%d, bitrate=%dk, sr=%s, absCapture=%v, flexfec=%v, nack=%d, frames=%d)",
 		*addr, *fps, *bitrateKbps, *srMode, *absCaptureTime, *flexFec, *nackSize, len(vFrames))
@@ -153,7 +178,8 @@ func (s *serverState) handleJoin(w http.ResponseWriter, r *http.Request) {
 		flexFec = false
 	}
 
-	pc, netemConn, collector, err := s.newPeerConnection(viewerID, profile, srMode, flexFec)
+	control := &viewerControl{mode: s.controlMode, commonMs: s.commonMs, playoutDelay: &playoutDelayValue{}}
+	pc, netemConn, collector, err := s.newPeerConnection(viewerID, profile, srMode, flexFec, control)
 	if err != nil {
 		http.Error(w, "tạo PeerConnection thất bại: "+err.Error(), http.StatusInternalServerError)
 		return
@@ -213,6 +239,7 @@ func (s *serverState) handleJoin(w http.ResponseWriter, r *http.Request) {
 		PC:        pc,
 		Netem:     netemConn,
 		Telemetry: collector,
+		Control:   control,
 		JoinedAt:  time.Now(),
 	}
 	s.mu.Unlock()
@@ -235,6 +262,8 @@ func (s *serverState) handleJoin(w http.ResponseWriter, r *http.Request) {
 		"baseVideoRTP":      s.broadcaster.videoClock.BaseRTP,
 		"baseAudioRTP":      s.broadcaster.audioClock.BaseRTP,
 		"fps":               s.broadcaster.assets.FPS,
+		"control":           s.controlMode,
+		"controlIntervalMs": PlayoutControlInterval.Milliseconds(),
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
@@ -265,7 +294,7 @@ func (s *serverState) handleAnswer(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *serverState) newPeerConnection(viewerID string, profile NetProfile, srMode string, flexFec bool) (*webrtc.PeerConnection, *netemPacketConn, *telemetryCollector, error) {
+func (s *serverState) newPeerConnection(viewerID string, profile NetProfile, srMode string, flexFec bool, control *viewerControl) (*webrtc.PeerConnection, *netemPacketConn, *telemetryCollector, error) {
 	udpConn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 0})
 	if err != nil {
 		return nil, nil, nil, err
@@ -282,6 +311,10 @@ func (s *serverState) newPeerConnection(viewerID string, profile NetProfile, srM
 		ext := webrtc.RTPHeaderExtensionCapability{URI: AbsCaptureTimeURI}
 		_ = me.RegisterHeaderExtension(ext, webrtc.RTPCodecTypeVideo)
 		_ = me.RegisterHeaderExtension(ext, webrtc.RTPCodecTypeAudio)
+	}
+
+	if control.mode == controlPD {
+		_ = me.RegisterHeaderExtension(webrtc.RTPHeaderExtensionCapability{URI: PlayoutDelayURI}, webrtc.RTPCodecTypeVideo)
 	}
 
 	ir := &interceptor.Registry{}
@@ -321,6 +354,11 @@ func (s *serverState) newPeerConnection(viewerID string, profile NetProfile, srM
 
 	collector := newTelemetryCollector(time.Now)
 	ir.Add(collector)
+	if control.mode == controlPD {
+		ir.Add(newPlayoutDelayFactory(control.playoutDelay))
+	}
+	// Thêm sau cùng để chạy trước mọi interceptor khác: NACK responder phải thấy sequence number đã viết lại.
+	ir.Add(&seqRewriterFactory{})
 
 	se := webrtc.SettingEngine{}
 	se.SetICEUDPMux(udpMux)
