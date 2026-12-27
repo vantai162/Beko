@@ -145,4 +145,38 @@ describe("viewerQuality", () => {
     });
     expect(report({ method: "audioOnly", label: null, chosen: false, detail: null }).variantId).toBe("Chỉ âm thanh");
   });
+
+  it("reports YouTube / External URL quality cleanly and does not claim transcode when Away", () => {
+    const ytSource: RoomSourceSpec = {
+      source: "externalUrl",
+      deliveryMode: "clientPlayback",
+      playoutPriority: null,
+      target: "https://www.youtube.com/watch?v=M7lc1UVf-VE",
+      media: null,
+    };
+    const watching = buildViewerQualityReport({
+      sourceSpec: ytSource,
+      playing: null,
+      videoDims: null,
+      trackDecisions: [],
+      isAway: false,
+      awayFeatureEnabled: true,
+      awayMode: "lowestVariant",
+    });
+    expect(watching.variantId).toContain("YouTube IFrame");
+    expect(watching.degradedFrom).toBeNull();
+
+    const awayYt = buildViewerQualityReport({
+      sourceSpec: ytSource,
+      playing: null,
+      videoDims: null,
+      trackDecisions: [],
+      isAway: true,
+      awayFeatureEnabled: true,
+      awayMode: "audioOnly",
+    });
+    expect(awayYt.variantId).toContain("YouTube IFrame");
+    expect(awayYt.degradedFrom).toBeNull();
+    expect(awayYt.detail).toContain("External URL");
+  });
 });

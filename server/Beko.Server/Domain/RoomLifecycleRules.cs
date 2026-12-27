@@ -69,14 +69,15 @@ public static class RoomLifecycleRules
 
     public static bool CanAcceptMediaEndedReport(Anchor anchor, string sourceKind, long? durationMs, long nowMs)
     {
-        if (!string.Equals(sourceKind, SourceKinds.MediaFile, StringComparison.Ordinal))
+        if (!string.Equals(sourceKind, SourceKinds.MediaFile, StringComparison.Ordinal) &&
+            !string.Equals(sourceKind, SourceKinds.ExternalUrl, StringComparison.Ordinal))
         {
             return false;
         }
 
         if (durationMs is not { } dur || dur <= 0)
         {
-            return true;
+            return anchor.Playing;
         }
 
         var currentPos = Playhead.PositionAt(anchor, nowMs);
@@ -86,7 +87,8 @@ public static class RoomLifecycleRules
     public static RoomSourceSpec SanitizeSourceForRestart(RoomSourceSpec spec)
     {
         ArgumentNullException.ThrowIfNull(spec);
-        if (string.Equals(spec.Source, SourceKinds.MediaFile, StringComparison.Ordinal))
+        if (string.Equals(spec.Source, SourceKinds.MediaFile, StringComparison.Ordinal) ||
+            string.Equals(spec.Source, SourceKinds.ExternalUrl, StringComparison.Ordinal))
         {
             return spec;
         }

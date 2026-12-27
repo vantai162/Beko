@@ -34,10 +34,15 @@ export const YOUTUBE_DEFAULT_RATE_DELTA = 0.05;
 export const YOUTUBE_COARSE_RATE_DELTA = 0.25;
 
 // Tham số Drift Correction đã kiểm chứng trên lab 5 & 2 cửa sổ Chrome/Edge ([R0] + #4).
+export const YOUTUBE_SAMPLE_INTERVAL_MS = 100;
 export const YOUTUBE_ERROR_WINDOW_MS = 500;
 export const YOUTUBE_DEAD_ZONE_MS = 15;
 export const YOUTUBE_RATE_ENTER_MS = 35;
 export const YOUTUBE_SEEK_THRESHOLD_MS = 250;
+// Lựa chọn UX: slightly above max measured seekTo latency (~455 ms in [R0]) so seekTo resolves reliably for commands/Joining.
+export const YOUTUBE_SEEK_RESOLVE_TIMEOUT_MS = 700;
+// Lựa chọn UX: đủ sau playVideo() để nhận biết Chromium chặn autoplay có tiếng và chuyển tạm mute nếu cần.
+export const YOUTUBE_AUTOPLAY_CHECK_MS = 450;
 // Lựa chọn: chặn bão seek khi seekTo mất 300–455 ms tải lại.
 export const YOUTUBE_SEEK_COOLDOWN_MS = 3_500;
 export const YOUTUBE_INITIAL_SEEK_LEAD_MS = 110;

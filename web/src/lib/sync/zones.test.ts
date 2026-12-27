@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CLIENT_PLAYBACK_ZONES,
   SERVER_STREAM_ZONES,
+  YOUTUBE_PLAYBACK_ZONES,
   initialZoneState,
   nextZoneState,
   startRecovery,
@@ -164,7 +165,7 @@ describe("zones", () => {
   });
 
   it("has a set of thresholds for each Delivery Mode, with a hysteresis band", () => {
-    for (const thresholds of [CLIENT_PLAYBACK_ZONES, SERVER_STREAM_ZONES]) {
+    for (const thresholds of [CLIENT_PLAYBACK_ZONES, SERVER_STREAM_ZONES, YOUTUBE_PLAYBACK_ZONES]) {
       expect(thresholds.inSyncEnterMs).toBeLessThan(thresholds.inSyncExitMs);
       expect(thresholds.settleMs).toBeGreaterThanOrEqual(thresholds.leaveDwellMs);
     }

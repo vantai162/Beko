@@ -8,6 +8,7 @@ type LagNoticeProps = Pick<
 > & {
   sourceHeight: number;
   hasAudio: boolean;
+  skipSummary?: string | null;
 };
 
 // Degrade then Skip đang làm gì với người này, và lối thoát của họ. Tắt hình chỉ khi họ tự bấm (quality.md mục 18).
@@ -20,6 +21,7 @@ export function LagNotice({
   skipped,
   sourceHeight,
   hasAudio,
+  skipSummary = null,
 }: LagNoticeProps) {
   if (!degraded && skipped === null) {
     return null;
@@ -39,7 +41,7 @@ export function LagNotice({
           <span>
             {degraded?.detail ?? (skipped && LAG_CAUSE_TEXT[skipped])}{" "}
             {skipped !== null
-              ? `Vẫn lag mà ${skipReason}, nên bạn được nhảy để theo kịp phòng.`
+              ? (skipSummary ?? `Vẫn lag mà ${skipReason}, nên bạn được nhảy để theo kịp phòng.`)
               : "Beko tự lên lại khi ổn định."}
           </span>
           <Space wrap>

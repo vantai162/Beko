@@ -1,5 +1,6 @@
 import type { AwayModeSetting } from "~/lib/away/away";
 import type { PlaybackMethodKind, RoomSourceSpec, RoomViewer, VariantChangeReason, ViewerState } from "~/lib/contracts";
+import { parseExternalUrlTarget } from "~/lib/external/externalUrl";
 import { DELIVERY_MODE_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import type { ViewerTrackDecision } from "~/modules/player/player.hooks";
 
@@ -53,6 +54,17 @@ function resolveBaseMediaQuality(input: ViewerQualityInput): {
   detail: string | null;
 } {
   const { sourceSpec, playing, videoDims, trackDecisions } = input;
+  if (sourceSpec.source === "externalUrl") {
+    const parsed = parseExternalUrlTarget(sourceSpec.target);
+    const kindLabel =
+      parsed.kind === "youtube" ? "YouTube IFrame" : parsed.kind === "directVideo" ? "Video trực tiếp" : "Chưa có link";
+    return {
+      label: `${SOURCE_LABELS.externalUrl} · ${kindLabel} · ${DELIVERY_MODE_LABELS[sourceSpec.deliveryMode]}`,
+      hasVideo: parsed.kind !== "empty",
+      reason: "auto",
+      detail: parsed.kind === "invalid" ? parsed.reason : null,
+    };
+  }
   if (sourceSpec.source !== "mediaFile") {
     const modeLabel = DELIVERY_MODE_LABELS[sourceSpec.deliveryMode];
     const extra = sourceSpec.deliveryMode === "serverStream" ? " · WebRTC Opus stereo" : "";
@@ -126,6 +138,15 @@ function resolveBaseMediaQuality(input: ViewerQualityInput): {
 // Tính chất lượng đang phát thật sự của Viewer để gửi qua RoomViewers (quality.md mục 5, 21; sync-policy.md mục 13, 18).
 export function buildViewerQualityReport(input: ViewerQualityInput): ActiveViewerQualityReport {
   const base = resolveBaseMediaQuality(input);
+
+  if (input.isAway && input.awayFeatureEnabled && input.sourceSpec.source === "externalUrl") {
+    return {
+      variantId: base.label,
+      reason: "auto",
+      degradedFrom: null,
+      detail: "Tab ẩn (Away): External URL giữ nguyên luồng bên thứ ba, âm thanh tiếp tục phát.",
+    };
+  }
 
   if (input.isAway && input.awayFeatureEnabled) {
     if (input.awayMode === "audioOnly") {

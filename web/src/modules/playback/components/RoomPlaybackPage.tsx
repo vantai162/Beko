@@ -14,6 +14,7 @@ import { BreakRequestBanner } from "~/modules/playback/components/BreakRequestBa
 import { ClaimHostModal } from "~/modules/playback/components/ClaimHostModal";
 import { ClockStatusCard } from "~/modules/playback/components/ClockStatusCard";
 import { DegradeSetting } from "~/modules/playback/components/DegradeSetting";
+import { ExternalUrlPlayer } from "~/modules/playback/components/ExternalUrlPlayer";
 import { FilmEndedBanner } from "~/modules/playback/components/FilmEndedBanner";
 import { HostGraceBanner } from "~/modules/playback/components/HostGraceBanner";
 import { InviteLinkCard } from "~/modules/playback/components/InviteLinkCard";
@@ -33,6 +34,7 @@ import { WaitBanner } from "~/modules/playback/components/WaitBanner";
 import {
   useBreakCountdown,
   useDeviceBaselineProbe,
+  useExternalUrlPlayback,
   useHostGraceCountdown,
   useLiveDelaySeconds,
   useMediaFilePlayback,
@@ -43,7 +45,7 @@ import {
   useServerOverloadReport,
   useWaitCountdown,
 } from "~/modules/playback/playback.hooks";
-import type { DegradeHandle } from "~/modules/playback/playback.types";
+import type { DegradeHandle, ExternalPlayoutHandle } from "~/modules/playback/playback.types";
 import { formatQualityCeilingSummary, jumpToLiveAccess } from "~/lib/roomSettings";
 import { useViewerCapabilities } from "~/modules/player/player.hooks";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
@@ -65,10 +67,19 @@ export function RoomPlaybackPage() {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playerRef = useRef<MediaPlayer>(null);
   const degradeRef = useRef<DegradeHandle>(null);
+  const externalPlayoutRef = useRef<ExternalPlayoutHandle>(null);
   const sourceCardRef = useRef<HTMLDivElement>(null);
   const [videoMeta, setVideoMeta] = useState<{ sourceKey: string; width: number; height: number } | null>(null);
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
-  const sync = usePlaybackSync(joinInviteCode, confirmedDisplayName, canJoin, videoRef, playerRef, degradeRef);
+  const sync = usePlaybackSync(
+    joinInviteCode,
+    confirmedDisplayName,
+    canJoin,
+    videoRef,
+    playerRef,
+    degradeRef,
+    externalPlayoutRef,
+  );
 
   const currentSourceKey = `${sync.sourceSpec.source}:${sync.sourceSpec.target ?? ""}`;
   const activeVideoDims = useMemo(
@@ -116,6 +127,12 @@ export function RoomPlaybackPage() {
     joinedSnapshot && isMediaFile && sync.sourceSpec.target && playbackRequest
       ? { room: joinedSnapshot, sourceSeq: sync.sourceSeq, playback: playbackRequest, ceilingKey, sourceHeight }
       : null,
+    degradeRef,
+  );
+  const externalPlayback = useExternalUrlPlayback(
+    sync.sourceSpec.source === "externalUrl",
+    sync.sourceSeq,
+    sync.sourceSpec.target,
     degradeRef,
   );
   const playerEvents = useMemo(
@@ -495,7 +512,7 @@ export function RoomPlaybackPage() {
 
         <div ref={sourceCardRef}>
           <RoomSourceCard
-            key={sync.sourceSeq}
+            key={`${sync.sourceSeq}:${sync.sourceSpec.source}:${sync.sourceSpec.deliveryMode}:${sync.sourceSpec.target ?? ""}`}
             roomSource={sync.sourceSpec}
             sourceSeq={sync.sourceSeq}
             isHost={isHost}
@@ -616,6 +633,75 @@ export function RoomPlaybackPage() {
                   />
                 )}
               </>
+            ) : sync.sourceSpec.source === "externalUrl" ? (
+              <>
+                <Typography.Text type="secondary" data-testid="external-url-target-summary">
+                  {sync.sourceSpec.target
+                    ? `Đang mở link ngoài: ${sync.sourceSpec.target}`
+                    : "Chưa có đường dẫn External URL: Host dán link YouTube hoặc URL video trực tiếp ở thẻ Source phía trên."}
+                </Typography.Text>
+                <LagNotice
+                  allowDegrade={false}
+                  choose={playback.choose}
+                  degraded={null}
+                  dismissSkipped={externalPlayback.dismissSkipped}
+                  restoreChosen={playback.restoreChosen}
+                  skipped={externalPlayback.skipped}
+                  sourceHeight={sourceHeight}
+                  hasAudio={false}
+                  skipSummary="External URL không đổi được chất lượng bên thứ ba, nên bạn được nhảy thẳng tới vị trí của phòng."
+                />
+                {sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
+                <FilmEndedBanner
+                  mediaEnded={sync.mediaEnded}
+                  isHost={isHost}
+                  onPickNextSource={() => sourceCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+                />
+                <ExternalUrlPlayer
+                  target={sync.sourceSpec.target}
+                  sourceSeq={sync.sourceSeq}
+                  hidden={false}
+                  isHost={isHost}
+                  playbackControl={sync.playbackControl}
+                  roomPlaying={sync.roomPlaying}
+                  joined={joined}
+                  merging={sync.joining !== null}
+                  isAway={sync.isAway}
+                  retryAttempt={externalPlayback.retryAttempt}
+                  failure={externalPlayback.failure}
+                  externalPlayoutRef={externalPlayoutRef}
+                  videoRef={videoRef}
+                  playerRef={playerRef}
+                  onSoundBlocked={sync.reportSoundBlocked}
+                  onReady={sync.onExternalReady}
+                  onFailure={externalPlayback.setFailure}
+                  onExternalFailedFlag={sync.setExternalFailed}
+                  onRetry={() => {
+                    sync.setExternalFailed(false);
+                    externalPlayback.retry();
+                  }}
+                  onSwitchToVirtualBrowser={() =>
+                    void sync
+                      .changeSource({
+                        source: "virtualBrowser",
+                        deliveryMode: "serverStream",
+                        playoutPriority: "synchronized",
+                        target: sync.sourceSpec.target,
+                      })
+                      .catch(() => undefined)
+                  }
+                  onEnded={sync.reportMediaEnded}
+                  onSkipToRoom={sync.skipToRoom}
+                  onRoomTarget={sync.roomTarget}
+                  onVideoDimensions={(width, height) => setVideoMeta({ sourceKey: currentSourceKey, width, height })}
+                  onVideoLoaded={sync.onVideoLoaded}
+                />
+                <DegradeSetting
+                  allow={playback.allowDegrade}
+                  lockedReason="Beko không đổi được chất lượng của link ngoài, nên khi lag bạn được nhảy tới vị trí của phòng."
+                  onChange={playback.setAllowDegrade}
+                />
+              </>
             ) : (
               <Alert
                 type="info"
@@ -626,13 +712,6 @@ export function RoomPlaybackPage() {
                     ? `Mục tiêu: ${sync.sourceSpec.target}. Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo.`
                     : "Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo."
                 }
-              />
-            )}
-            {sync.sourceSpec.source === "externalUrl" && (
-              <DegradeSetting
-                allow={playback.allowDegrade}
-                lockedReason="Beko không đổi được chất lượng của link ngoài, nên khi lag bạn được nhảy tới vị trí của phòng."
-                onChange={playback.setAllowDegrade}
               />
             )}
             <PlaybackControls
