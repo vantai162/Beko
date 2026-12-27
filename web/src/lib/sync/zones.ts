@@ -159,3 +159,10 @@ export const SERVER_STREAM_ZONES: ZoneThresholds = {
   ...CLIENT_PLAYBACK_ZONES,
   correctingTimeoutMs: 10_000,
 };
+
+// External URL · YouTube IFrame API (#81): bước chỉnh tốc độ ±0.05 (50 ms/s) dưới ngưỡng seek 250 ms + 1,4 s ổn định
+// sau seek cần tối đa ~6,1–7,1 s để kéo hết lệch về In sync, vượt 5 s của Media File (7% / 20 ms rVFC).
+export const YOUTUBE_PLAYBACK_ZONES: ZoneThresholds = {
+  ...CLIENT_PLAYBACK_ZONES,
+  correctingTimeoutMs: 10_000,
+};

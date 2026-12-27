@@ -1,4 +1,5 @@
 import type {
+  Anchor,
   ClaimHostRequest,
   ClaimHostResponse,
   HostGrace,
@@ -31,9 +32,12 @@ import type {
   ViewerCapabilitySnapshot,
   WaitTimeoutChange,
 } from "~/lib/contracts";
+import type { ExternalPlaybackFailure } from "~/lib/external/externalUrl";
+import type { YouTubeDriftAction } from "~/lib/external/youtubePlayout";
 import type { MediaPlayer, PlayerFailure, RoomTarget } from "~/lib/playback/mediaPlayer";
 import type { VariantStep } from "~/lib/playback/degradeSteps";
 import type { PlaybackChoice, PlaybackRequest } from "~/lib/playback/playbackRequest";
+import type { PlayoutTarget } from "~/lib/sync/commands";
 import type { LagCause } from "~/lib/sync/degradeController";
 import type { FormattedRoomNotice } from "~/lib/roomNotices";
 import type { JoinPhase } from "~/lib/sync/joining";
@@ -199,9 +203,47 @@ export type PlaybackSync = {
   // Trình duyệt chặn tự phát có tiếng: video đang chạy không tiếng tới khi người xem bấm vào trang.
   soundBlocked: boolean;
   enableSound: () => void;
+  reportSoundBlocked: (blocked: boolean) => void;
   onVideoLoaded: () => void;
+  // External URL (YouTube) sẵn sàng hoặc đổi trạng thái lỗi: đánh thức Joining nếu đang chờ.
+  onExternalReady: () => void;
+  setExternalFailed: (failed: boolean) => void;
   // Vị trí Room lúc này và lệnh mới nhất, cho player nạp trước.
   roomTarget: () => RoomTarget;
   // Viewer tụt quá xa nên không còn đoạn để tải: nhảy tới vị trí Room.
   skipToRoom: () => void;
+};
+
+// Giao diện giữa trình phát YouTube IFrame API và vòng sync trong usePlaybackSync.
+export type ExternalPlayoutHandle = {
+  ready: () => boolean;
+  hasActiveMedia: () => boolean;
+  target: PlayoutTarget;
+  positionMs: () => number;
+  isPaused: () => boolean;
+  isEnded: () => boolean;
+  isBuffering: () => boolean;
+  isColdCued: () => boolean;
+  rate: () => number;
+  setRate: (rate: number) => void;
+  availableRates: () => number[];
+  enableSound: () => boolean;
+  markSeekSettling: (atServerMs: number, wasColdCued: boolean) => void;
+  sampleDrift: (input: {
+    atServerMs: number;
+    anchor: Anchor;
+    policy: SyncPolicy;
+    measuring: boolean;
+  }) => YouTubeDriftAction;
+  resetDriftWindow: () => void;
+  seekLeadMs: () => number;
+};
+
+export type ExternalUrlPlayback = {
+  failure: ExternalPlaybackFailure | null;
+  setFailure: (failure: ExternalPlaybackFailure | null) => void;
+  retryAttempt: number;
+  retry: () => void;
+  skipped: LagCause | null;
+  dismissSkipped: () => void;
 };

@@ -71,15 +71,17 @@ export type DriftController = {
   recoverFromSeek: (atMs: number) => void;
   // Host đổi Sync Policy giữa chừng: áp dụng ngay (sync-policy.md mục 5).
   setConfig: (next: DriftCorrectionConfig) => void;
+  setZones: (next: ZoneThresholds) => void;
   currentZone: () => SyncZone;
 };
 
 export function createDriftController(
   initialConfig: DriftCorrectionConfig,
-  zones: ZoneThresholds,
+  initialZones: ZoneThresholds,
   startMs: number,
 ): DriftController {
   let config = initialConfig;
+  let zones = initialZones;
   let errors: { atMs: number; errorMs: number }[] = [];
   let zone = initialZoneState(startMs);
   let leadMs = INITIAL_SEEK_LEAD_MS;
@@ -149,6 +151,10 @@ export function createDriftController(
     setConfig(next) {
       config = next;
       learnLead = learnLead && next.method !== "off";
+    },
+
+    setZones(next) {
+      zones = next;
     },
 
     currentZone: () => (config.method === "off" && zone.zone === "correcting" ? "lagging" : zone.zone),

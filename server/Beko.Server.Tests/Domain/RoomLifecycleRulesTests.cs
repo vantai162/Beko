@@ -79,13 +79,19 @@ public sealed class RoomLifecycleRulesTests
 
         Assert.True(RoomLifecycleRules.CanAcceptMediaEndedReport(playing, SourceKinds.MediaFile, 60_000, nowMs: 1_000));
         Assert.False(RoomLifecycleRules.CanAcceptMediaEndedReport(new Anchor(10_000, 1_000, true), SourceKinds.MediaFile, 60_000, nowMs: 1_000));
+        Assert.True(RoomLifecycleRules.CanAcceptMediaEndedReport(playing, SourceKinds.ExternalUrl, null, nowMs: 1_000));
+        Assert.False(RoomLifecycleRules.CanAcceptMediaEndedReport(new Anchor(10_000, 1_000, false), SourceKinds.ExternalUrl, null, nowMs: 1_000));
         Assert.False(RoomLifecycleRules.CanAcceptMediaEndedReport(playing, SourceKinds.HostScreen, 60_000, nowMs: 2_600));
     }
 
     [Fact]
-    public void SanitizesLiveSourcesAcrossRestartWhilePreservingMediaFile()
+    public void SanitizesLiveSourcesAcrossRestartWhilePreservingMediaFileAndExternalUrl()
     {
         var media = new RoomSourceSpec(SourceKinds.MediaFile, DeliveryModes.ServerStream, Target: "movie.mp4");
+        var external = new RoomSourceSpec(
+            SourceKinds.ExternalUrl,
+            DeliveryModes.ClientPlayback,
+            Target: "https://www.youtube.com/watch?v=M7lc1UVf-VE");
         var browser = new RoomSourceSpec(
             SourceKinds.VirtualBrowser,
             DeliveryModes.ServerStream,
@@ -93,6 +99,7 @@ public sealed class RoomLifecycleRulesTests
             Target: "https://example.com");
 
         Assert.Same(media, RoomLifecycleRules.SanitizeSourceForRestart(media));
+        Assert.Same(external, RoomLifecycleRules.SanitizeSourceForRestart(external));
         var restoredBrowser = RoomLifecycleRules.SanitizeSourceForRestart(browser);
         Assert.Null(restoredBrowser.Target);
         Assert.Null(restoredBrowser.Media);

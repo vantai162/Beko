@@ -9,6 +9,7 @@ import type {
   SyncPolicy,
 } from "~/lib/contracts";
 import { DEFAULT_PLAYBACK_CONTROL, resolveSyncPolicyForSourceChange } from "~/lib/roomSettings";
+import { formatExternalUrlSelectionHint, parseExternalUrlTarget } from "~/lib/external/externalUrl";
 import { computeRoomForecast } from "~/lib/scenarios/forecast";
 import { defaultSyncPolicyForSource, isLiveSourceKind } from "~/lib/source/sourceRules";
 import { DEFAULT_WAIT_TIMEOUT_MS } from "~/lib/sync/waitForAll";
@@ -133,6 +134,11 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
     onCancel();
   };
 
+  const externalHint =
+    sourceDraft.source === "externalUrl"
+      ? formatExternalUrlSelectionHint(parseExternalUrlTarget(sourceDraft.target))
+      : null;
+
   return (
     <Modal
       open={open}
@@ -141,6 +147,7 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
       okText="Tạo Room (làm Host)"
       cancelText="Huỷ"
       confirmLoading={state.creating}
+      okButtonProps={{ disabled: externalHint?.status === "error" }}
       onCancel={handleCancel}
       onOk={() => void handleOk()}
     >
@@ -209,13 +216,23 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
 
         <Flex vertical gap="middle">
           <Card size="small" title="Chọn Source & Delivery Mode">
-            <SourceDeliverySelector
-              value={sourceDraft}
-              libraryFiles={state.libraryFiles}
-              roomForecast={roomForecast}
-              showPlayoutPriority={false}
-              onChange={handleSourceDraftChange}
-            />
+            <Flex vertical gap="small">
+              <SourceDeliverySelector
+                value={sourceDraft}
+                libraryFiles={state.libraryFiles}
+                roomForecast={roomForecast}
+                showPlayoutPriority={false}
+                onChange={handleSourceDraftChange}
+              />
+              {externalHint && (
+                <Alert
+                  type={externalHint.status}
+                  showIcon
+                  data-testid="create-room-external-hint"
+                  title={externalHint.text}
+                />
+              )}
+            </Flex>
           </Card>
 
           <Card size="small" title="Room Settings (cài đặt khi tạo Room)">

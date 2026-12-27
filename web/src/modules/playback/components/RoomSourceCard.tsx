@@ -10,6 +10,7 @@ import type {
   SourceMediaSummary,
   ViewerCapabilitySnapshot,
 } from "~/lib/contracts";
+import { formatExternalUrlSelectionHint, parseExternalUrlTarget } from "~/lib/external/externalUrl";
 import { computeRoomForecast } from "~/lib/scenarios/forecast";
 import { DELIVERY_MODE_LABELS, PLAYOUT_PRIORITY_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
 import type { MediaAnalysis } from "~/modules/library/library.types";
@@ -52,6 +53,8 @@ export function RoomSourceCard({
 
   const normalizedDraftTarget = draft.target.trim();
   const normalizedCurrentTarget = (roomSource.target ?? "").trim();
+  const externalHint =
+    draft.source === "externalUrl" ? formatExternalUrlSelectionHint(parseExternalUrlTarget(draft.target)) : null;
   const hasChanges =
     draft.source !== roomSource.source ||
     draft.deliveryMode !== roomSource.deliveryMode ||
@@ -165,6 +168,15 @@ export function RoomSourceCard({
           onChange={setDraft}
         />
 
+        {externalHint && (
+          <Alert
+            type={externalHint.status}
+            showIcon
+            data-testid="room-source-external-hint"
+            title={externalHint.text}
+          />
+        )}
+
         <Flex justify="flex-end" align="center" gap="small" wrap>
           {submitting && <LoadingStageNote stage="sourceSwitching" />}
           {isHost && hasChanges && !submitting && (
@@ -174,7 +186,7 @@ export function RoomSourceCard({
           )}
           <Button
             type="primary"
-            disabled={!joined || !isHost || !hasChanges}
+            disabled={!joined || !isHost || !hasChanges || externalHint?.status === "error"}
             loading={submitting}
             onClick={() => void handleApply()}
             data-testid="apply-source-btn"

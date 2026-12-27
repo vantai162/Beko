@@ -1,6 +1,6 @@
 import { HubConnectionBuilder, type HubConnection } from "@microsoft/signalr";
 import { App } from "antd";
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import {
   ADMIN_TOKEN_HEADER,
@@ -72,6 +72,7 @@ import {
   saveViewerIdentity,
 } from "~/lib/adminAuth";
 import { playOrMute, restoreSound } from "~/lib/playback/autoplay";
+import { type ExternalPlaybackFailure, parseExternalUrlTarget } from "~/lib/external/externalUrl";
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
 import { loadAllowDegrade, saveAllowDegrade } from "~/lib/playback/degradeSettings";
 import { degradeSteps, isSameStep, type VariantStep } from "~/lib/playback/degradeSteps";
@@ -87,11 +88,16 @@ import {
   viewerStateEvent,
   viewerVariantEvent,
 } from "~/lib/skew/telemetry";
-import { positionAtMs } from "~/lib/sync/anchor";
+import { playheadErrorMs, positionAtMs } from "~/lib/sync/anchor";
 import { planCommand, runCommand, type CommandClock, type PlayoutTarget } from "~/lib/sync/commands";
 import { CLIENT_PLAYBACK_DEGRADE } from "~/lib/sync/degrade";
 import { createDegradeController, followsDegradeThenSkip, type LagCause } from "~/lib/sync/degradeController";
 import { createDriftController, driftCorrectionFor, isViewerAway } from "~/lib/sync/driftController";
+import {
+  YOUTUBE_INITIAL_SEEK_LEAD_MS,
+  YOUTUBE_SAMPLE_INTERVAL_MS,
+  YOUTUBE_SEEK_THRESHOLD_MS,
+} from "~/lib/sync/youtubeSync";
 import { startDriftTicker } from "~/lib/away/driftTicker";
 import { clockReport, clockSample, nextPingDelayMs, type ClockSample } from "~/lib/clock";
 import {
@@ -115,10 +121,12 @@ import {
   waitSecondsLeft,
 } from "~/lib/sync/waitForAll";
 import { IDLE_BREAK_STATE, breakCountdownSecondsLeft } from "~/lib/sync/breakRequest";
-import { CLIENT_PLAYBACK_ZONES, ZONE_TICK_MS, type SyncZone } from "~/lib/sync/zones";
+import { CLIENT_PLAYBACK_ZONES, YOUTUBE_PLAYBACK_ZONES, ZONE_TICK_MS, type SyncZone } from "~/lib/sync/zones";
 import type {
   ClockStatus,
   DegradeHandle,
+  ExternalPlayoutHandle,
+  ExternalUrlPlayback,
   InviteLookupState,
   JoiningStatus,
   LastCommand,
@@ -435,9 +443,11 @@ export function useMediaFilePlayback(
     () => setLagMove((held) => (held && held.target !== null ? { ...held, target: null } : held)),
     [],
   );
-  useImperativeHandle(
-    degradeRef,
-    () => ({
+  useEffect(() => {
+    if (request === null) {
+      return undefined;
+    }
+    degradeRef.current = {
       level,
       levels: allowDegrade ? steps.length + 1 : 1,
       allowed: allowDegrade,
@@ -459,9 +469,11 @@ export function useMediaFilePlayback(
         // Có thể đã có chỗ cho mức thấp hơn từ lần hỏi trước.
         setRefreshes((n) => n + 1);
       },
-    }),
-    [allowDegrade, from, lagging, level, release, slow, sourceSeq, steps],
-  );
+    };
+    return () => {
+      degradeRef.current = null;
+    };
+  }, [allowDegrade, degradeRef, from, lagging, level, release, request, slow, sourceSeq, steps]);
   const setAllowDegrade = useCallback(
     (allow: boolean) => {
       saveAllowDegrade(allow);
@@ -537,6 +549,72 @@ export function useMediaFilePlayback(
   };
 }
 
+// Quản lý trạng thái phát của External URL (#82): không có mức thấp hơn để hạ, nên Degrade then Skip chỉ còn Skip.
+export function useExternalUrlPlayback(
+  active: boolean,
+  sourceSeq: number,
+  target: string | null,
+  degradeRef: RefObject<DegradeHandle | null>,
+): ExternalUrlPlayback {
+  const [failureState, setFailureState] = useState<{
+    sourceSeq: number;
+    target: string | null;
+    attempt: number;
+    failure: ExternalPlaybackFailure | null;
+  } | null>(null);
+  const [retryAttempt, setRetryAttempt] = useState(0);
+  const [skip, setSkip] = useState<{ sourceSeq: number; cause: LagCause } | null>(null);
+
+  useEffect(() => {
+    if (!active) {
+      return undefined;
+    }
+    degradeRef.current = {
+      level: 0,
+      levels: 1,
+      allowed: false,
+      slow: false,
+      moveTo: () => undefined,
+      release: () => undefined,
+      onSkipped: (cause) => setSkip({ sourceSeq, cause }),
+    };
+    return () => {
+      degradeRef.current = null;
+    };
+  }, [active, degradeRef, sourceSeq]);
+
+  const setFailure = useCallback(
+    (failure: ExternalPlaybackFailure | null) => {
+      setFailureState({ sourceSeq, target, attempt: retryAttempt, failure });
+    },
+    [retryAttempt, sourceSeq, target],
+  );
+
+  const retry = useCallback(() => {
+    setFailureState(null);
+    setRetryAttempt((n) => n + 1);
+  }, []);
+
+  const dismissSkipped = useCallback(() => setSkip(null), []);
+
+  const failure =
+    failureState &&
+    failureState.sourceSeq === sourceSeq &&
+    failureState.target === target &&
+    failureState.attempt === retryAttempt
+      ? failureState.failure
+      : null;
+
+  return {
+    failure,
+    setFailure,
+    retryAttempt,
+    retry,
+    skipped: skip?.sourceSeq === sourceSeq ? skip.cause : null,
+    dismissSkipped,
+  };
+}
+
 // Server quá tải thì báo cả Room, trong đó có Host (quality.md mục 21); mỗi lý do báo một lần cho mỗi Source.
 export function useServerOverloadReport(
   report: PlaybackSync["reportServerDegrade"],
@@ -569,6 +647,7 @@ export function usePlaybackSync(
   videoRef: RefObject<HTMLVideoElement | null>,
   playerRef: RefObject<MediaPlayer | null>,
   degradeRef: RefObject<DegradeHandle | null>,
+  externalPlayoutRef?: RefObject<ExternalPlayoutHandle | null>,
 ): PlaybackSync {
   const [connection, setConnection] = useState<PlaybackConnection>({ kind: "connecting" });
   const [joining, setJoining] = useState<JoiningStatus | null>({ phase: "connecting", hidden: true });
@@ -619,6 +698,7 @@ export function usePlaybackSync(
   const onFrameRef = useRef<((frame: RawFrame) => void) | null>(null);
   const onVisibilityChangeRef = useRef<(() => void) | null>(null);
   const skipToRoomRef = useRef<(() => void) | null>(null);
+  const externalFailedRef = useRef(false);
 
   useEffect(() => {
     if (!enabled || !displayName) {
@@ -696,6 +776,20 @@ export function usePlaybackSync(
       ]);
     };
 
+    const onYoutube = async <T>(yt: ExternalPlayoutHandle, work: Promise<T>): Promise<T | null> => {
+      let settled = false;
+      const done = work.finally(() => (settled = true));
+      return Promise.race([
+        done,
+        waitFor(() => settled || externalPlayoutRef?.current !== yt || externalFailedRef.current).then(() =>
+          settled ? done : null,
+        ),
+      ]);
+    };
+
+    const youtubePlayout = (): ExternalPlayoutHandle | null =>
+      sourceSpecRef.current.source === "externalUrl" ? (externalPlayoutRef?.current ?? null) : null;
+
     const ping = async () => {
       const sentMs = localNowMs();
       const pong = await hub.invoke<ClockPong>(roomHub.clockPing, sentMs);
@@ -723,13 +817,55 @@ export function usePlaybackSync(
       }
     };
 
-    // Joining: chờ clock đủ mẫu và video có frame (với Media File), rồi nhập vào. seqBefore: vào lại mà Room không
-    // có lệnh mới thì video trên máy vẫn đang theo đúng mốc, không cần seek (tránh một cú nhảy hình).
+    // Joining: chờ clock đủ mẫu và video có frame (với Media File / External URL), rồi nhập vào. seqBefore: vào lại mà
+    // Room không có lệnh mới thì video trên máy vẫn đang theo đúng mốc, không cần seek (tránh một cú nhảy hình).
     const merge = async (hidden: boolean, seqBefore: number | null) => {
       reportState("joining");
       showPhase("clock", hidden);
       await waitFor(() => isClockReadyToJoin(samples.length));
-      if (sourceSpecRef.current.source !== "mediaFile") {
+      if (sourceSpecRef.current.source === "externalUrl") {
+        const parsed = parseExternalUrlTarget(sourceSpecRef.current.target);
+        if (parsed.kind === "empty" || parsed.kind === "invalid" || externalFailedRef.current) {
+          drift.restart(true);
+          showPhase(null, false);
+          reportState(settledState());
+          return;
+        }
+        if (parsed.kind === "youtube") {
+          showPhase("loading", false);
+          await waitFor(
+            () =>
+              Boolean(externalPlayoutRef?.current?.ready()) ||
+              externalFailedRef.current ||
+              sourceSpecRef.current.source !== "externalUrl",
+          );
+          const yt = externalPlayoutRef?.current ?? null;
+          if (stopped || !yt || externalFailedRef.current || sourceSpecRef.current.source !== "externalUrl") {
+            showPhase(null, false);
+            return;
+          }
+          if (seqBefore !== seqRef.current) {
+            const wasColdCued = yt.isColdCued();
+            yt.setRate(1);
+            const joining = runJoin(yt.target, commandClock, {
+              room: () => ({ anchor: anchorRef.current!, seq: seqRef.current }),
+              videoPlaying: () => yt.target.advancing(),
+              seekLeadMs: YOUTUBE_INITIAL_SEEK_LEAD_MS,
+              onPhase: (phase) => externalPlayoutRef?.current === yt && showPhase(phase, false),
+            });
+            await onYoutube(yt, joining).catch(() => undefined);
+            yt.markSeekSettling(commandClock.serverNowMs(), wasColdCued);
+            if (externalPlayoutRef?.current !== yt && !stopped && sourceSpecRef.current.source === "externalUrl") {
+              await merge(false, null);
+              return;
+            }
+          }
+          drift.restart(true);
+          showPhase(null, false);
+          reportState(settledState());
+          return;
+        }
+      } else if (sourceSpecRef.current.source !== "mediaFile") {
         showPhase("loading", false);
         await sleep(SOURCE_JOIN_LOAD_STEP_MS);
         showPhase("merging", false);
@@ -740,9 +876,15 @@ export function usePlaybackSync(
         return;
       }
       showPhase("waitingForFile", hidden);
-      await waitFor(() => (videoRef.current?.readyState ?? 0) >= VIDEO_HAS_FRAME);
+      await waitFor(
+        () =>
+          (videoRef.current?.readyState ?? 0) >= VIDEO_HAS_FRAME ||
+          externalFailedRef.current ||
+          (sourceSpecRef.current.source !== "mediaFile" && sourceSpecRef.current.source !== "externalUrl"),
+      );
       const video = videoRef.current;
-      if (stopped || !video) {
+      if (stopped || !video || externalFailedRef.current) {
+        showPhase(null, false);
         return;
       }
       if (seqBefore !== seqRef.current) {
@@ -808,6 +950,39 @@ export function usePlaybackSync(
         );
       }
       playerRef.current?.prepare({ positionMs: command.anchor.positionMs, seq: command.seq });
+      const yt = youtubePlayout();
+      if (yt?.hasActiveMedia()) {
+        if (mergingRef.current) {
+          return;
+        }
+        const leadMs = yt.seekLeadMs();
+        const wasColdCued = yt.isColdCued();
+        const plan = planCommand(previous, command, leadMs, yt.target.advancing());
+        if (command.kind === "seek") {
+          drift.recoverFromSeek(command.anchor.atServerMs);
+        }
+        busy = true;
+        yt.setRate(1);
+        const outcome = await onYoutube(
+          yt,
+          runCommand(plan, yt.target, commandClock, leadMs, () => seqRef.current === command.seq),
+        )
+          .catch(() => null)
+          .finally(() => {
+            busy = false;
+          });
+        yt.markSeekSettling(commandClock.serverNowMs(), command.kind === "play" && wasColdCued);
+        drift.restart(command.anchor.playing);
+        if (outcome && !("superseded" in outcome)) {
+          setLastCommand({
+            kind: command.kind,
+            issuedBy: command.issuedBy === WAIT_FOR_ALL_ISSUER ? "Wait for All (tự động)" : command.issuedBy,
+            leadMs: command.leadMs,
+            ...outcome,
+          });
+        }
+        return;
+      }
       const video = videoRef.current;
       if (mergingRef.current || !video?.currentSrc) {
         return;
@@ -866,6 +1041,11 @@ export function usePlaybackSync(
       sourceSpecRef.current = room.sourceSpec;
       syncPolicyRef.current = room.syncPolicy;
       drift.setConfig(driftCorrectionFor(room.syncPolicy));
+      drift.setZones(
+        room.sourceSpec.source === "externalUrl" && parseExternalUrlTarget(room.sourceSpec.target).kind === "youtube"
+          ? YOUTUBE_PLAYBACK_ZONES
+          : CLIENT_PLAYBACK_ZONES,
+      );
       joined = true;
       if (!stopped) {
         setConnection({ kind: "joined", room });
@@ -885,15 +1065,34 @@ export function usePlaybackSync(
       }
     };
 
-    const reportVisibility = () => {
+    const syncVisibilityChange = (returningCheck: boolean) => {
       const away = isAway();
       if (away !== wasAway) {
+        const returningFromAway = wasAway && !away;
         wasAway = away;
         // Xoá cửa sổ mẫu cũ để không trộn timestamp rVFC (tab hiện / PiP) với currentTime nền (Away).
         drift.restart(false);
+        youtubePlayout()?.resetDriftWindow();
         if (!stopped) {
           setAwayState(away);
         }
+        if (returningCheck && returningFromAway && joined && anchorRef.current?.playing && !mergingRef.current) {
+          const yt = youtubePlayout();
+          const video = videoRef.current;
+          const posMs = yt?.hasActiveMedia() ? yt.positionMs() : video ? video.currentTime * 1000 : 0;
+          const paused = yt?.hasActiveMedia() ? yt.isPaused() : Boolean(video?.paused);
+          const errMs = Math.abs(playheadErrorMs(posMs, commandClock.serverNowMs(), anchorRef.current));
+          if (paused || errMs > YOUTUBE_SEEK_THRESHOLD_MS) {
+            void requestMerge(false);
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+    const reportVisibility = () => {
+      if (syncVisibilityChange(true)) {
+        return;
       }
       if (!mergingRef.current) {
         reportState(settledState());
@@ -914,8 +1113,32 @@ export function usePlaybackSync(
         void hub.invoke(roomHub.reportSkip, detail).catch(() => undefined);
       }
     };
-    // Degrade then Skip (#11): hạ, lên hay nhảy chỉ đụng tới video của máy này, không bao giờ gửi lệnh cho Room.
-    const runDegrade = (video: HTMLVideoElement, atMs: number, playing: boolean) => {
+
+    const correctionSeekYouTube = async (yt: ExternalPlayoutHandle, detail = "nhảy tới vị trí chung") => {
+      const anchor = anchorRef.current;
+      if (!anchor) {
+        return;
+      }
+      busy = true;
+      yt.setRate(1);
+      const targetMs = positionAtMs(anchor, commandClock.serverNowMs() + yt.seekLeadMs());
+      await onYoutube(yt, yt.target.seekTo(targetMs));
+      yt.markSeekSettling(commandClock.serverNowMs(), false);
+      busy = false;
+      drift.restart(true);
+      if (joined && followsDegrade()) {
+        void hub.invoke(roomHub.reportSkip, detail).catch(() => undefined);
+      }
+    };
+
+    // Degrade then Skip (#11): hạ, lên hay nhảy chỉ đụng tới trình phát của máy này, không bao giờ gửi lệnh cho Room.
+    const runDegrade = (
+      atMs: number,
+      playing: boolean,
+      ended: boolean,
+      starved: boolean,
+      seekOnSkip: (detail: string) => void,
+    ) => {
       const handle = degradeRef.current;
       if (!handle || !joined) {
         return;
@@ -927,10 +1150,10 @@ export function usePlaybackSync(
       }
       const step = degrader.tick({
         atMs,
-        watching: playing && !video.ended,
+        watching: playing && !ended,
         joining: mergingRef.current,
         zone: currentZone,
-        starved: video.readyState < VIDEO_HAS_FUTURE_DATA,
+        starved,
         level: handle.level,
         levels: handle.levels,
       });
@@ -944,10 +1167,11 @@ export function usePlaybackSync(
       }
       handle.onSkipped(cause);
       if (!busy) {
-        void correctionSeek(
-          video,
+        seekOnSkip(
           !handle.allowed
-            ? "không cho tạm hạ khi lag"
+            ? sourceSpecRef.current.source === "externalUrl"
+              ? "External URL chỉ còn Skip"
+              : "không cho tạm hạ khi lag"
             : handle.level > 0
               ? "đã ở mức thấp nhất mà vẫn lag"
               : "không có mức thấp hơn để tạm hạ",
@@ -955,6 +1179,15 @@ export function usePlaybackSync(
       }
     };
     skipToRoomRef.current = () => {
+      const yt = youtubePlayout();
+      if (yt?.hasActiveMedia() && anchorRef.current) {
+        if (anchorRef.current.playing && yt.isPaused()) {
+          void requestMerge(false);
+        } else if (!busy) {
+          void correctionSeekYouTube(yt);
+        }
+        return;
+      }
       const video = videoRef.current;
       if (!video || !anchorRef.current) {
         return;
@@ -987,23 +1220,82 @@ export function usePlaybackSync(
       });
       applyCorrection(video, correction);
     };
+    let lastYtTelemetryMs = 0;
     const ticker = startDriftTicker(
       () => {
-        const video = videoRef.current;
         const anchor = anchorRef.current;
-        if (!video || !anchor || stopped) {
+        if (!anchor || stopped) {
           return;
         }
-        const away = isAway();
-        const effectiveAway = away || breakSteppedAwayRef.current;
-        if (away !== wasAway) {
-          wasAway = away;
-          drift.restart(false);
-          if (!stopped) {
-            setAwayState(away);
-          }
+        if (syncVisibilityChange(true)) {
+          return;
         }
+        const effectiveAway = isAway() || breakSteppedAwayRef.current;
         const nowMs = commandClock.serverNowMs();
+        const yt = youtubePlayout();
+        if (yt?.hasActiveMedia()) {
+          const ytReady = yt.ready();
+          const ytPaused = yt.isPaused();
+          const ytEnded = yt.isEnded();
+          const ytBuffering = yt.isBuffering();
+          const posMs = yt.positionMs();
+          const activePlayback = joined && !mergingRef.current && !busy && ytReady && !externalFailedRef.current;
+          const playingFrame = activePlayback && anchor.playing && !ytPaused && !ytBuffering && !ytEnded;
+          if (playingFrame) {
+            if (nowMs - lastYtTelemetryMs >= YOUTUBE_SAMPLE_INTERVAL_MS - 10) {
+              lastYtTelemetryMs = nowMs;
+              batcherRef.current.offer({ mediaTimeMs: posMs, presentedAtMs: nowMs });
+            }
+            drift.audioSample({ positionMs: posMs, atMs: nowMs, anchor, measuring: true });
+            const ytAction = yt.sampleDrift({
+              atServerMs: nowMs,
+              anchor,
+              policy: syncPolicyRef.current,
+              measuring: true,
+            });
+            if (ytAction.kind === "rate") {
+              yt.setRate(ytAction.rate);
+            } else if (ytAction.kind === "seek" && !busy) {
+              void correctionSeekYouTube(yt);
+            }
+          } else if (syncPolicyRef.current === "free" && yt.rate() !== 1) {
+            yt.setRate(1);
+          }
+
+          currentZone = drift.tick({
+            atMs: nowMs,
+            anchor,
+            measuring: activePlayback && !effectiveAway,
+            videoStopped: ytPaused || ytBuffering,
+            positionMs: posMs,
+            buffered: !ytBuffering && ytReady,
+          });
+          setZone(currentZone);
+          runDegrade(nowMs, anchor.playing && !effectiveAway, ytEnded, ytBuffering, (detail) => {
+            void correctionSeekYouTube(yt, detail);
+          });
+          if (
+            currentZone === "lagging" &&
+            syncPolicyRef.current !== "free" &&
+            activePlayback &&
+            !effectiveAway &&
+            anchor.playing &&
+            ytPaused &&
+            !ytEnded
+          ) {
+            void requestMerge(false);
+            return;
+          }
+          if (!mergingRef.current) {
+            reportState(settledState());
+          }
+          return;
+        }
+
+        const video = videoRef.current;
+        if (!video) {
+          return;
+        }
         const activePlayback = joined && !mergingRef.current && !busy && Boolean(video.currentSrc);
         // Tab ẩn hoặc Đi luôn: Worker giữ Drift Correction theo currentTime để khi quay lại âm thanh vẫn đúng vị trí
         // (sync-policy.md mục 14, 23). Chỉ âm thanh thì không bao giờ có rVFC.
@@ -1034,7 +1326,15 @@ export function usePlaybackSync(
           buffered: video.readyState >= VIDEO_HAS_FUTURE_DATA && !video.seeking,
         });
         setZone(currentZone);
-        runDegrade(video, nowMs, anchor.playing && !effectiveAway);
+        runDegrade(
+          nowMs,
+          anchor.playing && !effectiveAway,
+          video.ended,
+          video.readyState < VIDEO_HAS_FUTURE_DATA,
+          (detail) => {
+            void correctionSeek(video, detail);
+          },
+        );
         // Video bị dừng từ ngoài (trình duyệt, extension, phím media) trong khi Room đang phát: seek không làm nó chạy lại,
         // nên nhập vào lại như lúc Joining.
         if (
@@ -1072,8 +1372,11 @@ export function usePlaybackSync(
       syncPolicyRef.current = change.policy;
       const nextConfig = driftCorrectionFor(change.policy);
       drift.setConfig(nextConfig);
-      if (nextConfig.method === "off" && videoRef.current && videoRef.current.playbackRate !== 1) {
-        videoRef.current.playbackRate = 1;
+      if (nextConfig.method === "off") {
+        if (videoRef.current && videoRef.current.playbackRate !== 1) {
+          videoRef.current.playbackRate = 1;
+        }
+        youtubePlayout()?.setRate(1);
       }
       if (!followsDegrade()) {
         degrader.reset();
@@ -1125,8 +1428,14 @@ export function usePlaybackSync(
       anchorRef.current = change.anchor;
       seqRef.current = change.seq;
       sourceSpecRef.current = change.source;
+      externalFailedRef.current = false;
       lastVariantKeyRef.current = null;
       degrader.reset();
+      drift.setZones(
+        change.source.source === "externalUrl" && parseExternalUrlTarget(change.source.target).kind === "youtube"
+          ? YOUTUBE_PLAYBACK_ZONES
+          : CLIENT_PLAYBACK_ZONES,
+      );
       if (!stopped) {
         setRoomPlaying(change.anchor.playing);
         setMediaEnded(false);
@@ -1274,19 +1583,26 @@ export function usePlaybackSync(
       document.removeEventListener("visibilitychange", reportVisibility);
       void hub.stop();
     };
-  }, [inviteCode, degradeRef, displayName, enabled, playerRef, videoRef, rejoinSeq]);
+  }, [inviteCode, degradeRef, displayName, enabled, externalPlayoutRef, playerRef, videoRef, rejoinSeq]);
 
   useEffect(() => () => stopSamplerRef.current?.(), []);
 
   const enableSound = useCallback(() => {
     // Phím Win, Shift, Esc... cũng bắn keydown nhưng trình duyệt không tính là thao tác.
-    if (!videoRef.current || !navigator.userActivation.hasBeenActive) {
+    if (!navigator.userActivation.hasBeenActive) {
+      return;
+    }
+    if (externalPlayoutRef?.current?.hasActiveMedia()) {
+      setSoundBlocked(externalPlayoutRef.current.enableSound());
+      return;
+    }
+    if (!videoRef.current) {
       return;
     }
     restoreSound(videoRef.current)
       .then(setSoundBlocked)
       .catch(() => undefined);
-  }, [videoRef]);
+  }, [externalPlayoutRef, videoRef]);
 
   // Bấm hay gõ phím ở đâu trên trang cũng là thao tác mà trình duyệt đòi.
   useEffect(() => {
@@ -1448,6 +1764,16 @@ export function usePlaybackSync(
     return { positionMs: anchor ? positionAtMs(anchor, serverNowMs()) : 0, seq: seqRef.current };
   }, [serverNowMs]);
   const skipToRoom = useCallback(() => skipToRoomRef.current?.(), []);
+  const reportSoundBlocked = useCallback((blocked: boolean) => setSoundBlocked(blocked), []);
+  const onExternalReady = useCallback(() => {
+    externalFailedRef.current = false;
+    if (!mergingRef.current) {
+      requestMergeRef.current?.(false);
+    }
+  }, []);
+  const setExternalFailed = useCallback((failed: boolean) => {
+    externalFailedRef.current = failed;
+  }, []);
 
   // Video có frame đầu: lấy mẫu cho Skew telemetry. Đổi sang file khác sau khi đã vào thì đi lại Joining.
   const onVideoLoaded = useCallback(() => {
@@ -1535,6 +1861,7 @@ export function usePlaybackSync(
     openPlayback,
     soundBlocked,
     enableSound,
+    reportSoundBlocked,
     reportVariant,
     forceRun,
     withdrawFromWait,
@@ -1542,6 +1869,8 @@ export function usePlaybackSync(
     rotateInviteLink,
     serverNowMs,
     onVideoLoaded,
+    onExternalReady,
+    setExternalFailed,
     roomTarget,
     skipToRoom,
   };

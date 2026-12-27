@@ -161,6 +161,15 @@ public static class RoomSourcePolicy
             normalizedTarget = normalizedTarget[..MaxTargetLength];
         }
 
+        if (resolvedSource == SourceKinds.ExternalUrl && normalizedTarget is not null && !IsValidExternalHttpUrl(normalizedTarget))
+        {
+            return new SourceResolutionResult(
+                false,
+                null,
+                "invalid_source_target",
+                "External URL phải là đường dẫn http:// hoặc https:// hợp lệ.");
+        }
+
         var attachedMedia = resolvedSource == SourceKinds.MediaFile ? media : null;
         return new SourceResolutionResult(
             true,
@@ -168,6 +177,11 @@ public static class RoomSourcePolicy
             null,
             null);
     }
+
+    public static bool IsValidExternalHttpUrl(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+        (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+        !string.IsNullOrWhiteSpace(uri.Host);
 
     public static SourceMediaSummary? SummaryFromAnalysis(MediaAnalysis? analysis)
     {

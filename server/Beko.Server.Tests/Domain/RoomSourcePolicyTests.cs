@@ -57,4 +57,27 @@ public sealed class RoomSourcePolicyTests
         Assert.True(RoomSourcePolicy.IsSyncPolicyAllowed(SourceKinds.HostScreen, PlayoutPriorities.Interactive, SyncPolicies.DegradeThenSkip));
         Assert.False(RoomSourcePolicy.IsSyncPolicyAllowed(SourceKinds.HostScreen, PlayoutPriorities.Interactive, SyncPolicies.WaitForAll));
     }
+
+    [Fact]
+    public void ValidatesExternalHttpUrlsWhileAllowingEmptyDraftTarget()
+    {
+        var youtube = RoomSourcePolicy.ResolveSelection(
+            SourceKinds.ExternalUrl,
+            DeliveryModes.ClientPlayback,
+            null,
+            "  https://www.youtube.com/watch?v=M7lc1UVf-VE  ");
+        Assert.True(youtube.Succeeded);
+        Assert.Equal("https://www.youtube.com/watch?v=M7lc1UVf-VE", youtube.Spec!.Target);
+
+        var blank = RoomSourcePolicy.ResolveSelection(SourceKinds.ExternalUrl, null, null, "   ");
+        Assert.True(blank.Succeeded);
+        Assert.Null(blank.Spec!.Target);
+
+        foreach (var badTarget in new[] { "not-a-url", "javascript:alert(1)", "ftp://example.com/v.mp4", "http://" })
+        {
+            var rejected = RoomSourcePolicy.ResolveSelection(SourceKinds.ExternalUrl, null, null, badTarget);
+            Assert.False(rejected.Succeeded);
+            Assert.Equal("invalid_source_target", rejected.ErrorCode);
+        }
+    }
 }
