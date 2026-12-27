@@ -51,6 +51,7 @@ Phần lớn là blocker của việc phát Media File ([#47](https://github.com
 | Server Stream: hình khớp mà tiếng của Viewer Slow-4G vẫn trễ hơn phòng | Độ trễ chung chỉ tính theo hình, trong khi tiếng cần đệm nhiều hơn | Tính cả tiếng: Skew tiếng 70 → 28 ms, cả phòng trễ thêm ~170 ms |
 | Late join và reconnect chậm thêm 0,3 s | `pingLoop` chỉ đếm 250 ms sau khi xong mẫu trước, cộng dồn 8 mẫu | Tính nhịp từ lúc bắt đầu mẫu: 3,3 → 2,9 s |
 | Viewer hiện mãi là "Joining" trên máy người khác; lab dừng ở 45 s | Hai lượt gửi danh sách Viewer chồng nhau, bản cũ tới sau bản mới | Gửi xong mà danh sách đã đổi thì gửi lại (`SendViewersAsync`) |
+| Cả phòng rời đi quá 60 s, hoặc server restart mà Host cũ không quay lại: người vào lại không ai là Host, phải dùng admin password để nhận | Hạn grace bị xoá khi hết giờ dù không còn ai để nhận quyền; restart thì không có đợt grace nào chạy | Giữ hạn tới khi có người nhận: người vào lại đầu tiên thành Host. Sau restart, Viewer vào trước mở một đợt grace mới |
 | Video chạy tiếp khi Room đã Pause | Pause tới lúc một cú seek còn chờ dữ liệu; seek xong thì lệnh cũ vẫn gọi `play()` | Kiểm lệnh còn hiện hành sau khi seek xong |
 | Đang xem bình thường, chọn mức khác lúc server hết chỗ thì mất hình | Chỉ xét bản đang chạy không cao hơn mức xin, bỏ quên bản đang giữ | Giữ bản đang xem, trừ khi vượt trần hoặc máy không giải mã được |
 | Vẫn xem bản gốc mà cả phòng nhận báo "bị hạ" | Suy từ ngân sách upload chung thay vì từ thứ Viewer thật sự được cấp | Chỉ báo theo thứ được cấp |
