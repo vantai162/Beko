@@ -47,6 +47,8 @@ Phần lớn là blocker của việc phát Media File ([#47](https://github.com
 | Thấy gì | Vì sao | Cách giải quyết |
 |---|---|---|
 | Bấm Seek ngay sau Play thì video cả phòng đứng hơn 5 s | Seek thay lệnh Play trước mốc của nó, nhưng tưởng video đang chạy nên không gọi `play()` | `planCommand` xem video có chạy thật không; [#145](https://github.com/vantai162/Beko/pull/145) cũng gọi `play()` sau seek |
+| Server Stream: mạng một Viewer xấu đi thì họ đứng sớm hơn phòng ~300 ms trong khoảng 8 s | Mức yêu cầu bị chặn theo đệm hiện có, mà đệm cạn đúng lúc cần tăng | Chỉ chặn chiều giảm: đỉnh Skew 263–308 → 93–130 ms ([server-stream-sync](research/server-stream-sync.md)) |
+| Server Stream: hình khớp mà tiếng của Viewer Slow-4G vẫn trễ hơn phòng | Độ trễ chung chỉ tính theo hình, trong khi tiếng cần đệm nhiều hơn | Tính cả tiếng: Skew tiếng 70 → 28 ms, cả phòng trễ thêm ~170 ms |
 | Late join và reconnect chậm thêm 0,3 s | `pingLoop` chỉ đếm 250 ms sau khi xong mẫu trước, cộng dồn 8 mẫu | Tính nhịp từ lúc bắt đầu mẫu: 3,3 → 2,9 s |
 | Viewer hiện mãi là "Joining" trên máy người khác; lab dừng ở 45 s | Hai lượt gửi danh sách Viewer chồng nhau, bản cũ tới sau bản mới | Gửi xong mà danh sách đã đổi thì gửi lại (`SendViewersAsync`) |
 | Video chạy tiếp khi Room đã Pause | Pause tới lúc một cú seek còn chờ dữ liệu; seek xong thì lệnh cũ vẫn gọi `play()` | Kiểm lệnh còn hiện hành sau khi seek xong |
@@ -62,6 +64,7 @@ Phần lớn là blocker của việc phát Media File ([#47](https://github.com
 | Frame lệch 1 so với timestamp, lúc có lúc không | `requestVideoFrameCallback` có thể gọi trễ một vsync (suy luận) | Đọc hình và timestamp từ cùng một `VideoFrame` |
 | Video đứng gần hết khi chạy nhiều Chrome trên macOS | Hàng trăm luồng tiếng làm `coreaudiod` kẹt ở ~280% CPU | Chạy headless với `--disable-audio-output` |
 | Mọi lượt đo hạ chất lượng bị loại vì hết CPU | Hai phòng 60 fps song song; Chrome sót lại từ lượt hỏng trước; một lab khác chạy cùng máy | Chạy `--parallel 1`, lab tắt mọi Chrome của mình khi thoát, đợi lab kia xong |
+| Lab Server Stream chạy 4 lượt song song cho Skew cao gấp nhiều lần và mất nửa số frame | 20 Chrome làm quá tải máy 12 luồng (load 49) | Bỏ số đo, chạy 2 lượt; báo cáo có cột "Frame thiếu" để thấy ngay |
 | Lúc mới phát chỉ đo được một nửa số frame | Script bấm Play khi Viewer còn đang Joining | Chờ hết Joining rồi mới bấm; báo hỏng khi có Viewer đứng hình |
 | Ca sau hỏng theo ca trước | Ca hỏng không chờ nhả Encode Slot và upload | Luôn chờ nhả, kể cả khi hỏng |
 | Bấm nhầm mức chất lượng bên cạnh (nghi vấn) | Danh sách còn xê dịch lúc lấy toạ độ | Chờ vị trí đứng yên và kiểm phần tử dưới điểm bấm |

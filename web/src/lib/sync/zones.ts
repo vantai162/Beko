@@ -152,9 +152,9 @@ export const CLIENT_PLAYBACK_ZONES: ZoneThresholds = {
   correctingTimeoutMs: 5000,
 };
 
-// Server Stream: CHƯA ĐO ĐƯỢC (media server chưa có WebRTC, #70; vòng điều khiển kín ở #5). Tạm dùng ngưỡng của Client
-// Playback, trừ thời gian sửa: Server Stream kéo lệch bằng jitterBufferTarget, đổi tối đa 80 ms/s để không méo tiếng
-// (LiveKit maxDelayChangePerSec, drift-and-resync.md mục 3.4), nên lệch 600 ms sau một lần đứng cần ~7,5 s (suy ra).
+// Server Stream: tạm dùng ngưỡng của Client Playback vì app chưa phát WebRTC (#73), trừ thời gian sửa: kéo lệch bằng
+// jitterBufferTarget tối đa 80 ms/s. Đo trên prototype: mạng một Viewer xấu đi thì 6,5–7,5 s mới về dưới 40 ms
+// (docs/research/server-stream-sync.md, Bảng 3).
 export const SERVER_STREAM_ZONES: ZoneThresholds = {
   ...CLIENT_PLAYBACK_ZONES,
   correctingTimeoutMs: 10_000,

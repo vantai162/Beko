@@ -4,7 +4,8 @@
 // render). Không cần thư viện ngoài (Node 22+ có fetch và WebSocket).
 //
 // Dùng: node pion-fanout-lab.mjs <base-url> <profiles-csv> [measureS=20] [warmupS=4]
-// Biến môi trường: CHROME, HEADLESS=1, EXTRA_QUERY (vd. "sr=default"), RAW_OUT (đường dẫn lưu raw JSON).
+// Biến môi trường: CHROME, HEADLESS=1, EXTRA_QUERY (vd. "sr=default"), RAW_OUT (đường dẫn lưu raw JSON),
+// EVENTS (#5): JSON [{"atS": 10, "path": "/profile?viewer=v0&profile=slow4g"}], atS tính từ lúc bắt đầu đo.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -23,6 +24,7 @@ const measureS = Number(measureSArg);
 const warmupS = Number(warmupSArg);
 const extraQuery = process.env.EXTRA_QUERY ?? "";
 const headless = process.env.HEADLESS === "1";
+const events = JSON.parse(process.env.EVENTS ?? "[]");
 
 const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const chrome = process.env.CHROME ?? (existsSync(macChrome) ? macChrome : "google-chrome");
@@ -450,6 +452,68 @@ function analyzeViewerStats(v, serverFramesByRtp, serverPeerStats) {
   };
 }
 
+// Số đo riêng của #5: audio E2E, lệch hình–tiếng, méo tiếng do NetEq co giãn, đứng hình, quá trình hội tụ.
+function analyzePlayout(v, controlLog) {
+  const NTP_EPOCH_MS = 2208988800 * 1000;
+  const samples = v.statsSamples.filter((s) => s.video && s.audio);
+  const audioE2e = samples
+    .filter((s) => s.audio.estimatedPlayoutTimestamp)
+    .map((s) => ({
+      atMs: s.atMs,
+      e2eMs: s.audio.timestamp - (s.audio.estimatedPlayoutTimestamp - NTP_EPOCH_MS),
+    }));
+  const videoE2eAt = (atMs) => {
+    const near = v.frames.filter((f) => Math.abs(f.presentedAtMs - atMs) < 250);
+    if (near.length === 0) return null;
+    return near.reduce((s, f) => s + f.e2eMs, 0) / near.length;
+  };
+  const avOffset = audioE2e
+    .map((a) => ({ a: a.e2eMs, v: videoE2eAt(a.atMs) }))
+    .filter((x) => x.v !== null)
+    .map((x) => x.a - x.v);
+  const a0 = samples[0]?.audio;
+  const a1 = samples.at(-1)?.audio;
+  const v0 = samples[0]?.video;
+  const v1 = samples.at(-1)?.video;
+  const pct = (key) =>
+    a0 && a1 && a1.totalSamplesReceived > a0.totalSamplesReceived
+      ? round2(((a1[key] - a0[key]) / (a1.totalSamplesReceived - a0.totalSamplesReceived)) * 100)
+      : null;
+  const log = controlLog ?? [];
+  const settledFrom = log.findLastIndex(
+    (e) => e.atMs < startAtMs && e.video && e.roomTargetMs > 0 && Math.abs(e.roomTargetMs - e.video.e2eMs) > 20,
+  );
+  return {
+    viewerId: v.viewerId,
+    profile: v.profile,
+    audioE2e,
+    audioE2eMs: summarize(audioE2e.map((a) => a.e2eMs)),
+    audioMinusVideoMs: summarize(avOffset),
+    audioDeceleratedPct: pct("insertedSamplesForDeceleration"),
+    audioAcceleratedPct: pct("removedSamplesForAcceleration"),
+    audioConcealedPct: pct("concealedSamples"),
+    freezeCount: v0 && v1 ? v1.freezeCount - v0.freezeCount : null,
+    freezeSeconds: v0 && v1 ? round2(v1.totalFreezesDuration - v0.totalFreezesDuration) : null,
+    lastRoomTargetMs: round2(log.at(-1)?.roomTargetMs),
+    lastVideoRequestMs: round2(log.at(-1)?.videoMs),
+    convergedAfterMs: log.length > 0 && log[settledFrom + 1] ? round2(log[settledFrom + 1].atMs - log[0].atMs) : null,
+  };
+}
+
+// Skew âm thanh: cặp xấu nhất trong mỗi nhịp getStats 500 ms.
+function audioSkewWorst(playouts) {
+  const buckets = new Map();
+  for (const p of playouts) {
+    for (const a of p.audioE2e) {
+      const w = Math.floor((a.atMs - startAtMs) / SKEW_WINDOW_MS);
+      buckets.set(w, [...(buckets.get(w) ?? []), a.e2eMs]);
+    }
+  }
+  return summarize(
+    [...buckets.values()].filter((l) => l.length >= 2).map((l) => Math.max(...l) - Math.min(...l)),
+  );
+}
+
 function computeFanoutSpread(peerWrites) {
   const byRtp = new Map();
   for (const writes of Object.values(peerWrites)) {
@@ -488,13 +552,24 @@ try {
     sessions.push(await launchTab(url, i));
   }
 
+  for (const ev of events) {
+    setTimeout(
+      () =>
+        fetch(base + ev.path, { method: "POST" }).then((r) => {
+          if (!r.ok) console.error(`sự kiện ${ev.path} lỗi HTTP ${r.status}`);
+        }),
+      startAtMs + ev.atS * 1000 - Date.now(),
+    );
+  }
+
   const results = await Promise.all(sessions.map((s) => s.waitResult()));
+  const controlLog = await (await fetch(`${base}/control-log`)).json();
   const serverData = await (
     await fetch(`${base}/server-frames?sinceMs=${startAtMs - 5000}`)
   ).json();
 
   if (process.env.RAW_OUT) {
-    await writeFile(process.env.RAW_OUT, JSON.stringify({ results, serverData }));
+    await writeFile(process.env.RAW_OUT, JSON.stringify({ startAtMs, events, results, serverData, controlLog }));
   }
 
   const errors = results.filter((r) => r.error);
@@ -506,6 +581,12 @@ try {
   const viewerReports = results.map((v) =>
     analyzeViewerStats(v, serverFramesByRtp, serverData.peerStats ?? {}),
   );
+
+  for (const v of results) {
+    for (const f of v.frames) f.e2eMs = f.presentedAtMs - (serverFramesByRtp.get(f.rtpTimestamp)?.ptsWallMs ?? NaN);
+  }
+  const playout = results.map((v) => analyzePlayout(v, controlLog[v.viewerId]));
+  const audioSkew = audioSkewWorst(playout);
 
   // Tính Skew theo cặp (10 cặp cho 5 Viewer) bằng cả 3 góc nhìn của #19:
   // 1) Khớp từng frame theo rtpTimestamp (phương án A)
@@ -596,6 +677,7 @@ try {
     measureS,
     warmupS,
     extraQuery,
+    events,
     mode: headless ? "headless" : "headed",
     userAgent: results[0]?.userAgent ?? null,
     serverFanoutSpreadMs: computeFanoutSpread(serverData.peerWrites ?? {}),
@@ -609,6 +691,11 @@ try {
       allPairsMatchedFrameAbsMs: summarize(allMatchedAbs),
       allPairsSparseAbsMs: summarize(allSparseAbs),
       pairs: pairMatched,
+    },
+    playout: {
+      audioWorstPairMs: audioSkew,
+      viewers: playout.map(({ audioE2e: _drop, ...rest }) => rest),
+      windowWorstTimeline: [...windowWorst.entries()].sort((a, b) => a[0] - b[0]).map(([w, ms]) => [w / 2, round2(ms)]),
     },
     decompositionByPair: pairDecomp,
     viewers: viewerReports,

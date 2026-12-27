@@ -257,6 +257,19 @@ func newNetemPacketConn(inner net.PacketConn, profile NetProfile, seed uint64, n
 	return c
 }
 
+// SetProfile đổi đường truyền giữa chừng; chỉ dùng giữa các profile có trễ vì hàng đợi được tạo lúc khởi tạo.
+func (c *netemPacketConn) SetProfile(p NetProfile) {
+	c.rngMu.Lock()
+	c.profile = p
+	c.rngMu.Unlock()
+}
+
+func (c *netemPacketConn) Profile() NetProfile {
+	c.rngMu.Lock()
+	defer c.rngMu.Unlock()
+	return c.profile
+}
+
 func (c *netemPacketConn) expJitter(meanMs float64) time.Duration {
 	if meanMs <= 0 {
 		return 0

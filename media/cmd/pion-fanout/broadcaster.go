@@ -35,6 +35,7 @@ type FrameSendRecord struct {
 type Broadcaster struct {
 	assets         MediaAssets
 	videoTrack     *webrtc.TrackLocalStaticRTP
+	lowTrack       *webrtc.TrackLocalStaticRTP
 	audioTrack     *webrtc.TrackLocalStaticRTP
 	videoClock     MediaClock
 	audioClock     MediaClock
@@ -47,6 +48,7 @@ type Broadcaster struct {
 	videoSent   uint64
 	audioSent   uint64
 	keyframeMax int
+	switches    []func()
 	stopCh      chan struct{}
 	stopOnce    sync.Once
 }
@@ -55,16 +57,20 @@ func newBroadcaster(assets MediaAssets, encodeJitterMs float64, now func() time.
 	if now == nil {
 		now = time.Now
 	}
-	videoTrack, err := webrtc.NewTrackLocalStaticRTP(
-		webrtc.RTPCodecCapability{
-			MimeType:    webrtc.MimeTypeH264,
-			ClockRate:   VideoClockRate,
-			SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
-		},
-		"video", "beko-proto",
-	)
+	videoCodec := webrtc.RTPCodecCapability{
+		MimeType:    webrtc.MimeTypeH264,
+		ClockRate:   VideoClockRate,
+		SDPFmtpLine: "level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f",
+	}
+	videoTrack, err := webrtc.NewTrackLocalStaticRTP(videoCodec, "video", "beko-proto")
 	if err != nil {
 		return nil, err
+	}
+	var lowTrack *webrtc.TrackLocalStaticRTP
+	if len(assets.LowVideoFrames) > 0 {
+		if lowTrack, err = webrtc.NewTrackLocalStaticRTP(videoCodec, "video", "beko-proto"); err != nil {
+			return nil, err
+		}
 	}
 	audioTrack, err := webrtc.NewTrackLocalStaticRTP(
 		webrtc.RTPCodecCapability{
@@ -83,6 +89,7 @@ func newBroadcaster(assets MediaAssets, encodeJitterMs float64, now func() time.
 	b := &Broadcaster{
 		assets:         assets,
 		videoTrack:     videoTrack,
+		lowTrack:       lowTrack,
 		audioTrack:     audioTrack,
 		videoClock:     MediaClock{BaseWall: baseWall, BaseRTP: 100000, ClockRate: VideoClockRate},
 		audioClock:     MediaClock{BaseWall: baseWall, BaseRTP: 50000, ClockRate: AudioClockRate},
@@ -103,6 +110,28 @@ func (b *Broadcaster) Stop() {
 	b.stopOnce.Do(func() { close(b.stopCh) })
 }
 
+// SwitchAtKeyframe chạy fn ngay trước keyframe kế tiếp, lúc không có gói nào của frame cũ đang gửi dở.
+func (b *Broadcaster) SwitchAtKeyframe(fn func()) {
+	b.mu.Lock()
+	b.switches = append(b.switches, fn)
+	b.mu.Unlock()
+}
+
+func writeFrame(track *webrtc.TrackLocalStaticRTP, seq rtp.Sequencer, payloads [][]byte, rtpTS uint32) {
+	for i, pl := range payloads {
+		_ = track.WriteRTP(&rtp.Packet{
+			Header: rtp.Header{
+				Version:        2,
+				PayloadType:    96,
+				SequenceNumber: seq.NextSequenceNumber(),
+				Timestamp:      rtpTS,
+				Marker:         i == len(payloads)-1,
+			},
+			Payload: pl,
+		})
+	}
+}
+
 func (b *Broadcaster) FramesSince(sinceMs float64) []FrameSendRecord {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -117,7 +146,8 @@ func (b *Broadcaster) FramesSince(sinceMs float64) []FrameSendRecord {
 
 func (b *Broadcaster) runVideo() {
 	payloader := &codecs.H264Payloader{}
-	seq := rtp.NewFixedSequencer(1)
+	lowPayloader := &codecs.H264Payloader{}
+	seq, lowSeq := rtp.NewFixedSequencer(1), rtp.NewFixedSequencer(30000)
 	ticksPerFrame := uint32(VideoClockRate / b.assets.FPS)
 	frameDur := time.Second / time.Duration(b.assets.FPS)
 	total := len(b.assets.VideoFrames)
@@ -147,23 +177,23 @@ func (b *Broadcaster) runVideo() {
 		}
 
 		frame := b.assets.VideoFrames[int(n%uint64(total))]
+		if frame.Keyframe {
+			b.mu.Lock()
+			pending := b.switches
+			b.switches = nil
+			b.mu.Unlock()
+			for _, fn := range pending {
+				fn()
+			}
+		}
 		rtpTS := b.videoClock.BaseRTP + uint32(n)*ticksPerFrame
 		payloads := payloader.Payload(RTPMTU-12, frame.AnnexB)
 		sendStart := b.now()
-		for i, pl := range payloads {
-			pkt := &rtp.Packet{
-				Header: rtp.Header{
-					Version:        2,
-					PayloadType:    96,
-					SequenceNumber: seq.NextSequenceNumber(),
-					Timestamp:      rtpTS,
-					Marker:         i == len(payloads)-1,
-				},
-				Payload: pl,
-			}
-			_ = b.videoTrack.WriteRTP(pkt)
-		}
+		writeFrame(b.videoTrack, seq, payloads, rtpTS)
 		sendEnd := b.now()
+		if b.lowTrack != nil {
+			writeFrame(b.lowTrack, lowSeq, lowPayloader.Payload(RTPMTU-12, b.assets.LowVideoFrames[int(n%uint64(total))].AnnexB), rtpTS)
+		}
 
 		rec := FrameSendRecord{
 			RTP:         rtpTS,
