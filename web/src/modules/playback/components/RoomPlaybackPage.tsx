@@ -42,6 +42,7 @@ import {
   useExternalUrlPlayback,
   useFullscreen,
   useHostGraceCountdown,
+  useIdleHidden,
   useLiveDelaySeconds,
   useMediaFilePlayback,
   usePlaybackSync,
@@ -85,6 +86,7 @@ export function RoomPlaybackPage() {
   const degradeRef = useRef<DegradeHandle>(null);
   const externalPlayoutRef = useRef<ExternalPlayoutHandle>(null);
   const sourceCardRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const awaySettingsRef = useRef<HTMLDivElement>(null);
   const awaySavedChoiceRef = useRef<{ sourceSeq: number; choice: PlaybackChoice } | null>(null);
   const [videoMeta, setVideoMeta] = useState<(VideoMetadata & { sourceKey: string }) | null>(null);
@@ -102,6 +104,8 @@ export function RoomPlaybackPage() {
     externalPlayoutRef,
   );
 
+  // Phòng đang dừng thì giữ nút Play trên màn hình.
+  const controlsHidden = useIdleHidden(fullscreen && sync.roomPlaying, controlsRef);
   const { roomTarget } = sync;
   const roomPositionMs = useCallback(() => roomTarget().positionMs, [roomTarget]);
 
@@ -584,7 +588,26 @@ export function RoomPlaybackPage() {
   };
   // Dưới 1000 (modal, toast, dropdown của antd) để chúng vẫn hiện trên phim.
   const stageStyle: CSSProperties | undefined = fullscreen
-    ? { position: "fixed", inset: 0, zIndex: 900, overflow: "auto", background: token.colorBgContainer }
+    ? {
+        position: "fixed",
+        inset: 0,
+        zIndex: 900,
+        overflow: "auto",
+        background: token.colorBgContainer,
+        cursor: controlsHidden ? "none" : undefined,
+      }
+    : undefined;
+  // Nằm đè lên phim để hình không đổi cỡ mỗi lần thanh ẩn hay hiện.
+  const controlsStyle: CSSProperties | undefined = fullscreen
+    ? {
+        position: "absolute",
+        insetInline: 0,
+        bottom: 0,
+        padding: token.padding,
+        background: token.colorBgContainer,
+        opacity: controlsHidden ? 0 : 0.92,
+        transition: `opacity ${token.motionDurationSlow}`,
+      }
     : undefined;
   const controlsDisabledReason = !joined
     ? "Chưa vào Room"
@@ -868,36 +891,38 @@ export function RoomPlaybackPage() {
                   }
                 />
               )}
-              <PlaybackControls
-                disabled={!canControl || baselineProbe.kind !== "ready"}
-                disabledReason={controlsDisabledReason}
-                allowSeek={!isLiveSourceKind(sync.sourceSpec.source)}
-                timeline={durationMs === null ? null : { durationMs, roomPositionMs }}
-                screenControls={
-                  ownsVideoElement
-                    ? {
-                        volume,
-                        onVolumeChange: setVolume,
-                        onToggleMute: toggleMute,
-                        fullscreen,
-                        onToggleFullscreen: toggleFullscreen,
-                      }
-                    : null
-                }
-                liveControls={
-                  liveAccess.visible
-                    ? {
-                        liveDelaySeconds: liveDelaySec,
-                        jumpDisabled: !liveAccess.enabled,
-                        jumpDisabledReason: liveAccess.disabledReason,
-                        onJumpToLive: () => void sync.jumpToLive().catch(() => undefined),
-                      }
-                    : null
-                }
-                onPlay={sync.play}
-                onPause={sync.pause}
-                onSeek={sync.seek}
-              />
+              <div ref={controlsRef} style={controlsStyle}>
+                <PlaybackControls
+                  disabled={!canControl || baselineProbe.kind !== "ready"}
+                  disabledReason={controlsDisabledReason}
+                  allowSeek={!isLiveSourceKind(sync.sourceSpec.source)}
+                  timeline={durationMs === null ? null : { durationMs, roomPositionMs }}
+                  screenControls={
+                    ownsVideoElement
+                      ? {
+                          volume,
+                          onVolumeChange: setVolume,
+                          onToggleMute: toggleMute,
+                          fullscreen,
+                          onToggleFullscreen: toggleFullscreen,
+                        }
+                      : null
+                  }
+                  liveControls={
+                    liveAccess.visible
+                      ? {
+                          liveDelaySeconds: liveDelaySec,
+                          jumpDisabled: !liveAccess.enabled,
+                          jumpDisabledReason: liveAccess.disabledReason,
+                          onJumpToLive: () => void sync.jumpToLive().catch(() => undefined),
+                        }
+                      : null
+                  }
+                  onPlay={sync.play}
+                  onPause={sync.pause}
+                  onSeek={sync.seek}
+                />
+              </div>
             </Flex>
           </Card>
         </Flex>
