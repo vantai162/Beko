@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Beko · YouTube IFrame API lab</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 6px;
+        font: 11px/1.35 monospace;
+        background: #141414;
+        color: #f0f0f0;
+      }
+      #bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+      }
+      #players {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+      }
+      #player-host,
+      #error-referer-host,
+      #error-blocked-host {
+        width: 480px;
+        height: 270px;
+        background: #000;
+      }
+      .hidden-box {
+        display: none;
+      }
+      #out {
+        margin: 6px 0 0;
+        max-height: 110px;
+        overflow: auto;
+        white-space: pre-wrap;
+        color: #b8c4d0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="bar">
+      <strong id="title">YouTube IFrame Lab</strong>
+      <span id="status">khởi tạo…</span>
+    </div>
+    <div id="players">
+      <div id="player-host"></div>
+      <div id="error-referer-host" class="hidden-box"></div>
+      <div id="error-blocked-host" class="hidden-box"></div>
+    </div>
+    <pre id="out"></pre>
+    <script type="module" src="./youtubeLab.ts"></script>
+  </body>
+</html>
