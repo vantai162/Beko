@@ -13,6 +13,7 @@ export const api = {
   libraryAnalysis: "/api/library/analysis",
   libraryAnalysisOf: (path: string) => `/api/library/analysis?path=${encodeURIComponent(path)}`,
   libraryFiles: "/api/library/files",
+  libraryMediaFiles: "/api/library/media-files",
   libraryPreEncode: "/api/library/pre-encode",
 } as const;
 
@@ -581,6 +582,8 @@ export type InstanceOverview = {
   encodeBackend: string;
   hasGpu: boolean;
   roomExpiryMs?: number;
+  // BEKO_PUBLIC_URL của instance; null hoặc thiếu thì link mời dùng địa chỉ đang mở.
+  publicUrl?: string | null;
 };
 
 export type AdminSessionStatus = {

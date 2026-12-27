@@ -108,6 +108,33 @@ public sealed class LibraryControllerTests(BekoAppFactory factory) : IClassFixtu
     }
 
     [Fact]
+    public async Task MediaFilesListsVideosInTheMediaFolderForAdminOnly()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (app, http, _, dir) = CreateApp();
+        await using var _ = app;
+        Directory.CreateDirectory(Path.Combine(dir, "anime"));
+        await File.WriteAllTextAsync(Path.Combine(dir, "anime", "tap-1.MKV"), "xyz", ct);
+        await File.WriteAllTextAsync(Path.Combine(dir, "phim.mp4"), "x", ct);
+        await File.WriteAllTextAsync(Path.Combine(dir, "phim.srt"), "x", ct);
+        await File.WriteAllTextAsync(Path.Combine(dir, ".an.mp4"), "x", ct);
+
+        using var denied = await http.GetAsync("/api/library/media-files", ct);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/library/media-files");
+        request.Headers.Add("X-Beko-Admin-Token", await AdminTokenAsync(http, ct));
+        using var response = await http.SendAsync(request, ct);
+        response.EnsureSuccessStatusCode();
+        var folder = (await response.Content.ReadFromJsonAsync<LibraryFolder>(ct))!;
+
+        Assert.False(folder.Truncated);
+        Assert.Equal(["anime/tap-1.MKV", "phim.mp4"], folder.Files.Select(f => f.Name));
+        Assert.Equal(Path.Combine(dir, "anime", "tap-1.MKV"), folder.Files[0].Path);
+        Assert.Equal(3, folder.Files[0].SizeBytes);
+    }
+
+    [Fact]
     public async Task AnalysisRejectsPathOutsideMediaRoot()
     {
         var ct = TestContext.Current.CancellationToken;

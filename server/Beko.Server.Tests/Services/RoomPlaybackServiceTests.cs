@@ -818,6 +818,40 @@ public sealed class RoomPlaybackServiceTests
     }
 
     [Fact]
+    public void FirstViewerBackBecomesHostWhenGraceExpiredWhileRoomWasEmpty()
+    {
+        _playback.Join("h1", _inviteCode, "Host", _hostToken);
+        var lan = _playback.Join("c-lan", _inviteCode, "Lan", null)!;
+        _playback.Leave("c-lan");
+        _playback.Leave("h1");
+
+        _clock.Advance(TimeSpan.FromMilliseconds(HostGraceRules.DefaultGraceMs + 1));
+        Assert.Empty(_playback.ExpireHostGraces());
+
+        _clock.Advance(TimeSpan.FromHours(1));
+        var back = _playback.Join("c-lan2", _inviteCode, "Lan", lan.ViewerToken)!;
+
+        Assert.True(back.IsHost);
+        Assert.Null(back.HostGrace);
+        Assert.True(_playback.Viewers(lan.RoomId).Single(v => v.ViewerId == lan.ViewerId).IsHost);
+        Assert.Empty(_playback.ExpireHostGraces());
+    }
+
+    [Fact]
+    public void HostKeepsRoleWhenFirstBackAfterGraceExpiredInEmptyRoom()
+    {
+        var host = _playback.Join("h1", _inviteCode, "Host", _hostToken)!;
+        _playback.Leave("h1");
+        _clock.Advance(TimeSpan.FromHours(1));
+        Assert.Empty(_playback.ExpireHostGraces());
+
+        Assert.True(_playback.Join("h2", _inviteCode, "Host", host.ViewerToken)!.IsHost);
+        _playback.Join("c-lan", _inviteCode, "Lan", null);
+
+        Assert.Empty(_playback.ExpireHostGraces());
+    }
+
+    [Fact]
     public void AdminPasswordAndSessionTokenAlwaysReclaimHostWithRateLimiting()
     {
         var host = _playback.Join("h1", _inviteCode, "Host", _hostToken)!;

@@ -74,6 +74,7 @@ public sealed class InstanceCoordinatorService
     private readonly List<MutableRoomState> _rooms = [];
     private readonly HashSet<string> _expiredInviteCodes = new(StringComparer.Ordinal);
     private readonly string _encodeBackend;
+    private readonly string? _publicUrl;
     private readonly long _roomExpiryMs;
     private readonly long _roomExpirySweepIntervalMs;
     private readonly long _playheadCheckpointIntervalMs;
@@ -128,6 +129,7 @@ public sealed class InstanceCoordinatorService
 
         _maxConcurrentRooms = ReadPositiveInt(configuration, "BEKO_MAX_ROOMS", InstanceDefaults.DefaultMaxConcurrentRooms);
         _encodeBackend = configuration["BEKO_ENCODE_BACKEND"] is { Length: > 0 } backend ? backend : "libx264";
+        _publicUrl = ReadPublicUrl(configuration);
         var maxFailed = ReadPositiveInt(configuration, "BEKO_ADMIN_MAX_ATTEMPTS", InstanceDefaults.AdminMaxFailedAttempts);
         var windowMs = ReadPositiveLong(configuration, "BEKO_ADMIN_WINDOW_MS", InstanceDefaults.AdminFailureWindowMs);
         var lockoutMs = ReadPositiveLong(configuration, "BEKO_ADMIN_LOCKOUT_MS", InstanceDefaults.AdminLockoutDurationMs);
@@ -196,7 +198,8 @@ public sealed class InstanceCoordinatorService
                 Rooms: summaries,
                 EncodeBackend: _encodeBackend,
                 HasGpu: _encodeBackend != "libx264",
-                RoomExpiryMs: _roomExpiryMs);
+                RoomExpiryMs: _roomExpiryMs,
+                PublicUrl: _publicUrl);
         }
     }
 
@@ -886,6 +889,11 @@ public sealed class InstanceCoordinatorService
             .TrimEnd('=')
             .Replace('+', '-')
             .Replace('/', '_');
+
+    private static string? ReadPublicUrl(IConfiguration configuration) =>
+        RoomSourcePolicy.IsValidExternalHttpUrl(configuration["BEKO_PUBLIC_URL"]?.Trim() ?? string.Empty)
+            ? new Uri(configuration["BEKO_PUBLIC_URL"]!.Trim()).GetLeftPart(UriPartial.Path).TrimEnd('/')
+            : null;
 
     private static int ReadPositiveInt(IConfiguration config, string key, int defaultValue)
     {

@@ -19,6 +19,10 @@ Ranh giới giữa các service: [ADR 0001](docs/adr/0001-coordinator-owns-room-
 [ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md). Chạy dev: `docker compose up --build -d` rồi mở
 http://localhost:5173 (lệnh đầy đủ ở [`AGENTS.md`](AGENTS.md#lệnh)).
 
+Mời bạn bè: chép phim vào `./media-files` (đổi thư mục bằng `BEKO_MEDIA_DIR`), rồi mở Beko bằng địa chỉ mà bạn bè cũng vào
+được, hoặc đặt địa chỉ đó vào `BEKO_PUBLIC_URL` để link mời luôn dùng nó. Link mời có `localhost` chỉ chạy trên máy của Host.
+Các biến khác ở [`.env.example`](.env.example).
+
 ## Thư mục
 
 | Thư mục | Nội dung | Trạng thái |

@@ -3,7 +3,6 @@ import { App } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import {
-  ADMIN_TOKEN_HEADER,
   api,
   roomHub,
   type Anchor,
@@ -74,6 +73,9 @@ import {
 import { playOrMute, restoreSound } from "~/lib/playback/autoplay";
 import { type ExternalPlaybackFailure, parseExternalUrlTarget } from "~/lib/external/externalUrl";
 import { trackProbe, type TrackProbe } from "~/lib/playback/capability";
+import { fetchLibrary } from "~/lib/library";
+import { clampPosition, isSeekHeld, type SeekHold } from "~/lib/playback/seekBar";
+import { loadVolume, saveVolume } from "~/lib/playback/volume";
 import { loadAllowDegrade, saveAllowDegrade } from "~/lib/playback/degradeSettings";
 import { degradeSteps, isSameStep, type VariantStep } from "~/lib/playback/degradeSteps";
 import { LAG_CAUSE_TEXT } from "~/lib/playback/lagText";
@@ -109,7 +111,7 @@ import {
   isLiveSourceKind,
 } from "~/lib/source/sourceRules";
 import { PLAYBACK_CONTROL_LABELS, formatQualityCeilingSummary } from "~/lib/roomSettings";
-import type { MediaAnalysis } from "~/modules/library/library.types";
+import type { LibraryEntry } from "~/modules/library/library.types";
 import type { Correction } from "~/lib/sync/driftCorrection";
 import { isClockReadyToJoin, JOIN_SEEK_LEAD_MS, runJoin, type JoinPhase } from "~/lib/sync/joining";
 import { nextReconnectDelayMs } from "~/lib/sync/reconnect";
@@ -1913,6 +1915,83 @@ export function useLiveDelaySeconds(liveState: RoomLiveState, serverNowMs: () =>
   return useCountdown(liveState.isLive && liveState.paused, sample);
 }
 
+// Thanh tua chạy theo vị trí của Room. Trong lúc kéo chỉ đổi số trên thanh; thả tay mới gửi lệnh Seek cho cả phòng.
+export function useSeekBar(
+  roomPositionMs: () => number,
+  durationMs: number,
+  onSeek: (positionMs: number) => void,
+): { shownMs: number; preview: (positionMs: number) => void; commit: (positionMs: number) => void } {
+  const [draftMs, setDraftMs] = useState<number | null>(null);
+  const holdRef = useRef<SeekHold | null>(null);
+  const sample = useCallback(() => {
+    const positionMs = roomPositionMs();
+    if (isSeekHeld(holdRef.current, positionMs, performance.now())) {
+      return holdRef.current.positionMs;
+    }
+    holdRef.current = null;
+    return clampPosition(positionMs, durationMs);
+  }, [durationMs, roomPositionMs]);
+  const roomMs = useCountdown(true, sample);
+
+  const commit = useCallback(
+    (positionMs: number) => {
+      holdRef.current = { positionMs, startedAtMs: performance.now() };
+      setDraftMs(null);
+      onSeek(positionMs);
+    },
+    [onSeek],
+  );
+  return { shownMs: draftMs ?? roomMs, preview: setDraftMs, commit };
+}
+
+export function useVolume(): { volume: number; setVolume: (volume: number) => void; toggleMute: () => void } {
+  const [volume, setVolumeState] = useState(() => loadVolume());
+  const audibleRef = useRef(volume > 0 ? volume : 1);
+  const setVolume = useCallback((next: number) => {
+    if (next > 0) {
+      audibleRef.current = next;
+    }
+    setVolumeState(next);
+    saveVolume(next);
+  }, []);
+  const toggleMute = useCallback(() => setVolume(volume > 0 ? 0 : audibleRef.current), [setVolume, volume]);
+  return { volume, setVolume, toggleMute };
+}
+
+// Đưa cả trang lên toàn màn hình chứ không riêng thẻ video, để toast và banner của Room vẫn hiện trên phim.
+export function useFullscreen(): { fullscreen: boolean; toggleFullscreen: () => void } {
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    const update = () => setFullscreen(document.fullscreenElement === document.documentElement);
+    document.addEventListener("fullscreenchange", update);
+    return () => {
+      document.removeEventListener("fullscreenchange", update);
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => undefined);
+      }
+    };
+  }, []);
+  // Trang phía sau vẫn dài hơn màn hình: giấu thanh cuộn của nó khi khung phim đang phủ lên.
+  useEffect(() => {
+    if (!fullscreen) {
+      return undefined;
+    }
+    const { style } = document.documentElement;
+    const previous = style.overflow;
+    style.overflow = "hidden";
+    return () => {
+      style.overflow = previous;
+    };
+  }, [fullscreen]);
+  const toggleFullscreen = useCallback(() => {
+    const change = document.fullscreenElement
+      ? document.exitFullscreen()
+      : document.documentElement.requestFullscreen();
+    void change.catch(() => undefined);
+  }, []);
+  return { fullscreen, toggleFullscreen };
+}
+
 // Thông báo hợp nhất trong app cho cả phòng (toast AntD, không dùng OS notification; user-journey.md mục 2).
 export function useRoomNoticeToast(
   latestNotice: FormattedRoomNotice | null,
@@ -1959,7 +2038,7 @@ const syncPolicyNames: Record<SyncPolicy, string> = {
 
 export const syncPolicyName = (policy: SyncPolicy) => syncPolicyNames[policy];
 
-// Nạp thông tin instance, Skew hiện tại của Room và danh sách library đã phân tích cho dòng "Dự báo cho Room này".
+// Nạp thông tin instance, Skew hiện tại của Room và danh sách library cho dòng "Dự báo cho Room này".
 export function useRoomForecastContext(
   roomId: string | null,
   isHost: boolean,
@@ -1969,11 +2048,11 @@ export function useRoomForecastContext(
 ): {
   overview: InstanceOverview | null;
   skewSummary: RoomSkewSummary | null;
-  libraryFiles: readonly MediaAnalysis[];
+  library: readonly LibraryEntry[];
 } {
   const [overview, setOverview] = useState<InstanceOverview | null>(null);
   const [skewSummary, setSkewSummary] = useState<RoomSkewSummary | null>(null);
-  const [libraryFiles, setLibraryFiles] = useState<MediaAnalysis[]>([]);
+  const [library, setLibrary] = useState<readonly LibraryEntry[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -1991,11 +2070,9 @@ export function useRoomForecastContext(
       if (isHost) {
         const session = loadRememberedAdminSession(Date.now());
         if (session) {
-          const libRes = await fetch(api.libraryFiles, {
-            headers: { [ADMIN_TOKEN_HEADER]: session.token },
-          }).catch(() => null);
-          if (!cancelled && libRes?.ok) {
-            setLibraryFiles((await libRes.json()) as MediaAnalysis[]);
+          const found = await fetchLibrary(session.token).catch(() => null);
+          if (!cancelled && found) {
+            setLibrary(found.entries);
           }
         }
       }
@@ -2006,5 +2083,5 @@ export function useRoomForecastContext(
     };
   }, [roomId, isHost, sourceSeq, viewerCount, ceilingKey]);
 
-  return { overview, skewSummary, libraryFiles };
+  return { overview, skewSummary, library };
 }

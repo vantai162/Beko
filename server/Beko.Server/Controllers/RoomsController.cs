@@ -1,4 +1,3 @@
-using System.Globalization;
 using Beko.Server.Contracts;
 using Beko.Server.Domain;
 using Beko.Server.Services;
@@ -17,10 +16,7 @@ public sealed class RoomsController(
     public async Task<ActionResult<CreateRoomResponse>> Create([FromBody] CreateRoomRequest request, CancellationToken ct)
     {
         var adminToken = Request.Headers[InstanceController.AdminTokenHeaderName].FirstOrDefault();
-        var callerIp = HttpContext.Connection.RemoteIpAddress;
-        var callerKey = callerIp is null
-            ? "local"
-            : (callerIp.IsIPv4MappedToIPv6 ? callerIp.MapToIPv4() : callerIp).ToString();
+        var callerKey = AdminRequests.CallerKey(HttpContext);
 
         var isMediaFile = string.IsNullOrWhiteSpace(request.Source) ||
                           string.Equals(request.Source.Trim(), SourceKinds.MediaFile, StringComparison.Ordinal);
@@ -39,12 +35,7 @@ public sealed class RoomsController(
             return Created($"/api/rooms/{result.Payload.Room.InviteCode}", result.Payload);
         }
 
-        if (result.HttpStatusCode == StatusCodes.Status429TooManyRequests && result.Error?.RetryAfterMs is long retryMs)
-        {
-            var retrySeconds = Math.Max(1, (long)Math.Ceiling(retryMs / 1000.0));
-            Response.Headers.RetryAfter = retrySeconds.ToString(CultureInfo.InvariantCulture);
-        }
-
+        AdminRequests.SetRetryAfter(Response, result.HttpStatusCode, result.Error);
         return StatusCode(result.HttpStatusCode, result.Error);
     }
 

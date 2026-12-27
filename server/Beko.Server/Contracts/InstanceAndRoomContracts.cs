@@ -82,7 +82,9 @@ public sealed record InstanceOverview(
     IReadOnlyList<ActiveRoomSummary> Rooms,
     string EncodeBackend = "libx264",
     bool HasGpu = false,
-    long RoomExpiryMs = 86_400_000);
+    long RoomExpiryMs = 86_400_000,
+    // Địa chỉ mà Viewer khác mở được (BEKO_PUBLIC_URL), để dựng link mời; null thì web dùng địa chỉ đang mở.
+    string? PublicUrl = null);
 
 public sealed record AdminSessionStatus(
     bool Valid,
@@ -120,6 +122,9 @@ public sealed record RoomInfo(
     string PlaybackControl = PlaybackControls.Everyone,
     RoomSourceSpec? SourceSpec = null,
     string SyncPolicy = SyncPolicies.WaitForAll);
+
+// POST /api/admin/session: đổi admin password lấy AdminSessionTicket mà không cần tạo Room.
+public sealed record AdminLoginRequest(string? AdminPassword);
 
 public sealed record AdminSessionTicket(
     string Token,

@@ -44,6 +44,13 @@ export type MediaAnalysis = {
   modifiedAtMs: number;
 };
 
+// File trong thư mục media của instance; name là đường dẫn tính từ thư mục đó.
+export type LibraryFolderFile = { path: string; name: string; sizeBytes: number; modifiedAtMs: number };
+export type LibraryFolder = { files: LibraryFolderFile[]; truncated: boolean };
+
+// Một dòng của library; analysis null: chưa phân tích, hoặc file đã đổi từ lần phân tích trước.
+export type LibraryEntry = { path: string; name: string; sizeBytes: number; analysis: MediaAnalysis | null };
+
 export type AnalyzeMediaFileResponse = { analysis: MediaAnalysis; fromCache: boolean };
 
 // Tạo trước Variant (#57): server/Beko.Server/Contracts/PreEncodeContracts.cs.

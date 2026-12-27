@@ -61,6 +61,23 @@ public sealed class InstanceController(InstanceCoordinatorService coordinator) :
         return Ok(status);
     }
 
+    [HttpPost("admin/session")]
+    public ActionResult<AdminSessionTicket> CreateAdminSession([FromBody] AdminLoginRequest request)
+    {
+        var result = coordinator.VerifyAdminAccess(
+            AdminRequests.CallerKey(HttpContext),
+            request.AdminPassword,
+            adminToken: null,
+            rememberAdmin: true);
+        if (result.AdminSession is not null)
+        {
+            return Ok(result.AdminSession);
+        }
+
+        AdminRequests.SetRetryAfter(Response, result.HttpStatusCode, result.Error);
+        return StatusCode(result.HttpStatusCode, result.Error);
+    }
+
     private UnauthorizedResult? RequireAdmin()
     {
         var token = Request.Headers[AdminTokenHeaderName].FirstOrDefault();

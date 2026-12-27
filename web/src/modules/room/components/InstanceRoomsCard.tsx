@@ -1,9 +1,10 @@
 import { Alert, App, Button, Card, Descriptions, Flex, Space, Tag, Typography } from "antd";
 import { Link } from "react-router";
 
-import { buildInviteUrl } from "~/lib/adminAuth";
+import { buildInviteUrl, isThisMachineOnlyUrl } from "~/lib/adminAuth";
 import type { RoomLobbyState } from "~/modules/room/room.types";
 import { UploadBudgetCard } from "~/modules/room/components/UploadBudgetCard";
+import { LocalInviteWarning } from "~/shared/components/LocalInviteWarning";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { syncColors, tabularNums } from "~/shared/theme/tokens";
 
@@ -49,7 +50,7 @@ export function InstanceRoomsCard({
 
   const handleCopyInviteUrl = async (inviteCode: string) => {
     try {
-      await navigator.clipboard.writeText(buildInviteUrl(inviteCode));
+      await navigator.clipboard.writeText(buildInviteUrl(inviteCode, overview.publicUrl));
       void message.success("Đã copy link mời Room.");
     } catch {
       void message.error("Không copy được link mời.");
@@ -69,7 +70,7 @@ export function InstanceRoomsCard({
               <Space wrap size="small">
                 <Typography.Text>Link mời:</Typography.Text>
                 <Typography.Text code data-testid="created-invite-code">
-                  {buildInviteUrl(lastCreatedRoom.room.inviteCode)}
+                  {buildInviteUrl(lastCreatedRoom.room.inviteCode, overview.publicUrl)}
                 </Typography.Text>
                 <Button
                   size="small"
@@ -80,6 +81,9 @@ export function InstanceRoomsCard({
                 </Button>
                 <Link to={`/rooms/${lastCreatedRoom.room.inviteCode}`}>Vào Room</Link>
               </Space>
+              {isThisMachineOnlyUrl(buildInviteUrl(lastCreatedRoom.room.inviteCode, overview.publicUrl)) && (
+                <LocalInviteWarning />
+              )}
               <Typography.Text type="secondary" style={tabularNums}>
                 Trần Room: {lastCreatedRoom.room.ceiling.maxHeight}p · {lastCreatedRoom.room.ceiling.maxFps} fps · giữ
                 chỗ {lastCreatedRoom.room.ceiling.reservedUploadMbps} Mbit/s
@@ -101,6 +105,11 @@ export function InstanceRoomsCard({
             ) : (
               <Tag>Chưa nhớ quyền admin</Tag>
             )}
+            <Link to="/library">
+              <Button size="small" data-testid="open-library-btn">
+                Library
+              </Button>
+            </Link>
             <Button size="small" type="primary" onClick={onOpenCreate} data-testid="card-create-room-btn">
               Tạo Room
             </Button>

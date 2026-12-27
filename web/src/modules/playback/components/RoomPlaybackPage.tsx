@@ -1,5 +1,5 @@
-import { Alert, Button, Card, Flex, Form, Input, Layout, Space, Tag, Typography } from "antd";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Alert, Button, Card, Flex, Form, Input, Layout, Space, Tag, Typography, theme } from "antd";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useParams } from "react-router";
 import { loadSavedViewerIdentity, saveViewerIdentity } from "~/lib/adminAuth";
 import {
@@ -7,6 +7,7 @@ import {
   EXTERNAL_URL_LOCKED_LOWEST_REASON,
   type PlaybackVariant,
 } from "~/lib/away/away";
+import { parseExternalUrlTarget } from "~/lib/external/externalUrl";
 import { isPlayedTrack, tracksFromMediaAnalysis } from "~/lib/playback/analysisTracks";
 import { isSameStep } from "~/lib/playback/degradeSteps";
 import type { MediaPlayer } from "~/lib/playback/mediaPlayer";
@@ -39,6 +40,7 @@ import {
   useBreakCountdown,
   useDeviceBaselineProbe,
   useExternalUrlPlayback,
+  useFullscreen,
   useHostGraceCountdown,
   useLiveDelaySeconds,
   useMediaFilePlayback,
@@ -47,9 +49,10 @@ import {
   useRoomInviteLookup,
   useRoomNoticeToast,
   useServerOverloadReport,
+  useVolume,
   useWaitCountdown,
 } from "~/modules/playback/playback.hooks";
-import type { DegradeHandle, ExternalPlayoutHandle } from "~/modules/playback/playback.types";
+import type { DegradeHandle, ExternalPlayoutHandle, VideoMetadata } from "~/modules/playback/playback.types";
 import { formatQualityCeilingSummary, jumpToLiveAccess } from "~/lib/roomSettings";
 import { AwayReturnBreadcrumb } from "~/modules/player/components/AwayReturnBreadcrumb";
 import { AwaySettingsCard } from "~/modules/player/components/AwaySettingsCard";
@@ -58,6 +61,7 @@ import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
 
 const AUTO_PLAYBACK_CHOICE: PlaybackChoice = { kind: "auto" };
+const FILL_COLUMN: CSSProperties = { flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column" };
 
 export function RoomPlaybackPage() {
   const { inviteCode: routeInviteCode = "" } = useParams();
@@ -83,7 +87,10 @@ export function RoomPlaybackPage() {
   const sourceCardRef = useRef<HTMLDivElement>(null);
   const awaySettingsRef = useRef<HTMLDivElement>(null);
   const awaySavedChoiceRef = useRef<{ sourceSeq: number; choice: PlaybackChoice } | null>(null);
-  const [videoMeta, setVideoMeta] = useState<{ sourceKey: string; width: number; height: number } | null>(null);
+  const [videoMeta, setVideoMeta] = useState<(VideoMetadata & { sourceKey: string }) | null>(null);
+  const { volume, setVolume, toggleMute } = useVolume();
+  const { fullscreen, toggleFullscreen } = useFullscreen();
+  const { token } = theme.useToken();
   const canJoin = inviteLookup.kind === "valid" && baselineProbe.kind === "ready" && confirmedDisplayName !== null;
   const sync = usePlaybackSync(
     joinInviteCode,
@@ -94,6 +101,9 @@ export function RoomPlaybackPage() {
     degradeRef,
     externalPlayoutRef,
   );
+
+  const { roomTarget } = sync;
+  const roomPositionMs = useCallback(() => roomTarget().positionMs, [roomTarget]);
 
   const currentSourceKey = `${sync.sourceSpec.source}:${sync.sourceSpec.target ?? ""}`;
   const activeVideoDims = useMemo(
@@ -555,6 +565,27 @@ export function RoomPlaybackPage() {
     isHost,
     joined,
   });
+  const ownsVideoElement = isMediaFile
+    ? playback.player !== null
+    : sync.sourceSpec.source === "externalUrl" &&
+      parseExternalUrlTarget(sync.sourceSpec.target).kind === "directVideo" &&
+      externalPlayback.failure === null;
+  const directDurationMs = videoMeta?.sourceKey === currentSourceKey ? videoMeta.durationMs : null;
+  const durationMs = isMediaFile
+    ? (sync.sourceSpec.media?.durationMs ?? null)
+    : ownsVideoElement
+      ? directDurationMs
+      : null;
+  const scrollToSource = () => {
+    if (fullscreen) {
+      toggleFullscreen();
+    }
+    sourceCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  // Dưới 1000 (modal, toast, dropdown của antd) để chúng vẫn hiện trên phim.
+  const stageStyle: CSSProperties | undefined = fullscreen
+    ? { position: "fixed", inset: 0, zIndex: 900, overflow: "auto", background: token.colorBgContainer }
+    : undefined;
   const controlsDisabledReason = !joined
     ? "Chưa vào Room"
     : baselineProbe.kind !== "ready"
@@ -582,70 +613,294 @@ export function RoomPlaybackPage() {
           <Alert type="error" showIcon title={`Không vào được Room: ${sync.connection.message}`} />
         )}
 
-        {baselineProbe.kind === "probing" ? (
-          <Alert
-            type="info"
-            data-testid="capability-probing-alert"
-            title={<LoadingStageNote stage="deviceBaselineProbe" />}
+        <Flex vertical gap="middle" data-testid="room-stage" style={stageStyle}>
+          {baselineProbe.kind === "probing" && (
+            <Alert
+              type="info"
+              data-testid="capability-probing-alert"
+              title={<LoadingStageNote stage="deviceBaselineProbe" />}
+            />
+          )}
+
+          {sync.joining && (playback.grant === null || mediaUrl !== null) && (
+            <JoiningNotice phase={sync.joining.phase} />
+          )}
+
+          <AwayReturnBreadcrumb
+            visible={away.coordination.showReturnBreadcrumb}
+            onDisableFeature={() => away.setFeatureEnabled(false)}
+            onOpenSettings={away.openSettingsFromBreadcrumb}
+            onDontRemind={() => away.setDontRemindOnReturn(true)}
           />
-        ) : (
-          <Alert
-            type="info"
-            showIcon
-            data-testid="capability-ready-alert"
-            title="Khả năng phát của thiết bị (dò trước khi phát)"
-            description={<Typography.Text style={tabularNums}>{baselineProbe.summary}</Typography.Text>}
+
+          {away.coordination.recoveryStageNote && (
+            <Alert type="info" showIcon data-testid="away-recovery-stage" title={away.coordination.recoveryStageNote} />
+          )}
+
+          <HostGraceBanner hostGrace={sync.hostGrace} secondsLeft={graceSecondsLeft} />
+
+          <BreakRequestBanner
+            breakState={sync.breakState}
+            breakSteppedAway={sync.breakSteppedAway}
+            missedBreakMs={sync.missedBreakBannerMs}
+            selfViewerId={selfViewerId}
+            isHost={isHost}
+            playbackControl={sync.playbackControl}
+            roomPlaying={sync.roomPlaying}
+            countdownSecondsLeft={breakSecondsLeft}
+            onAcknowledge={sync.acknowledgeBreak}
+            onPauseAtQuietScene={sync.pause}
+            onReturn={sync.returnFromBreak}
+            onStepAway={sync.stepAwayFromBreak}
+            onRunEarly={sync.play}
+            onCancel={sync.cancelBreak}
+            onDismissMissed={sync.dismissMissedBreak}
           />
-        )}
 
-        {sync.joining && (playback.grant === null || mediaUrl !== null) && <JoiningNotice phase={sync.joining.phase} />}
+          <WaitBanner
+            wait={sync.wait}
+            secondsLeft={secondsLeft}
+            selfViewerId={selfViewerId}
+            canForce={canForceRun(sync.playbackControl, isHost)}
+            onForceRun={() => void sync.forceRun().catch(() => undefined)}
+            onWithdraw={() => void sync.withdrawFromWait().catch(() => undefined)}
+          />
 
-        <AwayReturnBreadcrumb
-          visible={away.coordination.showReturnBreadcrumb}
-          onDisableFeature={() => away.setFeatureEnabled(false)}
-          onOpenSettings={away.openSettingsFromBreadcrumb}
-          onDontRemind={() => away.setDontRemindOnReturn(true)}
-        />
-
-        {away.coordination.recoveryStageNote && (
-          <Alert type="info" showIcon data-testid="away-recovery-stage" title={away.coordination.recoveryStageNote} />
-        )}
-
-        <HostGraceBanner hostGrace={sync.hostGrace} secondsLeft={graceSecondsLeft} />
-
-        <BreakRequestBanner
-          breakState={sync.breakState}
-          breakSteppedAway={sync.breakSteppedAway}
-          missedBreakMs={sync.missedBreakBannerMs}
-          selfViewerId={selfViewerId}
-          isHost={isHost}
-          playbackControl={sync.playbackControl}
-          roomPlaying={sync.roomPlaying}
-          countdownSecondsLeft={breakSecondsLeft}
-          onAcknowledge={sync.acknowledgeBreak}
-          onPauseAtQuietScene={sync.pause}
-          onReturn={sync.returnFromBreak}
-          onStepAway={sync.stepAwayFromBreak}
-          onRunEarly={sync.play}
-          onCancel={sync.cancelBreak}
-          onDismissMissed={sync.dismissMissedBreak}
-        />
-
-        <WaitBanner
-          wait={sync.wait}
-          secondsLeft={secondsLeft}
-          selfViewerId={selfViewerId}
-          canForce={canForceRun(sync.playbackControl, isHost)}
-          onForceRun={() => void sync.forceRun().catch(() => undefined)}
-          onWithdraw={() => void sync.withdrawFromWait().catch(() => undefined)}
-        />
-
-        <InviteLinkCard
-          inviteCode={displayedInviteCode}
-          isHost={isHost}
-          inviteRotatedForRoom={sync.inviteChange !== null}
-          onRotateInvite={handleRotateInvite}
-        />
+          <Card
+            size="small"
+            title={
+              fullscreen
+                ? undefined
+                : `Nội dung: ${SOURCE_LABELS[sync.sourceSpec.source]} (${DELIVERY_MODE_LABELS[sync.sourceSpec.deliveryMode]})`
+            }
+            style={fullscreen ? FILL_COLUMN : undefined}
+            styles={{ body: fullscreen ? FILL_COLUMN : undefined }}
+          >
+            <Flex vertical gap="small" style={fullscreen ? FILL_COLUMN : undefined}>
+              {sync.sourceSpec.source === "mediaFile" ? (
+                <>
+                  {!sync.sourceSpec.target && (
+                    <Space wrap>
+                      <Typography.Text type="secondary">
+                        Chưa có Media File: Host chọn một file trong Library làm Source.
+                      </Typography.Text>
+                      {isHost && <Button onClick={scrollToSource}>Chọn Source</Button>}
+                    </Space>
+                  )}
+                  {sync.sourceSpec.target && !sync.sourceSpec.media && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      data-testid="source-not-analyzed"
+                      title="File này chưa được phân tích nên chưa phát được"
+                      description="Host mở Library bằng admin password để phân tích file, rồi đặt lại Source."
+                    />
+                  )}
+                  {playback.grant?.status === "unavailable" && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      data-testid="playback-unavailable"
+                      title="Máy bạn chưa phát được file này"
+                      description={playback.grant.reason}
+                      action={<Button onClick={playback.retry}>Thử lại</Button>}
+                    />
+                  )}
+                  {playback.failure && (
+                    <Alert
+                      type="error"
+                      showIcon
+                      data-testid="playback-failed"
+                      title="Không nạp được video từ server"
+                      description={
+                        playback.failure.reason ?? "Mạng bị gián đoạn, hoặc trình duyệt không giải mã được file."
+                      }
+                      action={<Button onClick={playback.retry}>Nạp lại</Button>}
+                    />
+                  )}
+                  {playback.overloaded && (
+                    <OverloadedNotice
+                      {...playback.overloaded}
+                      choice={playback.choice}
+                      previewing={playback.player !== null}
+                      hasAudio={hasAudio}
+                      onChoose={handleUserChoose}
+                    />
+                  )}
+                  {playback.slow && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      data-testid="encode-slow"
+                      title="Server quá tải: mã hoá hình chậm hơn thời gian thực"
+                      description="Video có thể khựng. Chọn mức thấp hơn, hoặc Chỉ âm thanh, để theo kịp phòng."
+                    />
+                  )}
+                  <LagNotice
+                    allowDegrade={playback.allowDegrade}
+                    choose={handleUserChoose}
+                    degraded={playback.degraded}
+                    dismissSkipped={playback.dismissSkipped}
+                    restoreChosen={playback.restoreChosen}
+                    skipped={playback.skipped}
+                    sourceHeight={sourceHeight}
+                    hasAudio={hasAudio}
+                  />
+                  {granted?.method === "audioOnly" && (
+                    <Alert
+                      type="info"
+                      showIcon
+                      data-testid="audio-only"
+                      title="Bạn đang chỉ nghe tiếng, vẫn khớp với phòng"
+                    />
+                  )}
+                  {mediaUrl && sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
+                  <FilmEndedBanner mediaEnded={sync.mediaEnded} isHost={isHost} onPickNextSource={scrollToSource} />
+                  {playback.player && (
+                    <MediaFileVideo
+                      key={playback.player.key}
+                      videoRef={videoRef}
+                      playerRef={playerRef}
+                      player={playback.player.media}
+                      events={playerEvents}
+                      hidden={sync.joining?.hidden ?? false}
+                      blurred={playback.overloaded !== null}
+                      volume={volume}
+                      fill={fullscreen}
+                      onMetadata={(metadata) => setVideoMeta({ sourceKey: currentSourceKey, ...metadata })}
+                      onLoadedData={sync.onVideoLoaded}
+                      onEnded={sync.reportMediaEnded}
+                    />
+                  )}
+                  {playback.grant && !playback.overloaded && !fullscreen && (
+                    <QualitySelect
+                      options={granted?.options ?? []}
+                      choice={playback.choice}
+                      hasAudio={hasAudio}
+                      onChoose={handleUserChoose}
+                      onRefresh={playback.refresh}
+                    />
+                  )}
+                  {playback.grant && !fullscreen && (
+                    <DegradeSetting
+                      allow={playback.allowDegrade}
+                      lockedReason={playback.noLowerLevel}
+                      onChange={playback.setAllowDegrade}
+                    />
+                  )}
+                </>
+              ) : sync.sourceSpec.source === "externalUrl" ? (
+                <>
+                  <Typography.Text type="secondary" data-testid="external-url-target-summary">
+                    {sync.sourceSpec.target
+                      ? `Đang mở link ngoài: ${sync.sourceSpec.target}`
+                      : "Chưa có đường dẫn External URL: Host dán link YouTube hoặc URL video trực tiếp ở thẻ Source phía dưới."}
+                  </Typography.Text>
+                  <LagNotice
+                    allowDegrade={false}
+                    choose={playback.choose}
+                    degraded={null}
+                    dismissSkipped={externalPlayback.dismissSkipped}
+                    restoreChosen={playback.restoreChosen}
+                    skipped={externalPlayback.skipped}
+                    sourceHeight={sourceHeight}
+                    hasAudio={false}
+                    skipSummary="External URL không đổi được chất lượng bên thứ ba, nên bạn được nhảy thẳng tới vị trí của phòng."
+                  />
+                  {sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
+                  <FilmEndedBanner mediaEnded={sync.mediaEnded} isHost={isHost} onPickNextSource={scrollToSource} />
+                  <ExternalUrlPlayer
+                    target={sync.sourceSpec.target}
+                    sourceSeq={sync.sourceSeq}
+                    hidden={false}
+                    volume={volume}
+                    fill={fullscreen}
+                    isHost={isHost}
+                    playbackControl={sync.playbackControl}
+                    roomPlaying={sync.roomPlaying}
+                    joined={joined}
+                    merging={sync.joining !== null}
+                    isAway={sync.isAway}
+                    retryAttempt={externalPlayback.retryAttempt}
+                    failure={externalPlayback.failure}
+                    externalPlayoutRef={externalPlayoutRef}
+                    videoRef={videoRef}
+                    playerRef={playerRef}
+                    onSoundBlocked={sync.reportSoundBlocked}
+                    onReady={sync.onExternalReady}
+                    onFailure={externalPlayback.setFailure}
+                    onExternalFailedFlag={sync.setExternalFailed}
+                    onRetry={() => {
+                      sync.setExternalFailed(false);
+                      externalPlayback.retry();
+                    }}
+                    onSwitchToVirtualBrowser={() =>
+                      void sync
+                        .changeSource({
+                          source: "virtualBrowser",
+                          deliveryMode: "serverStream",
+                          playoutPriority: "synchronized",
+                          target: sync.sourceSpec.target,
+                        })
+                        .catch(() => undefined)
+                    }
+                    onEnded={sync.reportMediaEnded}
+                    onSkipToRoom={sync.skipToRoom}
+                    onRoomTarget={sync.roomTarget}
+                    onVideoMetadata={(metadata) => setVideoMeta({ sourceKey: currentSourceKey, ...metadata })}
+                    onVideoLoaded={sync.onVideoLoaded}
+                  />
+                  <DegradeSetting
+                    allow={playback.allowDegrade}
+                    lockedReason="Beko không đổi được chất lượng của link ngoài, nên khi lag bạn được nhảy tới vị trí của phòng."
+                    onChange={playback.setAllowDegrade}
+                  />
+                </>
+              ) : (
+                <Alert
+                  type="info"
+                  showIcon
+                  title={`Đang đặt Source ${SOURCE_LABELS[sync.sourceSpec.source]} · ${DELIVERY_MODE_LABELS[sync.sourceSpec.deliveryMode]}`}
+                  description={
+                    sync.sourceSpec.target
+                      ? `Mục tiêu: ${sync.sourceSpec.target}. Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo.`
+                      : "Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo."
+                  }
+                />
+              )}
+              <PlaybackControls
+                disabled={!canControl || baselineProbe.kind !== "ready"}
+                disabledReason={controlsDisabledReason}
+                allowSeek={!isLiveSourceKind(sync.sourceSpec.source)}
+                timeline={durationMs === null ? null : { durationMs, roomPositionMs }}
+                screenControls={
+                  ownsVideoElement
+                    ? {
+                        volume,
+                        onVolumeChange: setVolume,
+                        onToggleMute: toggleMute,
+                        fullscreen,
+                        onToggleFullscreen: toggleFullscreen,
+                      }
+                    : null
+                }
+                liveControls={
+                  liveAccess.visible
+                    ? {
+                        liveDelaySeconds: liveDelaySec,
+                        jumpDisabled: !liveAccess.enabled,
+                        jumpDisabledReason: liveAccess.disabledReason,
+                        onJumpToLive: () => void sync.jumpToLive().catch(() => undefined),
+                      }
+                    : null
+                }
+                onPlay={sync.play}
+                onPause={sync.pause}
+                onSeek={sync.seek}
+              />
+            </Flex>
+          </Card>
+        </Flex>
 
         <RoomNoticeBar
           latestNotice={sync.latestNotice}
@@ -655,231 +910,6 @@ export function RoomPlaybackPage() {
           onRequestBreak={sync.requestBreak}
         />
 
-        <div ref={sourceCardRef}>
-          <RoomSourceCard
-            key={`${sync.sourceSeq}:${sync.sourceSpec.source}:${sync.sourceSpec.deliveryMode}:${sync.sourceSpec.target ?? ""}`}
-            roomSource={sync.sourceSpec}
-            sourceSeq={sync.sourceSeq}
-            isHost={isHost}
-            joined={joined}
-            overview={forecastCtx.overview}
-            skewSummary={forecastCtx.skewSummary}
-            libraryFiles={forecastCtx.libraryFiles}
-            viewers={sync.viewers}
-            viewerCapabilities={sync.viewerCapabilities}
-            onChangeSource={sync.changeSource}
-          />
-        </div>
-
-        <Card
-          size="small"
-          title={`Nội dung: ${SOURCE_LABELS[sync.sourceSpec.source]} (${DELIVERY_MODE_LABELS[sync.sourceSpec.deliveryMode]})`}
-        >
-          <Flex vertical gap="small">
-            {sync.sourceSpec.source === "mediaFile" ? (
-              <>
-                <Typography.Text type="secondary">
-                  {sync.sourceSpec.target
-                    ? `Đang chọn: ${sync.sourceSpec.target}`
-                    : "Chưa có Media File: Host chọn một file trong Library làm Source."}
-                </Typography.Text>
-                {playback.grant?.status === "unavailable" && (
-                  <Alert
-                    type="warning"
-                    showIcon
-                    data-testid="playback-unavailable"
-                    title="Máy bạn chưa phát được file này"
-                    description={playback.grant.reason}
-                    action={<Button onClick={playback.retry}>Thử lại</Button>}
-                  />
-                )}
-                {playback.failure && (
-                  <Alert
-                    type="error"
-                    showIcon
-                    data-testid="playback-failed"
-                    title="Không nạp được video từ server"
-                    description={
-                      playback.failure.reason ?? "Mạng bị gián đoạn, hoặc trình duyệt không giải mã được file."
-                    }
-                    action={<Button onClick={playback.retry}>Nạp lại</Button>}
-                  />
-                )}
-                {playback.overloaded && (
-                  <OverloadedNotice
-                    {...playback.overloaded}
-                    choice={playback.choice}
-                    previewing={playback.player !== null}
-                    hasAudio={hasAudio}
-                    onChoose={handleUserChoose}
-                  />
-                )}
-                {playback.slow && (
-                  <Alert
-                    type="warning"
-                    showIcon
-                    data-testid="encode-slow"
-                    title="Server quá tải: mã hoá hình chậm hơn thời gian thực"
-                    description="Video có thể khựng. Chọn mức thấp hơn, hoặc Chỉ âm thanh, để theo kịp phòng."
-                  />
-                )}
-                <LagNotice
-                  allowDegrade={playback.allowDegrade}
-                  choose={handleUserChoose}
-                  degraded={playback.degraded}
-                  dismissSkipped={playback.dismissSkipped}
-                  restoreChosen={playback.restoreChosen}
-                  skipped={playback.skipped}
-                  sourceHeight={sourceHeight}
-                  hasAudio={hasAudio}
-                />
-                {granted?.method === "audioOnly" && (
-                  <Alert
-                    type="info"
-                    showIcon
-                    data-testid="audio-only"
-                    title="Bạn đang chỉ nghe tiếng, vẫn khớp với phòng"
-                  />
-                )}
-                {mediaUrl && sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
-                <FilmEndedBanner
-                  mediaEnded={sync.mediaEnded}
-                  isHost={isHost}
-                  onPickNextSource={() => sourceCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                />
-                {playback.player && (
-                  <MediaFileVideo
-                    key={playback.player.key}
-                    videoRef={videoRef}
-                    playerRef={playerRef}
-                    player={playback.player.media}
-                    events={playerEvents}
-                    hidden={sync.joining?.hidden ?? false}
-                    blurred={playback.overloaded !== null}
-                    onDimensions={(width, height) => setVideoMeta({ sourceKey: currentSourceKey, width, height })}
-                    onLoadedData={sync.onVideoLoaded}
-                    onEnded={sync.reportMediaEnded}
-                  />
-                )}
-                {playback.grant && !playback.overloaded && (
-                  <QualitySelect
-                    options={granted?.options ?? []}
-                    choice={playback.choice}
-                    hasAudio={hasAudio}
-                    onChoose={handleUserChoose}
-                    onRefresh={playback.refresh}
-                  />
-                )}
-                {playback.grant && (
-                  <DegradeSetting
-                    allow={playback.allowDegrade}
-                    lockedReason={playback.noLowerLevel}
-                    onChange={playback.setAllowDegrade}
-                  />
-                )}
-              </>
-            ) : sync.sourceSpec.source === "externalUrl" ? (
-              <>
-                <Typography.Text type="secondary" data-testid="external-url-target-summary">
-                  {sync.sourceSpec.target
-                    ? `Đang mở link ngoài: ${sync.sourceSpec.target}`
-                    : "Chưa có đường dẫn External URL: Host dán link YouTube hoặc URL video trực tiếp ở thẻ Source phía trên."}
-                </Typography.Text>
-                <LagNotice
-                  allowDegrade={false}
-                  choose={playback.choose}
-                  degraded={null}
-                  dismissSkipped={externalPlayback.dismissSkipped}
-                  restoreChosen={playback.restoreChosen}
-                  skipped={externalPlayback.skipped}
-                  sourceHeight={sourceHeight}
-                  hasAudio={false}
-                  skipSummary="External URL không đổi được chất lượng bên thứ ba, nên bạn được nhảy thẳng tới vị trí của phòng."
-                />
-                {sync.soundBlocked && <SoundBlockedNotice onEnable={sync.enableSound} />}
-                <FilmEndedBanner
-                  mediaEnded={sync.mediaEnded}
-                  isHost={isHost}
-                  onPickNextSource={() => sourceCardRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
-                />
-                <ExternalUrlPlayer
-                  target={sync.sourceSpec.target}
-                  sourceSeq={sync.sourceSeq}
-                  hidden={false}
-                  isHost={isHost}
-                  playbackControl={sync.playbackControl}
-                  roomPlaying={sync.roomPlaying}
-                  joined={joined}
-                  merging={sync.joining !== null}
-                  isAway={sync.isAway}
-                  retryAttempt={externalPlayback.retryAttempt}
-                  failure={externalPlayback.failure}
-                  externalPlayoutRef={externalPlayoutRef}
-                  videoRef={videoRef}
-                  playerRef={playerRef}
-                  onSoundBlocked={sync.reportSoundBlocked}
-                  onReady={sync.onExternalReady}
-                  onFailure={externalPlayback.setFailure}
-                  onExternalFailedFlag={sync.setExternalFailed}
-                  onRetry={() => {
-                    sync.setExternalFailed(false);
-                    externalPlayback.retry();
-                  }}
-                  onSwitchToVirtualBrowser={() =>
-                    void sync
-                      .changeSource({
-                        source: "virtualBrowser",
-                        deliveryMode: "serverStream",
-                        playoutPriority: "synchronized",
-                        target: sync.sourceSpec.target,
-                      })
-                      .catch(() => undefined)
-                  }
-                  onEnded={sync.reportMediaEnded}
-                  onSkipToRoom={sync.skipToRoom}
-                  onRoomTarget={sync.roomTarget}
-                  onVideoDimensions={(width, height) => setVideoMeta({ sourceKey: currentSourceKey, width, height })}
-                  onVideoLoaded={sync.onVideoLoaded}
-                />
-                <DegradeSetting
-                  allow={playback.allowDegrade}
-                  lockedReason="Beko không đổi được chất lượng của link ngoài, nên khi lag bạn được nhảy tới vị trí của phòng."
-                  onChange={playback.setAllowDegrade}
-                />
-              </>
-            ) : (
-              <Alert
-                type="info"
-                showIcon
-                title={`Đang đặt Source ${SOURCE_LABELS[sync.sourceSpec.source]} · ${DELIVERY_MODE_LABELS[sync.sourceSpec.deliveryMode]}`}
-                description={
-                  sync.sourceSpec.target
-                    ? `Mục tiêu: ${sync.sourceSpec.target}. Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo.`
-                    : "Luồng phát chuyên biệt cho Source này thuộc các epic tiếp theo."
-                }
-              />
-            )}
-            <PlaybackControls
-              disabled={!canControl || baselineProbe.kind !== "ready"}
-              disabledReason={controlsDisabledReason}
-              allowSeek={!isLiveSourceKind(sync.sourceSpec.source)}
-              liveControls={
-                liveAccess.visible
-                  ? {
-                      liveDelaySeconds: liveDelaySec,
-                      jumpDisabled: !liveAccess.enabled,
-                      jumpDisabledReason: liveAccess.disabledReason,
-                      onJumpToLive: () => void sync.jumpToLive().catch(() => undefined),
-                    }
-                  : null
-              }
-              onPlay={sync.play}
-              onPause={sync.pause}
-              onSeek={sync.seek}
-            />
-          </Flex>
-        </Card>
-        <ViewerCapabilityCard model={trackCapabilities} />
         <RoomViewersCard
           viewers={sync.viewers}
           selfViewerId={selfViewerId}
@@ -893,6 +923,40 @@ export function RoomPlaybackPage() {
         {claimHostOpen && (
           <ClaimHostModal open={claimHostOpen} onCancel={() => setClaimHostOpen(false)} onClaimHost={sync.claimHost} />
         )}
+        <InviteLinkCard
+          inviteCode={displayedInviteCode}
+          publicUrl={forecastCtx.overview?.publicUrl ?? null}
+          isHost={isHost}
+          inviteRotatedForRoom={sync.inviteChange !== null}
+          onRotateInvite={handleRotateInvite}
+        />
+
+        <div ref={sourceCardRef}>
+          <RoomSourceCard
+            key={`${sync.sourceSeq}:${sync.sourceSpec.source}:${sync.sourceSpec.deliveryMode}:${sync.sourceSpec.target ?? ""}`}
+            roomSource={sync.sourceSpec}
+            sourceSeq={sync.sourceSeq}
+            isHost={isHost}
+            joined={joined}
+            overview={forecastCtx.overview}
+            skewSummary={forecastCtx.skewSummary}
+            library={forecastCtx.library}
+            viewers={sync.viewers}
+            viewerCapabilities={sync.viewerCapabilities}
+            onChangeSource={sync.changeSource}
+          />
+        </div>
+
+        {baselineProbe.kind === "ready" && (
+          <Alert
+            type="info"
+            showIcon
+            data-testid="capability-ready-alert"
+            title="Khả năng phát của thiết bị (dò trước khi phát)"
+            description={<Typography.Text style={tabularNums}>{baselineProbe.summary}</Typography.Text>}
+          />
+        )}
+        <ViewerCapabilityCard model={trackCapabilities} />
         <RoomSettingsCard
           syncPolicy={sync.syncPolicy}
           waitTimeoutMs={sync.waitTimeoutMs}

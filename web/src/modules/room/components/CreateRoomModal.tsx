@@ -10,11 +10,13 @@ import type {
 } from "~/lib/contracts";
 import { DEFAULT_PLAYBACK_CONTROL, resolveSyncPolicyForSourceChange } from "~/lib/roomSettings";
 import { formatExternalUrlSelectionHint, parseExternalUrlTarget } from "~/lib/external/externalUrl";
+import { findAnalysis, needsAnalysis } from "~/lib/library";
 import { computeRoomForecast } from "~/lib/scenarios/forecast";
 import { defaultSyncPolicyForSource, isLiveSourceKind } from "~/lib/source/sourceRules";
 import { DEFAULT_WAIT_TIMEOUT_MS } from "~/lib/sync/waitForAll";
 import { RoomSettingsFields } from "~/modules/room/components/RoomSettingsFields";
 import { SourceDeliverySelector, type SourceDeliveryDraft } from "~/modules/room/components/SourceDeliverySelector";
+import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import type { CreateRoomFormInput, RoomLobbyState } from "~/modules/room/room.types";
 
 type CreateRoomModalProps = {
@@ -57,7 +59,7 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
     if (sourceDraft.source !== "mediaFile" || !sourceDraft.target.trim()) {
       return null;
     }
-    const found = state.libraryFiles.find((f) => f.path === sourceDraft.target.trim());
+    const found = findAnalysis(sourceDraft.target.trim(), state.library);
     if (!found) {
       return null;
     }
@@ -70,7 +72,7 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
       audio: found.audio,
       warnings: found.warnings,
     };
-  }, [sourceDraft.source, sourceDraft.target, state.libraryFiles]);
+  }, [sourceDraft.source, sourceDraft.target, state.library]);
 
   const roomForecast = useMemo(
     () =>
@@ -219,7 +221,8 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
             <Flex vertical gap="small">
               <SourceDeliverySelector
                 value={sourceDraft}
-                libraryFiles={state.libraryFiles}
+                library={state.library}
+                prosConsOpen
                 roomForecast={roomForecast}
                 showPlayoutPriority={false}
                 onChange={handleSourceDraftChange}
@@ -253,6 +256,9 @@ export function CreateRoomModal({ open, state, onCancel, onForgetAdmin, onSubmit
               onCeilingDraftChange={handleCeilingChange}
             />
           </Card>
+          {state.creating && needsAnalysis(sourceDraft.source, sourceDraft.target.trim(), state.library) && (
+            <LoadingStageNote stage="libraryAnalysis" />
+          )}
         </Flex>
       </Form>
     </Modal>

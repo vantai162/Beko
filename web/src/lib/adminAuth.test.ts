@@ -7,6 +7,7 @@ import {
   buildInviteUrl,
   clearRememberedAdminSession,
   extractInviteCodeFromInput,
+  isThisMachineOnlyUrl,
   loadRememberedAdminSession,
   loadSavedViewerIdentity,
   loadViewerIdentity,
@@ -82,8 +83,20 @@ describe("admin session storage & Quality Ceiling options", () => {
       displayName: "Lan",
     });
 
-    expect(buildInviteUrl("abcXYZ_123", "http://localhost:5173/")).toBe("http://localhost:5173/rooms/abcXYZ_123");
+    expect(buildInviteUrl("abcXYZ_123", null, "http://localhost:5173/")).toBe("http://localhost:5173/rooms/abcXYZ_123");
+    expect(buildInviteUrl("abcXYZ_123", "https://beko.example.org", "http://localhost:5173")).toBe(
+      "https://beko.example.org/rooms/abcXYZ_123",
+    );
     expect(extractInviteCodeFromInput("http://localhost:5173/rooms/abcXYZ_123")).toBe("abcXYZ_123");
     expect(extractInviteCodeFromInput("  abcXYZ_123  ")).toBe("abcXYZ_123");
+  });
+
+  it("detects invite links that only open on this machine", () => {
+    for (const url of ["http://localhost:5173/rooms/a", "http://127.0.0.1:5173/rooms/a", "http://[::1]:5173/rooms/a"]) {
+      expect(isThisMachineOnlyUrl(url)).toBe(true);
+    }
+    for (const url of ["http://192.168.1.10:5173/rooms/a", "https://beko.example.org/rooms/a", "/rooms/a"]) {
+      expect(isThisMachineOnlyUrl(url)).toBe(false);
+    }
   });
 });
