@@ -53,6 +53,46 @@ public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture
     }
 
     [Fact]
+    public async Task AdminPasswordGivesASessionWithoutCreatingARoomAndIsRateLimited()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var configuredFactory = CreateConfiguredFactory();
+        using var client = configuredFactory.CreateClient();
+
+        var granted = await client.PostAsJsonAsync("/api/admin/session", new AdminLoginRequest("test-admin-secret"), ct);
+        Assert.Equal(HttpStatusCode.OK, granted.StatusCode);
+        var ticket = (await granted.Content.ReadFromJsonAsync<AdminSessionTicket>(ct))!;
+        client.DefaultRequestHeaders.Add(InstanceController.AdminTokenHeaderName, ticket.Token);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/api/admin/session", ct)).StatusCode);
+
+        HttpResponseMessage last = granted;
+        for (var i = 0; i < InstanceDefaults.AdminMaxFailedAttempts; i++)
+        {
+            last = await client.PostAsJsonAsync("/api/admin/session", new AdminLoginRequest("sai"), ct);
+        }
+
+        Assert.Equal(HttpStatusCode.TooManyRequests, last.StatusCode);
+        Assert.NotNull(last.Headers.RetryAfter);
+    }
+
+    [Theory]
+    [InlineData(" https://beko.example.org/ ", "https://beko.example.org")]
+    [InlineData("http://192.168.1.10:5173", "http://192.168.1.10:5173")]
+    [InlineData("192.168.1.10", null)]
+    [InlineData("", null)]
+    public async Task OverviewCarriesThePublicUrlForInviteLinks(string configured, string? expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var configuredFactory = CreateConfiguredFactory(
+            settings: new Dictionary<string, string?> { ["BEKO_PUBLIC_URL"] = configured });
+        using var client = configuredFactory.CreateClient();
+
+        var overview = await client.GetFromJsonAsync<InstanceOverview>("/api/instance", ct);
+
+        Assert.Equal(expected, overview!.PublicUrl);
+    }
+
+    [Fact]
     public async Task HostSetsTheWaitTimeoutWhenCreatingTheRoomWithinBounds()
     {
         var ct = TestContext.Current.CancellationToken;

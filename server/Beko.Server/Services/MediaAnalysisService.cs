@@ -24,6 +24,14 @@ public sealed class MediaAnalysisService(
 {
     private static readonly JsonSerializerOptions Json = JsonSerializerOptions.Web;
 
+    // Lựa chọn UX: đủ cho library của một nhóm bạn mà danh sách vẫn mở nhanh.
+    private const int MaxFolderFiles = 1000;
+
+    private static readonly HashSet<string> MediaFileExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts", ".m2ts",
+    };
+
     // Đường dẫn Media File nằm trong thư mục mount của instance; không cho đọc file ngoài nó.
     private string MediaRoot => configuration["BEKO_MEDIA_ROOT"] ?? "/media";
     // Ngưỡng bitrate nặng là lựa chọn UX của instance (0 = không cảnh báo).
@@ -54,7 +62,7 @@ public sealed class MediaAnalysisService(
         }
 
         var info = new FileInfo(fullPath);
-        var modifiedAtMs = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var modifiedAtMs = ModifiedAtMsOf(info);
         var fileKey = FileKeyOf(fullPath, info.Length, modifiedAtMs);
         var forceIdet = request.ForceIdet || ForceIdetAlways;
         var bitrateHeavyBps = BitrateHeavyBps;
@@ -157,6 +165,41 @@ public sealed class MediaAnalysisService(
             .Order(StringComparer.Ordinal)
             .ToArray();
     }
+
+    // File video trong thư mục media, kể cả thư mục con, để Host chọn thay vì gõ đường dẫn.
+    public LibraryFolder ListMediaFolder()
+    {
+        var root = new DirectoryInfo(Path.GetFullPath(MediaRoot));
+        if (!root.Exists)
+        {
+            return new LibraryFolder([], Truncated: false);
+        }
+
+        var options = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            // Bỏ qua link để thư mục trỏ vòng không làm lượt quét chạy mãi.
+            AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
+        };
+        var found = root.EnumerateFiles("*", options)
+            .Where(file => MediaFileExtensions.Contains(file.Extension))
+            .Take(MaxFolderFiles + 1)
+            .ToList();
+        var files = found
+            .Take(MaxFolderFiles)
+            .Select(file => new LibraryFolderFile(
+                file.FullName,
+                Path.GetRelativePath(root.FullName, file.FullName).Replace('\\', '/'),
+                file.Length,
+                ModifiedAtMsOf(file)))
+            .OrderBy(file => file.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return new LibraryFolder(files, Truncated: found.Count > MaxFolderFiles);
+    }
+
+    private static long ModifiedAtMsOf(FileInfo file) =>
+        new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
 
     // Mọi Media Analysis mới nhất đã lưu trong library để Host chọn làm Source khi tạo/đổi trong Room (#35).
     public async Task<IReadOnlyList<MediaAnalysis>> ListLibraryFilesAsync(CancellationToken ct)

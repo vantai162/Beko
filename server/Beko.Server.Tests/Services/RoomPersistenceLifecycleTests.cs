@@ -146,6 +146,11 @@ public sealed class RoomPersistenceLifecycleTests : IDisposable
             Assert.False(restoredGuest.Anchor.Playing);
             Assert.Equal(15_400, restoredGuest.Anchor.PositionMs);
 
+            // Host chưa quay lại sau restart: Viewer vào trước mở một đợt grace, hết hạn thì có Host mới.
+            Assert.Equal(
+                fakeClock.GetUtcNow().ToUnixTimeMilliseconds() + HostGraceRules.DefaultGraceMs,
+                restoredGuest.HostGrace?.DeadlineAtServerMs);
+
             var restoredHost = await hostAgain.InvokeAsync<RoomSnapshot>("JoinRoom", inviteCode, "Khác", hostToken, ct);
             Assert.True(restoredHost.Rejoined);
             Assert.True(restoredHost.IsHost);

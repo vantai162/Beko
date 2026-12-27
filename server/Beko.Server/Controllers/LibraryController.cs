@@ -64,6 +64,21 @@ public sealed class LibraryController(
         return Ok(await analysis.ListLibraryFilesAsync(ct));
     }
 
+    [HttpGet("media-files")]
+    public ActionResult<LibraryFolder> ListMediaFolder()
+    {
+        var adminToken = Request.Headers[InstanceController.AdminTokenHeaderName].FirstOrDefault();
+        var session = coordinator.VerifyAdminSessionToken(adminToken);
+        if (!session.Valid)
+        {
+            return Unauthorized(new ApiErrorResponse(
+                "admin_required",
+                session.Error ?? "Cần admin password để xem library."));
+        }
+
+        return Ok(analysis.ListMediaFolder());
+    }
+
     // Tạo trước Variant (#57, quality.md mục 6): mặc định là tạo khi cần, đây là tuỳ chọn của Host/admin.
     // Scope "file": một file; "library": các file đã có Media Analysis trong library (tối đa MaxJobsPerRequest).
     [HttpPost("pre-encode")]

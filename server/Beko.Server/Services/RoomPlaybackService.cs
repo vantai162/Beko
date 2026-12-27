@@ -321,7 +321,6 @@ public sealed partial class RoomPlaybackService(
             else
             {
                 state.LastOccupiedAtMs = nowMs;
-                ExpireHostGraceLocked(room.RoomId, state, nowMs);
                 state.Break.ExpireCountdown(nowMs);
             }
 
@@ -359,6 +358,29 @@ public sealed partial class RoomPlaybackService(
             _viewers[connectionId] = new ViewerConnection { RoomId = room.RoomId, Member = member };
             MarkTicketLocked(_viewers[connectionId], leftAtMs: null);
             state.States[member.ViewerId] = ViewerStates.Joining;
+
+            // Grace hết lúc phòng trống: người vào lại đầu tiên nhận quyền ngay trong snapshot. Còn ai khác online thì để
+            // WaitForAllWorker chuyển quyền, vì phải báo cho cả phòng.
+            if (!_viewers.Any(kv => kv.Key != connectionId && kv.Value.RoomId == room.RoomId) &&
+                ExpireHostGraceLocked(room.RoomId, state, nowMs) is not null)
+            {
+                member = state.Members[tokenHash];
+            }
+
+            // Server vừa restart nên không có đợt grace nào, mà Host cũ có thể không quay lại (sync-policy.md mục 17).
+            if (!member.IsHost &&
+                state.HostGraceDeadlineMs is null &&
+                state.Members.Values.FirstOrDefault(m => m.IsHost) is { } absentHost &&
+                !_viewers.Values.Any(v => v.RoomId == room.RoomId && v.ViewerId == absentHost.ViewerId))
+            {
+                state.HostGraceDeadlineMs = nowMs + HostGraceRules.DefaultGraceMs;
+                telemetry.Record(
+                    room.RoomId,
+                    absentHost.ViewerId,
+                    nowMs,
+                    TelemetryKinds.HostGraceStarted,
+                    new { deadlineAtServerMs = state.HostGraceDeadlineMs });
+            }
 
             HostGrace? snapshotGrace = null;
             if (member.IsHost && state.HostGraceDeadlineMs is not null)
@@ -1202,7 +1224,6 @@ public sealed partial class RoomPlaybackService(
             return null;
         }
 
-        room.HostGraceDeadlineMs = null;
         var currentHostEntry = room.Members.FirstOrDefault(kv => kv.Value.IsHost);
         var onlineIds = _viewers.Values
             .Where(v => string.Equals(v.RoomId, roomId, StringComparison.Ordinal))
@@ -1217,15 +1238,11 @@ public sealed partial class RoomPlaybackService(
 
         if (nextHostEntry.Key is null)
         {
-            telemetry.Record(
-                roomId,
-                currentHostEntry.Key is not null ? currentHostEntry.Value.ViewerId : null,
-                nowMs,
-                TelemetryKinds.HostGraceCancelled,
-                new { endReason = HostGraceEndReasons.Expired, transferred = false });
+            // Phòng trống: giữ hạn đã qua, để người vào lại đầu tiên nhận quyền Host thay vì phòng không còn Host.
             return null;
         }
 
+        room.HostGraceDeadlineMs = null;
         var previousHostName = currentHostEntry.Key is not null ? currentHostEntry.Value.DisplayName : "Host";
         var change = PromoteHostLocked(
             roomId,

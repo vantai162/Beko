@@ -58,6 +58,12 @@ public sealed record MediaAnalysis(
 // POST /api/library/analysis: phân tích một file trong thư mục media của instance.
 public sealed record AnalyzeMediaFileRequest(string Path, bool ForceIdet = false);
 
+// GET /api/library/media-files: file video trong thư mục media của instance. Path là đường dẫn dùng làm Source, Name là
+// đường dẫn tính từ thư mục media để hiện cho người đọc. Truncated: thư mục có nhiều file hơn số trả về.
+public sealed record LibraryFolder(IReadOnlyList<LibraryFolderFile> Files, bool Truncated);
+
+public sealed record LibraryFolderFile(string Path, string Name, long SizeBytes, long ModifiedAtMs);
+
 // Kết quả trả về kèm cờ cho biết có phải đọc lại từ kết quả đã lưu không.
 public sealed record AnalyzeMediaFileResponse(MediaAnalysis Analysis, bool FromCache);
 
