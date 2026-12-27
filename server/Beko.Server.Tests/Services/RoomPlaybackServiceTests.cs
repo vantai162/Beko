@@ -817,24 +817,38 @@ public sealed class RoomPlaybackServiceTests
         Assert.False(oldHostReturned.IsHost);
     }
 
-    [Fact]
-    public void FirstViewerBackBecomesHostWhenGraceExpiredWhileRoomWasEmpty()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FirstViewerBackIntoEmptyRoomOpensANewGraceForTheHost(bool hostReturnsInTime)
     {
-        _playback.Join("h1", _inviteCode, "Host", _hostToken);
+        var host = _playback.Join("h1", _inviteCode, "Host", _hostToken)!;
         var lan = _playback.Join("c-lan", _inviteCode, "Lan", null)!;
         _playback.Leave("c-lan");
         _playback.Leave("h1");
-
         _clock.Advance(TimeSpan.FromMilliseconds(HostGraceRules.DefaultGraceMs + 1));
         Assert.Empty(_playback.ExpireHostGraces());
-
         _clock.Advance(TimeSpan.FromHours(1));
+
         var back = _playback.Join("c-lan2", _inviteCode, "Lan", lan.ViewerToken)!;
 
-        Assert.True(back.IsHost);
-        Assert.Null(back.HostGrace);
-        Assert.True(_playback.Viewers(lan.RoomId).Single(v => v.ViewerId == lan.ViewerId).IsHost);
+        Assert.False(back.IsHost);
+        Assert.Equal(
+            _clock.GetUtcNow().ToUnixTimeMilliseconds() + HostGraceRules.DefaultGraceMs,
+            back.HostGrace?.DeadlineAtServerMs);
         Assert.Empty(_playback.ExpireHostGraces());
+        if (hostReturnsInTime)
+        {
+            Assert.True(_playback.Join("h2", _inviteCode, "Host", host.ViewerToken)!.IsHost);
+        }
+
+        _clock.Advance(TimeSpan.FromMilliseconds(HostGraceRules.DefaultGraceMs + 1));
+        var transferred = _playback.ExpireHostGraces();
+
+        Assert.Equal(hostReturnsInTime ? 0 : 1, transferred.Count);
+        Assert.Equal(
+            hostReturnsInTime ? host.ViewerId : lan.ViewerId,
+            _playback.Viewers(lan.RoomId).Single(v => v.IsHost).ViewerId);
     }
 
     [Fact]

@@ -33,7 +33,7 @@ Tài liệu này chia hai phần như [quality](quality.md). **Quyết định n
 14. Khi quay lại tab: hình hiện lại kèm ghi chú giai đoạn; không tính là Lagging Viewer vì âm thanh vẫn đúng vị trí. Viewer được nhắc **mỗi lần quay lại** rằng hình đã bị giảm, kèm cách tắt tính năng hoặc không nhắc nữa. Không dùng thông báo của hệ điều hành.
 15. Pause khi có người lag: phòng dừng tại vị trí P; Lagging Viewer đi sau phát tiếp tới P rồi dừng, không nhảy, không bỏ sót. Seek: mọi người cùng nhảy, xoá trạng thái Lagging, chỉ tính thời gian hồi phục.
 16. Reconnect: danh tính bằng token lưu trong trình duyệt. Lúc mất mạng tính như stall (Wait for All chờ trong cùng timeout; policy khác không chờ). Vào lại giữ tên và vai trò, đi qua Joining, không tính là người mới.
-17. Host thoát: phòng vẫn phát. Sau một khoảng grace, quyền Host tự chuyển cho Viewer ở trong Room lâu nhất, cả phòng được báo; Host quay lại trong grace thì giữ quyền. Host chuyển quyền thủ công được; người có admin password luôn lấy lại được quyền Host.
+17. Host thoát: phòng vẫn phát. Sau một khoảng grace, quyền Host tự chuyển cho Viewer ở trong Room lâu nhất, cả phòng được báo; Host quay lại trong grace thì giữ quyền. Grace hết lúc phòng trống, hoặc server restart, thì chưa ai nhận quyền: Viewer vào lại trước mở một đợt grace mới, Host không về kịp mới chuyển. Host chuyển quyền thủ công được; người có admin password luôn lấy lại được quyền Host.
 
 **Hiển thị**
 
