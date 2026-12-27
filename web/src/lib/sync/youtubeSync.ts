@@ -142,7 +142,7 @@ export function classifyYouTubeError(code: number): { category: YouTubeErrorCate
       return {
         category: "embedBlocked",
         userMessage:
-          "Chủ video YouTube đã tắt quyền nhúng (lỗi 101/150). Host hãy chuyển sang Virtual Browser để cả phòng cùng xem.",
+          "Chủ video YouTube đã tắt quyền nhúng (lỗi 101/150). Video này chỉ xem chung được bằng Virtual Browser.",
       };
     case 153:
       return {

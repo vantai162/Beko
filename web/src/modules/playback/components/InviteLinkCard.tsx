@@ -1,22 +1,30 @@
 import { App, Button, Card, Flex, Space, Typography } from "antd";
 import { useState } from "react";
 
-import { buildInviteUrl } from "~/lib/adminAuth";
+import { buildInviteUrl, isThisMachineOnlyUrl } from "~/lib/adminAuth";
+import { LocalInviteWarning } from "~/shared/components/LocalInviteWarning";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
 
 type InviteLinkCardProps = {
   inviteCode: string;
+  publicUrl: string | null;
   isHost: boolean;
   inviteRotatedForRoom: boolean;
   onRotateInvite: () => Promise<string>;
 };
 
-export function InviteLinkCard({ inviteCode, isHost, inviteRotatedForRoom, onRotateInvite }: InviteLinkCardProps) {
+export function InviteLinkCard({
+  inviteCode,
+  publicUrl,
+  isHost,
+  inviteRotatedForRoom,
+  onRotateInvite,
+}: InviteLinkCardProps) {
   const { message } = App.useApp();
   const [rotating, setRotating] = useState(false);
 
-  const inviteUrl = buildInviteUrl(inviteCode);
+  const inviteUrl = buildInviteUrl(inviteCode, publicUrl);
   const showShareableUrl = isHost || !inviteRotatedForRoom;
 
   const handleCopy = async () => {
@@ -56,6 +64,7 @@ export function InviteLinkCard({ inviteCode, isHost, inviteRotatedForRoom, onRot
           <Typography.Text type="secondary">
             Chỉ cần mở link và nhập tên hiển thị để vào Room (không cần tài khoản).
           </Typography.Text>
+          {showShareableUrl && isThisMachineOnlyUrl(inviteUrl) && <LocalInviteWarning />}
         </Flex>
         <Space wrap>
           {showShareableUrl && (

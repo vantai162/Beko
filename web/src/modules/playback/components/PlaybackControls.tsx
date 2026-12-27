@@ -1,7 +1,15 @@
-import { FastForwardOutlined, PauseOutlined, CaretRightOutlined } from "@ant-design/icons";
+import {
+  CaretRightOutlined,
+  FastForwardOutlined,
+  FullscreenExitOutlined,
+  FullscreenOutlined,
+  PauseOutlined,
+} from "@ant-design/icons";
 import { Button, Flex, InputNumber, Space, Tag, Tooltip, Typography } from "antd";
 import { useState } from "react";
 
+import { SeekBar } from "~/modules/playback/components/SeekBar";
+import { VolumeControl } from "~/modules/playback/components/VolumeControl";
 import { tabularNums } from "~/shared/theme/tokens";
 
 type LiveControlsProps = {
@@ -11,11 +19,23 @@ type LiveControlsProps = {
   onJumpToLive: () => void;
 };
 
+// Chỉ khi Beko tự vẽ thẻ video; trình phát của YouTube có sẵn âm lượng và toàn màn hình.
+type ScreenControlsProps = {
+  volume: number;
+  onVolumeChange: (volume: number) => void;
+  onToggleMute: () => void;
+  fullscreen: boolean;
+  onToggleFullscreen: () => void;
+};
+
 type PlaybackControlsProps = {
   disabled: boolean;
   disabledReason: string | null;
   allowSeek?: boolean;
+  // null: không biết phim dài bao nhiêu (YouTube, Source live) nên chỉ có ô nhập giây.
+  timeline?: { durationMs: number; roomPositionMs: () => number } | null;
   liveControls?: LiveControlsProps | null;
+  screenControls?: ScreenControlsProps | null;
   onPlay: () => void;
   onPause: () => void;
   onSeek: (positionMs: number) => void;
@@ -25,7 +45,9 @@ export function PlaybackControls({
   disabled,
   disabledReason,
   allowSeek = true,
+  timeline = null,
   liveControls = null,
+  screenControls = null,
   onPlay,
   onPause,
   onSeek,
@@ -33,7 +55,8 @@ export function PlaybackControls({
   const [seekSeconds, setSeekSeconds] = useState<number | null>(0);
 
   return (
-    <Flex vertical gap={4}>
+    <Flex vertical gap={4} data-testid="playback-controls">
+      {timeline && allowSeek && <SeekBar {...timeline} disabled={disabled} onSeek={onSeek} />}
       <Space wrap align="center">
         <Tooltip title={disabled ? disabledReason : null}>
           <Space wrap title={disabledReason ?? undefined}>
@@ -83,6 +106,23 @@ export function PlaybackControls({
               </Button>
             </Tooltip>
           </Space>
+        )}
+
+        {screenControls && (
+          <>
+            <VolumeControl
+              volume={screenControls.volume}
+              onChange={screenControls.onVolumeChange}
+              onToggleMute={screenControls.onToggleMute}
+            />
+            <Button
+              icon={screenControls.fullscreen ? <FullscreenExitOutlined /> : <FullscreenOutlined />}
+              onClick={screenControls.onToggleFullscreen}
+              data-testid="fullscreen-btn"
+            >
+              {screenControls.fullscreen ? "Thoát toàn màn hình" : "Toàn màn hình"}
+            </Button>
+          </>
         )}
       </Space>
       {disabled && disabledReason && (

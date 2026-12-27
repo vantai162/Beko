@@ -1,7 +1,8 @@
+import { LockOutlined } from "@ant-design/icons";
 import { Alert, Flex, Input, Radio, Select, Space, Tag, Typography } from "antd";
 
 import type { DeliveryMode, PlayoutPriority, SourceKind } from "~/lib/contracts";
-import type { MediaAnalysis } from "~/modules/library/library.types";
+import type { LibraryEntry } from "~/modules/library/library.types";
 import { SCENARIOS_CATALOG } from "~/lib/scenarios/catalog";
 import type { ScenariosCatalog } from "~/lib/scenarios/scenarios";
 import {
@@ -12,6 +13,8 @@ import {
   defaultSyncPolicyForSource,
   isLiveSourceKind,
   resolveDeliveryModeOptions,
+  sourceLockedReason,
+  usableDeliveryMode,
 } from "~/lib/source/sourceRules";
 import { ScenarioProsConsCard } from "~/modules/room/components/ScenarioProsConsCard";
 
@@ -26,8 +29,9 @@ type SourceDeliverySelectorProps = {
   value: SourceDeliveryDraft;
   disabled?: boolean;
   lockedReason?: string | null;
-  libraryFiles?: readonly MediaAnalysis[];
+  library?: readonly LibraryEntry[];
   roomForecast: string;
+  prosConsOpen?: boolean;
   showPlayoutPriority?: boolean;
   catalog?: ScenariosCatalog;
   onChange: (next: SourceDeliveryDraft) => void;
@@ -37,8 +41,9 @@ export function SourceDeliverySelector({
   value,
   disabled = false,
   lockedReason = null,
-  libraryFiles = [],
+  library = [],
   roomForecast,
+  prosConsOpen = false,
   showPlayoutPriority = true,
   catalog = SCENARIOS_CATALOG,
   onChange,
@@ -48,7 +53,7 @@ export function SourceDeliverySelector({
   const defaultPolicy = defaultSyncPolicyForSource(value.source);
 
   const handleSourceChange = (nextSource: SourceKind) => {
-    const resolvedMode = resolveDeliveryModeOptions(nextSource, value.deliveryMode, catalog).effectiveMode;
+    const resolvedMode = usableDeliveryMode(nextSource, value.deliveryMode, catalog);
     const nextPriority: PlayoutPriority | null = isLiveSourceKind(nextSource)
       ? (value.playoutPriority ?? "synchronized")
       : null;
@@ -84,12 +89,27 @@ export function SourceDeliverySelector({
         >
           <Space wrap>
             {SOURCE_PRIORITY_ORDER.map((kind, index) => (
-              <Radio.Button key={kind} value={kind} data-testid={`source-option-${kind}`}>
+              <Radio.Button
+                key={kind}
+                value={kind}
+                disabled={disabled || sourceLockedReason(kind) !== null}
+                data-testid={`source-option-${kind}`}
+              >
                 {`${index + 1}. ${SOURCE_LABELS[kind]}`}
               </Radio.Button>
             ))}
           </Space>
         </Radio.Group>
+        {SOURCE_PRIORITY_ORDER.map((kind) => {
+          const reason = sourceLockedReason(kind);
+          return (
+            reason && (
+              <Typography.Text key={kind} type="secondary" data-testid={`source-locked-${kind}`}>
+                <LockOutlined /> {reason}
+              </Typography.Text>
+            )
+          );
+        })}
       </Flex>
 
       <Flex vertical gap={6}>
@@ -120,6 +140,15 @@ export function SourceDeliverySelector({
             ))}
           </Space>
         </Radio.Group>
+        {!modeResolution.fixed &&
+          modeResolution.options.map(
+            (opt) =>
+              opt.lockedReason && (
+                <Typography.Text key={opt.value} type="secondary" data-testid={`delivery-mode-locked-${opt.value}`}>
+                  <LockOutlined /> {opt.lockedReason}
+                </Typography.Text>
+              ),
+          )}
         {modeResolution.fixed && modeResolution.fixedReason && (
           <Alert
             type="info"
@@ -159,17 +188,20 @@ export function SourceDeliverySelector({
       {value.source === "mediaFile" && (
         <Flex vertical gap="small">
           <Typography.Text strong>Media File (tuỳ chọn từ Library hoặc đường dẫn)</Typography.Text>
-          {libraryFiles.length > 0 && (
+          {library.length > 0 && (
             <Select
               allowClear
+              showSearch={{ optionFilterProp: "label" }}
               disabled={disabled}
-              placeholder="Chọn file đã phân tích Media Analysis trong Library…"
-              value={libraryFiles.some((f) => f.path === value.target) ? value.target : undefined}
+              placeholder="Chọn file trong Library…"
+              value={library.some((f) => f.path === value.target) ? value.target : undefined}
               onChange={(next) => onChange({ ...value, target: next ?? "" })}
               data-testid="library-file-select"
-              options={libraryFiles.map((file) => ({
-                value: file.path,
-                label: `${file.path} (${file.fps.trueFps.toFixed(3)} fps · ${file.video ? `${file.video.width}×${file.video.height} ${file.video.hdr}` : "no video"})`,
+              options={library.map(({ path, name, analysis }) => ({
+                value: path,
+                label: analysis
+                  ? `${name} (${analysis.fps.trueFps.toFixed(3)} fps · ${analysis.video ? `${analysis.video.width}×${analysis.video.height} ${analysis.video.hdr}` : "không có hình"})`
+                  : `${name} (sẽ phân tích khi chọn)`,
               }))}
             />
           )}
@@ -225,6 +257,7 @@ export function SourceDeliverySelector({
         deliveryMode={modeResolution.effectiveMode}
         playoutPriority={live ? (value.playoutPriority ?? "synchronized") : null}
         roomForecast={roomForecast}
+        defaultOpen={prosConsOpen}
       />
     </Flex>
   );

@@ -127,10 +127,20 @@ export function saveViewerIdentity(
 
 export function buildInviteUrl(
   inviteCode: string,
+  publicUrl: string | null = null,
   origin: string = typeof window !== "undefined" ? window.location.origin : "",
 ): string {
   const path = `/rooms/${encodeURIComponent(inviteCode)}`;
-  return origin ? `${origin.replace(/\/$/, "")}${path}` : path;
+  return `${(publicUrl ?? origin).replace(/\/$/, "")}${path}`;
+}
+
+// Link trỏ về chính máy đang mở: gửi cho bạn bè thì họ không vào được.
+export function isThisMachineOnlyUrl(url: string): boolean {
+  if (!URL.canParse(url)) {
+    return false;
+  }
+  const host = new URL(url).hostname;
+  return host === "localhost" || host.endsWith(".localhost") || host === "[::1]" || host.startsWith("127.");
 }
 
 export function extractInviteCodeFromInput(rawInput: string): string {

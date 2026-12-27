@@ -1,14 +1,15 @@
 import { Alert, Button, Card, Descriptions, Flex, Space, Table, Tag, Typography } from "antd";
 
-import { usePreEncode } from "~/modules/library/library.hooks";
-import type { PreEncodeJobSpec } from "~/modules/library/library.types";
+import type { PreEncodeJobSpec, PreEncodeStatusResponse } from "~/modules/library/library.types";
 import { formatPreEncodeSize, formatPreEncodeTime } from "~/lib/preEncode";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 import { tabularNums } from "~/shared/theme/tokens";
 
 export type PreEncodeCardProps = {
-  // Đường dẫn file đang mở trong library; rỗng thì chỉ tạo trước được theo library.
-  path: string | null;
+  status: PreEncodeStatusResponse | null;
+  statusError: string | null;
+  loading: boolean;
+  onStartLibrary: () => void;
 };
 
 const stateColor = (state: PreEncodeJobSpec["state"]) =>
@@ -16,9 +17,7 @@ const stateColor = (state: PreEncodeJobSpec["state"]) =>
 
 // Tạo trước Variant (#57, quality.md mục 6): Host/admin chọn tạo trước theo file hoặc library, thấy ước tính
 // dung lượng/thời gian và trạng thái từng việc. Mặc định là tạo khi cần; tắt thì nói rõ hệ quả.
-export function PreEncodeCard({ path }: PreEncodeCardProps) {
-  const { status, loading, start } = usePreEncode();
-
+export function PreEncodeCard({ status, statusError, loading, onStartLibrary }: PreEncodeCardProps) {
   const canPreEncode = status?.allowPreEncode ?? false;
   const consequence = status?.message ?? "";
 
@@ -27,18 +26,22 @@ export function PreEncodeCard({ path }: PreEncodeCardProps) {
       size="small"
       title="Tạo trước Variant"
       extra={
-        <Space size="small">
-          <Tag color={canPreEncode ? "success" : "default"}>{canPreEncode ? "Bật" : "Tắt"}</Tag>
-          <Tag>{status?.hasGpu ? "GPU" : "CPU"}</Tag>
-        </Space>
+        status && (
+          <Space size="small">
+            <Tag color={canPreEncode ? "success" : "default"}>{canPreEncode ? "Bật" : "Tắt"}</Tag>
+            <Tag>{status.hasGpu ? "GPU" : "CPU"}</Tag>
+          </Space>
+        )
       }
       data-testid="pre-encode-card"
     >
       <Flex vertical gap="small">
-        {loading && <LoadingStageNote stage={status ? "preEncodeSubmitting" : "preEncodeStatus"} />}
+        {loading && <LoadingStageNote stage="preEncodeSubmitting" />}
+        {status === null && statusError === null && <LoadingStageNote stage="preEncodeStatus" />}
+        {statusError && <Alert type="warning" showIcon title={`Không đọc được trạng thái tạo trước: ${statusError}`} />}
         {consequence && <Typography.Text type="secondary">{consequence}</Typography.Text>}
 
-        {!canPreEncode && (
+        {status && !canPreEncode && (
           <Alert
             type="info"
             showIcon
@@ -48,23 +51,10 @@ export function PreEncodeCard({ path }: PreEncodeCardProps) {
         )}
 
         <Space wrap>
-          <Button
-            size="small"
-            type="primary"
-            loading={loading}
-            disabled={!canPreEncode || path === null}
-            title={path === null ? "Chọn một file trong library trước" : undefined}
-            onClick={() => {
-              if (path !== null) {
-                void start("file", path);
-              }
-            }}
-          >
-            Tạo trước cho file này
-          </Button>
-          <Button size="small" loading={loading} disabled={!canPreEncode} onClick={() => void start("library", "")}>
+          <Button size="small" loading={loading} disabled={!canPreEncode} onClick={onStartLibrary}>
             Tạo trước cho cả library
           </Button>
+          <Typography.Text type="secondary">Muốn tạo cho một file thì bấm nút ở dòng của file đó.</Typography.Text>
         </Space>
 
         {status && status.jobs.length > 0 ? (

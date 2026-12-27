@@ -19,7 +19,8 @@ import {
   type RecordUploadMeasurementRequest,
   type SetUploadOverrideRequest,
 } from "~/lib/contracts";
-import type { MediaAnalysis } from "~/modules/library/library.types";
+import { analyzeMediaFile, fetchLibrary, needsAnalysis, requestAdminSession } from "~/lib/library";
+import type { LibraryEntry } from "~/modules/library/library.types";
 import type { CreateRoomFormInput, RoomLobbyState } from "~/modules/room/room.types";
 
 export function useRoomLobby(now: () => number = Date.now): {
@@ -43,7 +44,7 @@ export function useRoomLobby(now: () => number = Date.now): {
       overview: null,
       loadingOverview: true,
       overviewError: null,
-      libraryFiles: [],
+      library: [],
       rememberedAdmin: remembered,
       initialHostDisplayName: identity.displayName,
       creating: false,
@@ -61,7 +62,7 @@ export function useRoomLobby(now: () => number = Date.now): {
       const overview = (await response.json()) as InstanceOverview;
       const storedToken = loadRememberedAdminSession(now());
       let validSession = storedToken;
-      let libraryFiles: MediaAnalysis[] = [];
+      let library: readonly LibraryEntry[] = [];
 
       if (storedToken) {
         const verifyRes = await fetch(api.adminSession, {
@@ -76,12 +77,7 @@ export function useRoomLobby(now: () => number = Date.now): {
             clearRememberedAdminSession();
             validSession = null;
           } else {
-            const libRes = await fetch(api.libraryFiles, {
-              headers: { [ADMIN_TOKEN_HEADER]: storedToken.token },
-            }).catch(() => null);
-            if (libRes?.ok) {
-              libraryFiles = (await libRes.json()) as MediaAnalysis[];
-            }
+            library = (await fetchLibrary(storedToken.token).catch(() => null))?.entries ?? [];
           }
         }
       }
@@ -91,7 +87,7 @@ export function useRoomLobby(now: () => number = Date.now): {
         overview,
         loadingOverview: false,
         overviewError: null,
-        libraryFiles,
+        library,
         rememberedAdmin: validSession,
       }));
     } catch (error) {
@@ -219,6 +215,12 @@ export function useRoomLobby(now: () => number = Date.now): {
           headers[ADMIN_TOKEN_HEADER] = storedSession.token;
         }
 
+        const target = input.sourceTarget.trim();
+        if (needsAnalysis(input.source, target, state.library)) {
+          const token = headers[ADMIN_TOKEN_HEADER] ?? (await requestAdminSession(input.adminPassword)).token;
+          await analyzeMediaFile(token, target);
+        }
+
         const res = await fetch(api.rooms, {
           method: "POST",
           headers,
@@ -275,7 +277,7 @@ export function useRoomLobby(now: () => number = Date.now): {
         }));
       }
     },
-    [message, now, refreshOverview],
+    [message, now, refreshOverview, state.library],
   );
 
   return {

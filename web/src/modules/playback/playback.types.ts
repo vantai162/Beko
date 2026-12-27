@@ -247,3 +247,6 @@ export type ExternalUrlPlayback = {
   skipped: LagCause | null;
   dismissSkipped: () => void;
 };
+
+// durationMs null: luồng không có điểm cuối hoặc trình duyệt chưa biết.
+export type VideoMetadata = { width: number; height: number; durationMs: number | null };

@@ -820,21 +820,12 @@ async function runLiveYouTubeSuite(browserKind, browserBin, baseUrl) {
       "embed-blocked error 101/150 rendered in UI",
     );
 
-    await hostCdp.evalIn(
+    const switchLocked = await hostCdp.evalIn(
       blockedHost.sessionId,
-      `document.querySelector('[data-testid="external-url-switch-virtual-browser-btn"]').click()`,
-      true,
+      `document.querySelector('[data-testid="external-url-switch-virtual-browser-btn"]').disabled &&
+        (document.querySelector('[data-testid="external-url-virtual-browser-note"]')?.textContent ?? '').includes('chưa có')`,
     );
-    await waitUntil(
-      async () => ({
-        ok: await hostCdp.evalIn(
-          blockedHost.sessionId,
-          `(document.querySelector('[data-testid="active-source-tag"]')?.textContent ?? '').includes('Virtual Browser')`,
-        ),
-      }),
-      10_000,
-      "Host switched Source to Virtual Browser from blocked YouTube alert",
-    );
+    assert(switchLocked, "Virtual Browser switch must be locked with a visible reason while it is not built");
     await hostCdp.send("Target.closeTarget", { targetId: blockedHost.targetId });
 
     console.error(

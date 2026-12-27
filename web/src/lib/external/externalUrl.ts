@@ -86,7 +86,7 @@ export function failureForApiLoadError(): ExternalPlaybackFailure {
   return {
     kind: "apiLoadFailed",
     message:
-      "Không tải được YouTube IFrame API (có thể mất mạng hoặc trình chặn nội dung chặn youtube.com/iframe_api). Kiểm tra mạng hoặc nhờ Host đổi sang Virtual Browser.",
+      "Không tải được YouTube IFrame API (có thể mất mạng hoặc trình chặn nội dung chặn youtube.com/iframe_api). Kiểm tra mạng hoặc tắt chặn cho trang này rồi thử lại.",
     suggestVirtualBrowser: true,
   };
 }
@@ -96,7 +96,7 @@ export function failureForDirectVideoError(detail: string | null): ExternalPlayb
     kind: "directVideoError",
     message:
       detail ??
-      "Trình duyệt không tải hoặc giải mã được URL video ngoài này (có thể thiếu header CORS, sai định dạng hoặc link hỏng). Nếu link là trang web có trình phát riêng, Host hãy chuyển sang Virtual Browser.",
+      "Trình duyệt không tải hoặc giải mã được URL video ngoài này (có thể thiếu header CORS, sai định dạng hoặc link hỏng). Link phải trỏ thẳng tới file video; trang web có trình phát riêng cần Virtual Browser.",
     suggestVirtualBrowser: true,
   };
 }

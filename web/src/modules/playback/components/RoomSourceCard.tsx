@@ -11,9 +11,11 @@ import type {
   ViewerCapabilitySnapshot,
 } from "~/lib/contracts";
 import { formatExternalUrlSelectionHint, parseExternalUrlTarget } from "~/lib/external/externalUrl";
+import { loadRememberedAdminSession } from "~/lib/adminAuth";
+import { analyzeMediaFile, findAnalysis, needsAnalysis } from "~/lib/library";
 import { computeRoomForecast } from "~/lib/scenarios/forecast";
 import { DELIVERY_MODE_LABELS, PLAYOUT_PRIORITY_LABELS, SOURCE_LABELS } from "~/lib/source/sourceRules";
-import type { MediaAnalysis } from "~/modules/library/library.types";
+import type { LibraryEntry } from "~/modules/library/library.types";
 import { SourceDeliverySelector, type SourceDeliveryDraft } from "~/modules/room/components/SourceDeliverySelector";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 
@@ -24,7 +26,7 @@ type RoomSourceCardProps = {
   joined: boolean;
   overview: InstanceOverview | null;
   skewSummary: RoomSkewSummary | null;
-  libraryFiles: readonly MediaAnalysis[];
+  library: readonly LibraryEntry[];
   viewers: readonly RoomViewer[];
   viewerCapabilities: readonly ViewerCapabilitySnapshot[];
   onChangeSource: (request: SetSourceRequest) => Promise<void>;
@@ -37,13 +39,14 @@ export function RoomSourceCard({
   joined,
   overview,
   skewSummary,
-  libraryFiles,
+  library,
   viewers,
   viewerCapabilities,
   onChangeSource,
 }: RoomSourceCardProps) {
   const { message } = App.useApp();
   const [submitting, setSubmitting] = useState(false);
+  const [analyzing, setAnalyzing] = useState(false);
   const [draft, setDraft] = useState<SourceDeliveryDraft>(() => ({
     source: roomSource.source,
     deliveryMode: roomSource.deliveryMode,
@@ -65,8 +68,8 @@ export function RoomSourceCard({
     if (draft.source !== "mediaFile") {
       return null;
     }
-    if (normalizedDraftTarget && libraryFiles.length > 0) {
-      const matched = libraryFiles.find((f) => f.path === normalizedDraftTarget);
+    if (normalizedDraftTarget) {
+      const matched = findAnalysis(normalizedDraftTarget, library);
       if (matched) {
         return {
           path: matched.path,
@@ -80,7 +83,7 @@ export function RoomSourceCard({
       }
     }
     return hasChanges ? null : roomSource.media;
-  }, [draft.source, hasChanges, libraryFiles, normalizedDraftTarget, roomSource.media]);
+  }, [draft.source, hasChanges, library, normalizedDraftTarget, roomSource.media]);
 
   const roomForecast = useMemo(
     () =>
@@ -112,6 +115,11 @@ export function RoomSourceCard({
   const handleApply = async () => {
     setSubmitting(true);
     try {
+      const admin = loadRememberedAdminSession(Date.now());
+      if (admin && needsAnalysis(draft.source, normalizedDraftTarget, library)) {
+        setAnalyzing(true);
+        await analyzeMediaFile(admin.token, normalizedDraftTarget).finally(() => setAnalyzing(false));
+      }
       await onChangeSource({
         source: draft.source,
         deliveryMode: draft.deliveryMode,
@@ -162,7 +170,7 @@ export function RoomSourceCard({
           value={draft}
           disabled={!joined || !isHost}
           lockedReason={!isHost ? "Chỉ Host đổi được Source và Delivery Mode của Room." : null}
-          libraryFiles={libraryFiles}
+          library={library}
           roomForecast={roomForecast}
           showPlayoutPriority={draft.source !== roomSource.source}
           onChange={setDraft}
@@ -178,7 +186,7 @@ export function RoomSourceCard({
         )}
 
         <Flex justify="flex-end" align="center" gap="small" wrap>
-          {submitting && <LoadingStageNote stage="sourceSwitching" />}
+          {submitting && <LoadingStageNote stage={analyzing ? "libraryAnalysis" : "sourceSwitching"} />}
           {isHost && hasChanges && !submitting && (
             <Typography.Text type="secondary">
               Đổi giữa chừng sẽ đưa cả phòng qua Joining và thông báo tới mọi Viewer.

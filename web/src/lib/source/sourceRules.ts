@@ -68,6 +68,18 @@ export function isLiveSourceKind(source: SourceKind): boolean {
   return source === "virtualBrowser" || source === "hostScreen";
 }
 
+// Phần chưa làm: hiện nhưng khoá kèm lý do (user-journey.md mục 5). Gỡ khỏi đây khi Source hoặc Delivery Mode đó phát được.
+const SOURCE_NOT_BUILT: Partial<Record<SourceKind, string>> = {
+  virtualBrowser: "Virtual Browser chưa có trong bản này, nên Room sẽ không có hình.",
+  hostScreen: "Host Screen chưa có trong bản này, nên Room sẽ không có hình.",
+};
+const MEDIA_FILE_SERVER_STREAM_NOT_BUILT =
+  "Server Stream cho Media File chưa có trong bản này; hãy dùng Client Playback.";
+
+export function sourceLockedReason(source: SourceKind): string | null {
+  return SOURCE_NOT_BUILT[source] ?? null;
+}
+
 export type DeliveryModeOption = {
   value: DeliveryMode;
   label: string;
@@ -98,7 +110,12 @@ export function resolveDeliveryModeOptions(
       fixedReason: null,
       options: [
         { value: "clientPlayback", label: DELIVERY_MODE_LABELS.clientPlayback, enabled: true, lockedReason: null },
-        { value: "serverStream", label: DELIVERY_MODE_LABELS.serverStream, enabled: true, lockedReason: null },
+        {
+          value: "serverStream",
+          label: DELIVERY_MODE_LABELS.serverStream,
+          enabled: false,
+          lockedReason: MEDIA_FILE_SERVER_STREAM_NOT_BUILT,
+        },
       ],
     };
   }
@@ -117,6 +134,17 @@ export function resolveDeliveryModeOptions(
       lockedReason: mode === fixedMode ? null : fixedReason,
     })),
   };
+}
+
+// Delivery Mode khi đổi sang Source khác: giữ lựa chọn đang có nếu dùng được, không thì lấy cái dùng được đầu tiên.
+export function usableDeliveryMode(
+  source: SourceKind,
+  requestedMode: DeliveryMode,
+  catalog: ScenariosCatalog,
+): DeliveryMode {
+  const { effectiveMode, options } = resolveDeliveryModeOptions(source, requestedMode, catalog);
+  const usable = options.filter((opt) => opt.enabled);
+  return (usable.find((opt) => opt.value === effectiveMode) ?? usable[0])?.value ?? effectiveMode;
 }
 
 export function defaultSyncPolicyForSource(source: SourceKind): "waitForAll" | "degradeThenSkip" {

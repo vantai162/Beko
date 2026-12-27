@@ -4,6 +4,8 @@ import type { JoinPhase } from "./sync/joining";
 export const WAITING_STAGE_NOTES = {
   serviceHealth: "Đang kiểm tra kết nối tới coordinator và media server…",
   instanceOverview: "Đang đọc cấu hình Quality Ceiling, upload server và danh sách Room…",
+  libraryListing: "Đang đọc danh sách file trong thư mục media…",
+  adminSignIn: "Đang kiểm tra admin password…",
   libraryAnalysis: "Đang phân tích Media File bằng ffprobe/ffmpeg (codec, fps thực, chi phí)…",
   preEncodeStatus: "Đang kiểm tra các Variant đã dựng sẵn trên server…",
   preEncodeSubmitting: "Đang gửi lệnh pre-encode Variant qua media server…",

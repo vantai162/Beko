@@ -9,7 +9,7 @@ import type {
   SourceKind,
   SyncPolicy,
 } from "~/lib/contracts";
-import type { MediaAnalysis } from "~/modules/library/library.types";
+import type { LibraryEntry } from "~/modules/library/library.types";
 
 export type CreateRoomFormInput = {
   adminPassword: string;
@@ -32,7 +32,7 @@ export type RoomLobbyState = {
   overview: InstanceOverview | null;
   loadingOverview: boolean;
   overviewError: string | null;
-  libraryFiles: readonly MediaAnalysis[];
+  library: readonly LibraryEntry[];
   rememberedAdmin: AdminSessionTicket | null;
   initialHostDisplayName: string;
   creating: boolean;

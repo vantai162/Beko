@@ -1,5 +1,5 @@
 import { Alert, Button, Flex, Space, Typography } from "antd";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 
 import type { PlaybackControl } from "~/lib/contracts";
 import {
@@ -22,14 +22,17 @@ import {
   YOUTUBE_RECOMMENDED_WIDTH_PX,
   YOUTUBE_REFERRER_POLICY,
 } from "~/lib/sync/youtubeSync";
+import { sourceLockedReason } from "~/lib/source/sourceRules";
 import { MediaFileVideo } from "~/modules/playback/components/MediaFileVideo";
-import type { ExternalPlayoutHandle } from "~/modules/playback/playback.types";
+import type { ExternalPlayoutHandle, VideoMetadata } from "~/modules/playback/playback.types";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 
 type ExternalUrlPlayerProps = {
   target: string | null;
   sourceSeq: number;
   hidden: boolean;
+  volume: number;
+  fill: boolean;
   isHost: boolean;
   playbackControl: PlaybackControl;
   roomPlaying: boolean;
@@ -50,7 +53,7 @@ type ExternalUrlPlayerProps = {
   onEnded: () => void;
   onSkipToRoom: () => void;
   onRoomTarget: PlayerEvents["start"];
-  onVideoDimensions: (width: number, height: number) => void;
+  onVideoMetadata: (metadata: VideoMetadata) => void;
   onVideoLoaded: () => void;
 };
 
@@ -60,6 +63,8 @@ export function ExternalUrlPlayer({
   target,
   sourceSeq,
   hidden,
+  volume,
+  fill,
   isHost,
   playbackControl,
   roomPlaying,
@@ -80,7 +85,7 @@ export function ExternalUrlPlayer({
   onEnded,
   onSkipToRoom,
   onRoomTarget,
-  onVideoDimensions,
+  onVideoMetadata,
   onVideoLoaded,
 }: ExternalUrlPlayerProps) {
   const parsed = useMemo(() => parseExternalUrlTarget(target), [target]);
@@ -314,7 +319,7 @@ export function ExternalUrlPlayer({
         showIcon
         data-testid="external-url-empty"
         title="Chưa có đường dẫn External URL"
-        description="Host dán link YouTube hoặc URL video trực tiếp ở thẻ Source phía trên để cả phòng cùng xem."
+        description="Host dán link YouTube hoặc URL video trực tiếp ở thẻ Source phía dưới để cả phòng cùng xem."
       />
     );
   }
@@ -331,8 +336,13 @@ export function ExternalUrlPlayer({
     );
   }
 
+  const virtualBrowserLockedReason = sourceLockedReason("virtualBrowser");
+  const fillStyle: CSSProperties | undefined = fill
+    ? { flex: "1 1 0", minHeight: 0, display: "flex", flexDirection: "column" }
+    : undefined;
+
   return (
-    <Flex vertical gap="small">
+    <Flex vertical gap="small" style={fillStyle}>
       {failure && (
         <Alert
           type="error"
@@ -346,20 +356,23 @@ export function ExternalUrlPlayer({
                 <Button size="small" onClick={onRetry} data-testid="external-url-retry-btn">
                   Thử lại
                 </Button>
-                {failure.suggestVirtualBrowser && isHost && (
-                  <Button
-                    size="small"
-                    type="primary"
-                    onClick={onSwitchToVirtualBrowser}
-                    data-testid="external-url-switch-virtual-browser-btn"
-                  >
-                    Đổi sang Virtual Browser
-                  </Button>
-                )}
-                {failure.suggestVirtualBrowser && !isHost && (
-                  <Typography.Text type="secondary">
-                    Nhờ Host chuyển Source sang Virtual Browser nếu muốn cả phòng cùng xem nội dung này.
-                  </Typography.Text>
+                {failure.suggestVirtualBrowser && (
+                  <>
+                    {isHost && (
+                      <Button
+                        size="small"
+                        disabled={virtualBrowserLockedReason !== null}
+                        onClick={onSwitchToVirtualBrowser}
+                        data-testid="external-url-switch-virtual-browser-btn"
+                      >
+                        Đổi sang Virtual Browser
+                      </Button>
+                    )}
+                    <Typography.Text type="secondary" data-testid="external-url-virtual-browser-note">
+                      {virtualBrowserLockedReason ??
+                        "Nếu muốn cả phòng cùng xem nội dung này, Host đổi Source sang Virtual Browser."}
+                    </Typography.Text>
+                  </>
                 )}
               </Space>
             </Flex>
@@ -399,7 +412,7 @@ export function ExternalUrlPlayer({
       )}
 
       {parsed.kind === "directVideo" && directMedia && !failure && (
-        <div data-testid="external-direct-video-wrapper">
+        <div data-testid="external-direct-video-wrapper" style={fillStyle}>
           <MediaFileVideo
             key={directMedia.key}
             videoRef={videoRef}
@@ -408,7 +421,9 @@ export function ExternalUrlPlayer({
             events={directEvents}
             hidden={hidden}
             blurred={false}
-            onDimensions={onVideoDimensions}
+            volume={volume}
+            fill={fill}
+            onMetadata={onVideoMetadata}
             onLoadedData={onVideoLoaded}
             onEnded={onEnded}
           />
