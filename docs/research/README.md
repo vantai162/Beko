@@ -22,6 +22,7 @@ tên file `<slug>.md`; script tái hiện số liệu đặt ở [`scripts/`](sc
 | [hidden-tab-away.md](hidden-tab-away.md) | Tab bị ẩn trên Chrome/Edge (occlusion, pause/track video, WebRTC, timer throttling) và thiết kế Away |
 | [client-playback-sync.md](client-playback-sync.md) | Clock sync, lệnh hẹn giờ và Drift Correction cho Client Playback; `playbackRate` trên Chrome; mục tiêu Skew (Client Playback, Media File) |
 | [degrade-then-skip.md](degrade-then-skip.md) | Degrade then Skip trong app: ai quyết định gì, các mức, số đo lab khi hạ, nhảy và lên lại |
+| [youtube-iframe-api.md](youtube-iframe-api.md) | YouTube IFrame API cho External URL (#81): chọn chất lượng, bước `setPlaybackRate` `0.05`, phân giải `getCurrentTime()`, `seekTo`, ToS, prototype 2–5 tab và mục tiêu Skew |
 | [sync-zones.md](sync-zones.md) | Ngưỡng ba vùng In sync / Correcting / Lagging, ngưỡng Degrade then Skip, 11 điểm cần đo của drift-and-resync |
 | [recovery-baseline.md](recovery-baseline.md) | Baseline thời gian hồi phục sau seek, resume, late join, reconnect; ngưỡng regression của lab |
 | [media-delivery.md](media-delivery.md) | Thiết kế #47: Direct Play, Remux, Transcode từ server, dùng chung Variant, trục thời gian PTS; cổng đo PTS và bộ cờ ffmpeg đã chốt |
