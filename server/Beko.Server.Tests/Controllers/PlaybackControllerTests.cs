@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 
 namespace Beko.Server.Tests.Controllers;
 
@@ -196,35 +197,64 @@ public sealed class PlaybackControllerTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict, (await _http.GetAsync(grant.Url, ct)).StatusCode);
     }
 
+    private WebApplicationFactory<Program> KestrelApp(Action<KestrelServerOptions> configure)
+    {
+        var app = _factory.WithWebHostBuilder(host =>
+        {
+            host.UseSetting("BEKO_ADMIN_PASSWORD", AdminPassword);
+            host.ConfigureKestrel(configure);
+        });
+        app.UseKestrel(0);
+        app.StartServer();
+        return app;
+    }
+
+    // Đủ lớn để không nằm gọn trong bộ đệm mạng: client ngừng đọc thì server còn gửi dở.
+    private const int BigFileSize = 64 * 1024 * 1024;
+
+    private string BigFileUrl(WebApplicationFactory<Program> app)
+    {
+        using (var big = File.Create(FilePath))
+        {
+            big.SetLength(BigFileSize);
+        }
+
+        var created = app.Services.GetRequiredService<InstanceCoordinatorService>().CreateRoom(
+            "test", new CreateRoomRequest(AdminPassword, "Phim", "Host", null, false, null, null, null), null).Payload!;
+        var rooms = app.Services.GetRequiredService<RoomPlaybackService>();
+        rooms.Join("c1", created.Room.InviteCode, "Host", created.HostToken);
+        var modifiedAtMs = new DateTimeOffset(new FileInfo(FilePath).LastWriteTimeUtc).ToUnixTimeMilliseconds();
+        var file = new PlaybackFile(FilePath, "video/mp4", BigFileSize, modifiedAtMs);
+        return $"/api/playback/{rooms.OpenTicket("c1", 1, file, new PlaybackOffer(null, 1), [])!.Ticket}/file";
+    }
+
+    [Fact]
+    public async Task UnfinishedDownloadDoesNotHoldUpShutdown()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var app = KestrelApp(_ => { });
+        using var http = app.CreateClient();
+        using var response = await http.GetAsync(BigFileUrl(app), HttpCompletionOption.ResponseHeadersRead, ct);
+        var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
+        var stopped = new TaskCompletionSource();
+        using var onStopped = lifetime.ApplicationStopped.Register(stopped.SetResult);
+
+        lifetime.StopApplication();
+
+        // Docker SIGKILL sau 10 s.
+        await stopped.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+    }
+
     // Video đang pause ngừng đọc. Giới hạn của Kestrel đặt gắt ở đây để thấy ngay trong vài giây điều mà mặc định
     // (240 byte/s) chỉ làm sau vài phút.
     [Fact]
     public async Task PausedVideoIsNotDisconnected()
     {
         var ct = TestContext.Current.CancellationToken;
-        const int size = 64 * 1024 * 1024;
-        await using (var big = File.Create(FilePath))
-        {
-            big.SetLength(size);
-        }
-
-        await using var app = _factory.WithWebHostBuilder(host =>
-        {
-            host.UseSetting("BEKO_ADMIN_PASSWORD", AdminPassword);
-            host.ConfigureKestrel(k => k.Limits.MinResponseDataRate = new MinDataRate(1e9, TimeSpan.FromSeconds(1.1)));
-        });
-        app.UseKestrel(0);
-        app.StartServer();
+        await using var app = KestrelApp(k => k.Limits.MinResponseDataRate = new MinDataRate(1e9, TimeSpan.FromSeconds(1.1)));
         using var http = app.CreateClient();
-        var created = app.Services.GetRequiredService<InstanceCoordinatorService>().CreateRoom(
-            "test", new CreateRoomRequest(AdminPassword, "Phim", "Host", null, false, null, null, null), null).Payload!;
-        var rooms = app.Services.GetRequiredService<RoomPlaybackService>();
-        rooms.Join("c1", created.Room.InviteCode, "Host", created.HostToken);
-        var info = new FileInfo(FilePath);
-        var ticket = rooms.OpenTicket("c1", 1, new PlaybackFile(
-            FilePath, "video/mp4", size, new DateTimeOffset(info.LastWriteTimeUtc).ToUnixTimeMilliseconds()), new PlaybackOffer(null, 1), [])!.Ticket;
 
-        using var response = await http.GetAsync($"/api/playback/{ticket}/file", HttpCompletionOption.ResponseHeadersRead, ct);
+        using var response = await http.GetAsync(BigFileUrl(app), HttpCompletionOption.ResponseHeadersRead, ct);
         await Task.Delay(TimeSpan.FromSeconds(4), ct);
         await using var body = await response.Content.ReadAsStreamAsync(ct);
         var buffer = new byte[1024 * 1024];
@@ -234,7 +264,7 @@ public sealed class PlaybackControllerTests : IDisposable
             total += read;
         }
 
-        Assert.Equal(size, total);
+        Assert.Equal(BigFileSize, total);
     }
 
     // Remux và Transcode tiếng: byte từ media server, chỉ người có ticket đọc được, lỗi của media server giữ nguyên mã.
