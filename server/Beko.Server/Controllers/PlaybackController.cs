@@ -8,7 +8,10 @@ namespace Beko.Server.Controllers;
 
 [ApiController]
 [Route("api/playback")]
-public sealed class PlaybackController(RoomPlaybackService playback, PlaybackSegmentService segments) : ControllerBase
+public sealed class PlaybackController(
+    RoomPlaybackService playback,
+    PlaybackSegmentService segments,
+    IHostApplicationLifetime lifetime) : ControllerBase
 {
     private const string TrackKind = "{kind:regex(^(video|audio)$)}";
 
@@ -32,6 +35,9 @@ public sealed class PlaybackController(RoomPlaybackService playback, PlaybackSeg
         {
             rate.MinDataRate = null;
         }
+
+        // Lúc tắt, Kestrel chờ mọi yêu cầu xong, mà file đang phát thì tải dở cho tới hết phim. Trình duyệt tự xin tiếp.
+        Response.RegisterForDispose(lifetime.ApplicationStopping.Register(HttpContext.Abort));
 
         Response.Headers.CacheControl = "private, no-store";
         return PhysicalFile(
