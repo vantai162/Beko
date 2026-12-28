@@ -1,0 +1,21 @@
+# Dev: Vite dev server (sửa web/ thấy ngay) thay bản production, và mở coordinator ở :5080.
+# docker compose -f compose.yaml -f compose.dev.yaml up --build
+services:
+  web:
+    build: !reset null
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm ci && npm run dev"
+    environment:
+      BEKO_SERVER_URL: http://server:5080
+    volumes:
+      - ./web:/app
+      - ./docs/scenarios.md:/docs/scenarios.md:ro
+      - web-node-modules:/app/node_modules
+
+  server:
+    ports:
+      - "5080:5080"
+
+volumes:
+  web-node-modules:

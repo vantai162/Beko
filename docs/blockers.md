@@ -84,5 +84,6 @@ Phần lớn là blocker của việc phát Media File ([#47](https://github.com
 |---|---|---|
 | Mở Beko bằng `http://<địa chỉ mạng>` thì nút "Copy link mời" luôn báo lỗi, dù ở `localhost` vẫn chạy | Trình duyệt chỉ cho `navigator.clipboard` trên HTTPS và `localhost` | `lib/copyText.ts` dùng `execCommand("copy")` khi trang không an toàn; hết cần khi có HTTPS ([#77](https://github.com/vantai162/Beko/issues/77)) |
 | Kết quả trên máy khác trong container | Image chạy FFmpeg 6.1.2, máy dev 9.0.2 | Cổng đo phải đạt trên cả hai bản |
+| Mở Beko qua tên miền thì nhận 403 | Compose chạy Vite dev server, mà Vite chỉ nhận `localhost` và địa chỉ IP trong header Host | Compose phục vụ bản build production bằng Caddy, nhận mọi Host và có HTTPS; Vite chỉ còn ở `compose.dev.yaml` ([#77](https://github.com/vantai162/Beko/issues/77)) |
 | Media server không chạy trong Compose | Binary nằm ở `/media`, trùng volume | Chuyển sang `/usr/local/bin/beko-media`, thêm volume cache |
 | PR xung đột nhiều lần khi đang kiểm | `main` nhận #144, #145, #146 và #148 trong lúc đo dài | Rebase rồi chạy lại test, E2E, ca Chrome và lab trước khi đẩy |

@@ -1,4 +1,5 @@
 using Beko.Server.Clients;
+using Beko.Server.Domain;
 using Beko.Server.Hubs;
 using Beko.Server.Repositories;
 using Beko.Server.Services;
@@ -50,6 +51,12 @@ builder.Logging.AddFilter("System.Net.Http.HttpClient", LogLevel.Warning);
 
 var app = builder.Build();
 
+if (AdminPasswordPolicy.StartupError(app.Configuration["BEKO_ADMIN_PASSWORD"]) is { } startupError)
+{
+    await Console.Error.WriteLineAsync(startupError);
+    return 1;
+}
+
 await app.Services.GetRequiredService<TelemetryRepository>().MigrateAsync(CancellationToken.None);
 await app.Services.GetRequiredService<RoomPersistenceService>().RestoreAsync(CancellationToken.None);
 
@@ -57,5 +64,6 @@ app.MapControllers();
 app.MapHub<RoomHub>("/hubs/room");
 
 await app.RunAsync();
+return 0;
 
 public partial class Program;

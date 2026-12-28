@@ -873,8 +873,7 @@ async function runDockerMode(browserBin) {
   console.error(`[docker] starting compose stack (${project})...`);
   await runCompose(project, ["up", "--build", "-d"], env);
   try {
-    await waitForHttpHealth("http://127.0.0.1:5080/api/health", 60_000);
-    await waitForHttpHealth("http://127.0.0.1:5173/", 60_000);
+    await waitForHttpHealth("http://127.0.0.1:5173/api/health", 60_000);
 
     // Tạo sample MP4 trong thư mục media mount (/media) bằng ffmpeg sẵn có trong container media.
     const tmpMaker = path.join(repoRoot, "compose.yaml");
@@ -903,12 +902,12 @@ async function runDockerMode(browserBin) {
       controller: {
         restartGraceful: async () => {
           await runCompose(project, ["restart", "server"], env);
-          await waitForHttpHealth("http://127.0.0.1:5080/api/health", 30_000);
+          await waitForHttpHealth("http://127.0.0.1:5173/api/health", 30_000);
         },
         restartAbruptKill: async () => {
           await runCompose(project, ["kill", "-s", "SIGKILL", "server"], env);
           await runCompose(project, ["up", "-d", "server"], env);
-          await waitForHttpHealth("http://127.0.0.1:5080/api/health", 30_000);
+          await waitForHttpHealth("http://127.0.0.1:5173/api/health", 30_000);
         },
         restartWithShortExpiry: async () => {
           await runCompose(project, ["up", "-d", "--force-recreate", "server"], {
@@ -916,7 +915,7 @@ async function runDockerMode(browserBin) {
             BEKO_ROOM_EXPIRY_MS: "1500",
             BEKO_ROOM_EXPIRY_SWEEP_MS: "250",
           });
-          await waitForHttpHealth("http://127.0.0.1:5080/api/health", 30_000);
+          await waitForHttpHealth("http://127.0.0.1:5173/api/health", 30_000);
         },
       },
     });

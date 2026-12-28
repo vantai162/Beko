@@ -1,18 +1,31 @@
-# Dev: docker compose up --build, rồi mở http://localhost:5173. API của media server chỉ nằm trong mạng nội bộ của
-# Compose (docs/adr/0001-coordinator-owns-room-state.md); triển khai thật thuộc #77.
+# Self-host: đặt BEKO_ADMIN_PASSWORD trong .env (mẫu: .env.example), chạy docker compose up --build -d, mở
+# http://localhost:5173. HTTPS qua tên miền: thêm COMPOSE_PROFILES=https và BEKO_DOMAIN. Dev với Vite: compose.dev.yaml.
+# Chỉ web mở cổng ra ngoài; coordinator và media server nằm trong mạng nội bộ (docs/adr/0001-coordinator-owns-room-state.md).
 services:
   web:
-    image: node:22-alpine
-    working_dir: /app
-    command: sh -c "npm ci && npm run dev"
+    build: &web-build
+      context: .
+      dockerfile: web/Dockerfile
     environment:
-      BEKO_SERVER_URL: http://server:5080
+      BEKO_SITE_ADDRESS: http://:5173
     ports:
       - "5173:5173"
+    depends_on:
+      - server
+
+  # Tách khỏi web để máy không dùng tên miền không bị chiếm cổng 80 và 443.
+  https:
+    profiles: [https]
+    build: *web-build
+    environment:
+      BEKO_SITE_ADDRESS: ${BEKO_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
     volumes:
-      - ./web:/app
-      - ./docs/scenarios.md:/docs/scenarios.md:ro
-      - web-node-modules:/app/node_modules
+      # Chứng chỉ phải sống qua restart: Let's Encrypt giới hạn số lần cấp lại.
+      - caddy-data:/data
     depends_on:
       - server
 
@@ -20,12 +33,16 @@ services:
     build: ./server
     environment:
       BEKO_MEDIA_URL: http://media:8080
-      BEKO_ADMIN_PASSWORD: ${BEKO_ADMIN_PASSWORD:-}
-      BEKO_PUBLIC_URL: ${BEKO_PUBLIC_URL:-}
+      # Người gọi luôn là Caddy; nhờ X-Forwarded-For mà việc khoá khi gõ sai admin password tính theo từng máy.
+      ASPNETCORE_FORWARDEDHEADERS_ENABLED: "true"
+      BEKO_ADMIN_PASSWORD: ${BEKO_ADMIN_PASSWORD:?chưa đặt admin password. Thêm dòng BEKO_ADMIN_PASSWORD=<mật khẩu> vào file .env cạnh compose.yaml rồi chạy lại}
+      BEKO_PUBLIC_URL: ${BEKO_PUBLIC_URL:-${BEKO_DOMAIN:+https://${BEKO_DOMAIN}}}
       BEKO_MAX_HEIGHT: ${BEKO_MAX_HEIGHT:-2160}
       BEKO_MAX_FPS: ${BEKO_MAX_FPS:-60}
       BEKO_MAX_ENCODE_SLOTS: ${BEKO_MAX_ENCODE_SLOTS:-4}
       BEKO_SERVER_UPLOAD_MBPS: ${BEKO_SERVER_UPLOAD_MBPS:-100}
+      BEKO_ALLOW_PRE_ENCODE: ${BEKO_ALLOW_PRE_ENCODE:-true}
+      BEKO_MAX_ROOMS: ${BEKO_MAX_ROOMS:-8}
       BEKO_ROOM_EXPIRY_MS: ${BEKO_ROOM_EXPIRY_MS:-86400000}
       BEKO_ROOM_EXPIRY_SWEEP_MS: ${BEKO_ROOM_EXPIRY_SWEEP_MS:-60000}
       BEKO_PLAYHEAD_CHECKPOINT_MS: ${BEKO_PLAYHEAD_CHECKPOINT_MS:-5000}
@@ -34,8 +51,6 @@ services:
       BEKO_MEDIA_ROOT: /media
       BEKO_BITRATE_HEAVY_MBPS: ${BEKO_BITRATE_HEAVY_MBPS:-40}
       BEKO_ANALYZE_FORCE_IDET: ${BEKO_ANALYZE_FORCE_IDET:-false}
-    ports:
-      - "5080:5080"
     volumes:
       - beko-data:/data
       # Thư mục Media File của Host (chỉ đọc): ./media-files trên máy -> /media trong container.
@@ -57,4 +72,4 @@ services:
 volumes:
   beko-data:
   media-cache:
-  web-node-modules:
+  caddy-data:

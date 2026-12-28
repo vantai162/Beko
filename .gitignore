@@ -36,7 +36,8 @@ docs/research/scripts/out-*/
 *.webm
 
 # Media File của Host khi chạy docker compose (mount vào /media)
-media-files/
+media-files/*
+!media-files/.gitkeep
 
 # Go
 media/media

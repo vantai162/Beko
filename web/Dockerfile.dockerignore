@@ -1,0 +1,6 @@
+*
+!web
+!docs/scenarios.md
+web/node_modules
+web/dist
+web/lab/media

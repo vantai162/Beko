@@ -62,7 +62,7 @@ web/      React + Vite + TS
 scripts/  script dev (dev-smoke.sh, test-media.sh, lab.sh: lab nhiều Viewer)
 docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/; scenarios.md, lab.md, blockers.md
 .github/  CI (web-ci, server-ci, media-ci), template issue (epic, user story, issue nghiên cứu)
-compose.yaml  docker compose cho dev
+compose.yaml  docker compose để self-host (bản production, profile https); compose.dev.yaml thay web bằng Vite cho dev
 Makefile  lệnh dev chạy thẳng trên máy (make help)
 CONTEXT.md  glossary
 ```
@@ -282,7 +282,9 @@ cd server && dotnet run --project Beko.Server                   # coordinator �
 cd media && go test ./... && go vet ./... && gofmt -l .         # Go 1.27
 cd media && go run .                                            # media server ở BEKO_MEDIA_ADDR (mặc định :8080)
 
-docker compose up --build -d     # cả ba service; mở http://localhost:5173
+# Coordinator từ chối khởi động khi thiếu BEKO_ADMIN_PASSWORD: đặt trong .env (docker compose) hoặc export (chạy thẳng)
+docker compose up --build -d     # bản production, cả ba service; mở http://localhost:5173. HTTPS: xem README
+docker compose -f compose.yaml -f compose.dev.yaml up --build -d  # dev: Vite ở :5173, coordinator ở :5080
 scripts/dev-smoke.sh             # kiểm web → coordinator → media server, SignalR qua proxy; đo độ trễ C# → Go
 scripts/skew-report.sh <timeline.ndjson> [500,1000]   # phân tích timeline Skew tải ở trang chủ (admin)
 scripts/test-media.sh            # bộ file test dùng chung (cần ffmpeg); --verify kiểm đáp án; xem testdata/media/README.md

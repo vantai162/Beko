@@ -18,6 +18,11 @@ public static class AdminPasswordPolicy
 {
     private const string TokenSigningContext = "beko-admin-session-v1:";
 
+    // Thông báo in ra khi từ chối khởi động (#77); null là mật khẩu dùng được.
+    public static string? StartupError(string? configuredPassword) => string.IsNullOrWhiteSpace(configuredPassword)
+        ? "Coordinator không khởi động: chưa đặt admin password. Đặt biến môi trường BEKO_ADMIN_PASSWORD rồi chạy lại."
+        : null;
+
     public static bool VerifyPassword(string? providedPassword, string configuredPassword)
     {
         if (string.IsNullOrEmpty(providedPassword) || string.IsNullOrEmpty(configuredPassword))

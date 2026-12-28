@@ -16,8 +16,23 @@ quy trình) → [`AGENTS.md`](AGENTS.md) (quy tắc làm việc trong repo).
 | Triển khai | `docker compose` | Chỉ self-host, coturn tuỳ chọn, admin password qua env, không tài khoản |
 
 Ranh giới giữa các service: [ADR 0001](docs/adr/0001-coordinator-owns-room-state.md). Lưu state:
-[ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md). Chạy dev: `docker compose up --build -d` rồi mở
-http://localhost:5173 (lệnh đầy đủ ở [`AGENTS.md`](AGENTS.md#lệnh)).
+[ADR 0002](docs/adr/0002-sqlite-for-coordinator-state.md).
+
+## Chạy
+
+```bash
+cp .env.example .env             # rồi đặt BEKO_ADMIN_PASSWORD trong .env; thiếu thì Beko từ chối khởi động
+docker compose up --build -d     # mở http://localhost:5173
+```
+
+HTTPS qua tên miền: trong `.env` đặt thêm `COMPOSE_PROFILES=https` và `BEKO_DOMAIN=<tên miền>`, trỏ tên miền về máy này và mở
+cổng 80, 443. Caddy tự lấy và gia hạn chứng chỉ. Đã có reverse proxy hay tunnel riêng thì trỏ nó vào cổng 5173 (nhận mọi
+tên miền, có WebSocket) và đặt `BEKO_PUBLIC_URL`.
+
+`beko.db` và chứng chỉ nằm trong volume, còn nguyên sau `docker compose down`; thêm `-v` là xoá. Chưa có phần coturn và GPU:
+media server chưa dùng WebRTC, và image của nó chưa có encoder GPU.
+
+Sửa code: dùng `compose.dev.yaml` hoặc `make dev` (xem [`AGENTS.md`](AGENTS.md#lệnh)).
 
 Mời bạn bè: chép phim vào `./media-files` (đổi thư mục bằng `BEKO_MEDIA_DIR`), rồi mở Beko bằng địa chỉ mà bạn bè cũng vào
 được, hoặc đặt địa chỉ đó vào `BEKO_PUBLIC_URL` để link mời luôn dùng nó. Link mời có `localhost` chỉ chạy trên máy của Host.

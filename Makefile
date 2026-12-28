@@ -1,4 +1,4 @@
-# Lệnh dev chạy thẳng trên máy (cần .NET SDK 10, Go 1.27, Node 22; xem AGENTS.md mục Lệnh).
+# Lệnh dev chạy thẳng trên máy (cần .NET SDK 10, Go 1.27, Node 22, export BEKO_ADMIN_PASSWORD; xem AGENTS.md mục Lệnh).
 # `make` hoặc `make help` để xem danh sách.
 
 SLN := Beko.slnx
@@ -8,7 +8,7 @@ SLN := Beko.slnx
 	ci ci-media ci-server ci-web \
 	test test-media test-server test-web test-e2e \
 	build build-media build-server build-web \
-	format up down smoke testdata testdata-verify lab
+	format up up-dev down smoke testdata testdata-verify lab
 
 help: ## Liệt kê lệnh
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
@@ -75,6 +75,9 @@ format: ## Tự sửa format của cả ba
 
 up: ## docker compose up --build -d
 	docker compose up --build -d
+
+up-dev: ## Như up nhưng web là Vite dev server, coordinator mở ở :5080
+	docker compose -f compose.yaml -f compose.dev.yaml up --build -d
 
 down: ## docker compose down (giữ volume)
 	docker compose down
