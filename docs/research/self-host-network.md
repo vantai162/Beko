@@ -85,7 +85,8 @@ chạy ≥3 lần và lấy **min** để tránh quá lạc quan.
 
 - `BEKO_SERVER_UPLOAD_MBPS` (admin override; coordinator đã đọc [C1]). Runtime có thêm `PUT /api/instance/upload` để
   admin khai/ghi đè và `POST /api/instance/upload/measure` để nạp kết quả đo từ script (RAM, restart về env [C1]).
-- Bật/tắt coturn qua env (triển khai ở #77/#78; #76 chỉ quyết kiến trúc).
+- Bật/tắt coturn qua env (#76 chỉ quyết kiến trúc). #77 chưa thêm coturn vào `compose.yaml`: media server chưa dùng WebRTC nên
+  chưa có gì để relay.
 - Báo cáo Host: "đang dùng X / Y Mbit/s" đã có UI ở `InstanceRoomsCard` + `UploadBudgetCard` [C2]; #48 bổ sung tự đo
   on-demand, override và hiện lý do hết ngân sách.
 

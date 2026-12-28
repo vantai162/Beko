@@ -18,6 +18,7 @@ public sealed class BekoAppFactory : WebApplicationFactory<Program>
 
     // Tên .test không bao giờ phân giải được: test không gọi nhầm media server đang chạy trên máy.
     protected override void ConfigureWebHost(IWebHostBuilder builder) => builder
+        .UseSetting("BEKO_ADMIN_PASSWORD", "test-admin-secret")
         .UseSetting("BEKO_DB_PATH", _dbPath)
         .UseSetting("BEKO_MEDIA_URL", "http://media.test");
 

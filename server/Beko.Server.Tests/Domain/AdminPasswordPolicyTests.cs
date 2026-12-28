@@ -38,6 +38,16 @@ public sealed class AdminPasswordPolicyTests
         Assert.True(afterExpiry.Succeeded);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void RefusesToStartWithoutAnAdminPasswordAndNamesTheVariable(string? configured)
+    {
+        Assert.Contains("BEKO_ADMIN_PASSWORD", AdminPasswordPolicy.StartupError(configured), StringComparison.Ordinal);
+        Assert.Null(AdminPasswordPolicy.StartupError("test-admin-secret"));
+    }
+
     [Fact]
     public void IssuedAdminTokenValidatesUntilExpiryAndInvalidatesWhenPasswordChanges()
     {

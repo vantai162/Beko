@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Kiểm ba service đã nối với nhau qua đúng đường của trình duyệt: web (proxy của Vite) → coordinator → media server,
+# Kiểm ba service đã nối với nhau qua đúng đường của trình duyệt: web (proxy của Caddy, hoặc Vite khi dev) → coordinator → media server,
 # và SignalR hub đi qua proxy. Sau đó đo độ trễ một chặng HTTP coordinator → media server (mediaRttMs của /api/health).
 # Chạy sau `docker compose up --build -d`.
 # Dùng: scripts/dev-smoke.sh [web-url=http://localhost:5173] [số-lần-đo=100] [chờ-tối-đa-giây=300]

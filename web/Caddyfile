@@ -1,0 +1,27 @@
+{
+	admin off
+}
+
+# "http://:5173" nhận mọi Host qua HTTP; tên miền thì Caddy tự lấy chứng chỉ và chuyển HTTP sang HTTPS.
+{$BEKO_SITE_ADDRESS} {
+	@coordinator path /api/* /hubs/*
+	handle @coordinator {
+		reverse_proxy server:5080
+	}
+
+	# Không rơi về index.html: sau khi nâng cấp, tab cũ xin file đã mất phải nhận 404.
+	handle /assets/* {
+		root * /srv
+		encode zstd gzip
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		root * /srv
+		encode zstd gzip
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}

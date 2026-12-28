@@ -121,23 +121,12 @@ public sealed class RoomsControllerTests(BekoAppFactory factory) : IClassFixture
     }
 
     [Fact]
-    public async Task RejectsRoomCreationWhenAdminPasswordIsMissingFromInstanceConfig()
+    public void CoordinatorDoesNotStartWithoutAnAdminPassword()
     {
         using var configuredFactory = CreateConfiguredFactory(
             settings: new Dictionary<string, string?>(StringComparer.Ordinal) { ["BEKO_ADMIN_PASSWORD"] = "" });
-        using var client = configuredFactory.CreateClient();
-        var ct = TestContext.Current.CancellationToken;
 
-        var overview = await client.GetFromJsonAsync<InstanceOverview>(new Uri("/api/instance", UriKind.Relative), ct);
-        Assert.NotNull(overview);
-        Assert.False(overview.AdminPasswordConfigured);
-
-        var response = await client.PostAsJsonAsync(
-            new Uri("/api/rooms", UriKind.Relative),
-            new CreateRoomRequest("anything", "Phòng A", "Minh", null, true, null, null, null),
-            ct);
-
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        Assert.ThrowsAny<InvalidOperationException>(() => configuredFactory.CreateClient());
     }
 
     [Fact]
