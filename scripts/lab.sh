@@ -40,7 +40,7 @@ media_file="$media_dir/source.mp4"
 if [[ ! -f $media_file ]]; then
   command -v ffmpeg >/dev/null || { echo "cần ffmpeg để tạo $media_file" >&2; exit 1; }
   mkdir -p "$media_dir"
-  ffmpeg -loglevel error -f lavfi -i "testsrc2=size=640x360:rate=24" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
+  ffmpeg -nostdin -y -loglevel error -f lavfi -i "testsrc2=size=640x360:rate=24" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
     -t 90 -c:v libx264 -pix_fmt yuv420p -g 24 -c:a aac -b:a 128k "$media_file.tmp.mp4"
   mv "$media_file.tmp.mp4" "$media_file"
 fi
@@ -49,14 +49,14 @@ fi
 mixed_file="$media_dir/numbered.mp4"
 if [[ ! -f $mixed_file ]]; then
   strip="geq=lum='if(lt(Y,H/15),255*mod(floor(N/pow(2,floor(X*12/W))),2),lum(X,Y))':cb='if(lt(Y,H/15),128,cb(X,Y))':cr='if(lt(Y,H/15),128,cr(X,Y))'"
-  ffmpeg -nostdin -loglevel error -i "$media_file" -vf "$strip" -c:v libx264 -pix_fmt yuv420p -g 24 -c:a copy "$mixed_file.tmp.mp4"
+  ffmpeg -nostdin -y -loglevel error -i "$media_file" -vf "$strip" -c:v libx264 -pix_fmt yuv420p -g 24 -c:a copy "$mixed_file.tmp.mp4"
   mv "$mixed_file.tmp.mp4" "$mixed_file"
 fi
 
 # Degrade then Skip (#11): 720p60 để có đủ bậc độ phân giải lẫn bậc fps, dài đủ cho các lần lên lại cách nhau 60 s.
 ladder_file="$media_dir/ladder.mp4"
 if [[ ! -f $ladder_file ]]; then
-  ffmpeg -nostdin -loglevel error -f lavfi -i "testsrc2=size=1280x720:rate=60" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
+  ffmpeg -nostdin -y -loglevel error -f lavfi -i "testsrc2=size=1280x720:rate=60" -f lavfi -i "sine=frequency=440:sample_rate=48000" \
     -t 420 -c:v libx264 -preset veryfast -b:v 5M -maxrate 5M -bufsize 5M -pix_fmt yuv420p -g 60 -c:a aac -b:a 128k "$ladder_file.tmp.mp4"
   mv "$ladder_file.tmp.mp4" "$ladder_file"
 fi
