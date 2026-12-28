@@ -69,6 +69,7 @@ Phần lớn là blocker của việc phát Media File ([#47](https://github.com
 | Lúc mới phát chỉ đo được một nửa số frame | Script bấm Play khi Viewer còn đang Joining | Chờ hết Joining rồi mới bấm; báo hỏng khi có Viewer đứng hình |
 | Ca sau hỏng theo ca trước | Ca hỏng không chờ nhả Encode Slot và upload | Luôn chờ nhả, kể cả khi hỏng |
 | Bấm nhầm mức chất lượng bên cạnh (nghi vấn) | Danh sách còn xê dịch lúc lấy toạ độ | Chờ vị trí đứng yên và kiểm phần tử dưới điểm bấm |
+| Lab bị ngắt lúc tạo file phim thì lần sau hỏng | Còn sót `.tmp.mp4`: `ffmpeg` không ghi đè mà vẫn thoát mã 0, nên file dở được đổi tên thành `source.mp4` | Thêm `-y` để luôn tạo lại. Máy đã dính thì xoá `web/lab/media/multi-viewer/` một lần |
 | E2E persistence hỏng sau khi rebase | Nó chạy bản build Release cũ | `dotnet build Beko.slnx -c Release` trước khi chạy |
 | E2E Away lỗi `'' is not a valid URL` | Chuyển trang bằng đường dẫn tương đối khi tab còn là `about:blank` | Dùng URL đầy đủ |
 
