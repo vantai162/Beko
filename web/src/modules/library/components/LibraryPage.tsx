@@ -4,8 +4,9 @@ import { Link } from "react-router";
 
 import { AdminPasswordForm } from "~/modules/library/components/AdminPasswordForm";
 import { LibraryEntryCard } from "~/modules/library/components/LibraryEntryCard";
+import { LibraryUploadCard } from "~/modules/library/components/LibraryUploadCard";
 import { PreEncodeCard } from "~/modules/library/components/PreEncodeCard";
-import { useAdminSession, useLibrary, usePreEncode } from "~/modules/library/library.hooks";
+import { useAdminSession, useLibrary, useLibraryUpload, usePreEncode } from "~/modules/library/library.hooks";
 import { LoadingStageNote } from "~/shared/components/LoadingStageNote";
 
 // Library Media File: mỗi file trong thư mục media của instance một dòng, kèm Media Analysis và cảnh báo chi phí
@@ -15,6 +16,13 @@ export function LibraryPage() {
   const { session, signingIn, signInError, signIn, expire } = useAdminSession();
   const adminToken = session?.token ?? null;
   const library = useLibrary(adminToken, expire);
+  const upload = useLibraryUpload(
+    adminToken,
+    library.entries.map((entry) => entry.name),
+    library.uploadLimits.maxBytes,
+    library.refresh,
+    expire,
+  );
   const preEncode = usePreEncode(adminToken);
 
   const wanted = filter.trim().toLowerCase();
@@ -43,6 +51,14 @@ export function LibraryPage() {
           </Card>
         ) : (
           <>
+            <LibraryUploadCard
+              lockedReason={library.uploadLimits.lockedReason}
+              items={upload.items}
+              progress={upload.progress}
+              onAdd={upload.add}
+              onCancel={upload.cancel}
+              onClearFinished={upload.clearFinished}
+            />
             <Flex gap="small">
               <Input
                 allowClear
@@ -66,7 +82,7 @@ export function LibraryPage() {
               />
             )}
             {library.entries.length === 0 && !library.loading && !library.loadError ? (
-              <Empty description="Thư mục media chưa có video nào. Chép file vào thư mục BEKO_MEDIA_DIR (mặc định ./media-files) rồi bấm Đọc lại thư mục." />
+              <Empty description="Thư mục media chưa có video nào. Thêm phim ở trên, hoặc chép file vào thư mục BEKO_MEDIA_DIR (mặc định ./media-files) rồi bấm Đọc lại thư mục." />
             ) : (
               <List
                 dataSource={shown}

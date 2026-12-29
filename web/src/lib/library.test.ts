@@ -10,6 +10,7 @@ describe("library", () => {
   const entries = mergeLibrary(
     {
       truncated: false,
+      upload: { lockedReason: null, maxBytes: 100 },
       files: [
         { path: "/media/a.mkv", name: "a.mkv", sizeBytes: 10, modifiedAtMs: 1 },
         { path: "/media/b.mkv", name: "b.mkv", sizeBytes: 20, modifiedAtMs: 2 },
