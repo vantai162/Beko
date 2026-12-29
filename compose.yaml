@@ -53,8 +53,9 @@ services:
       BEKO_ANALYZE_FORCE_IDET: ${BEKO_ANALYZE_FORCE_IDET:-false}
     volumes:
       - beko-data:/data
-      # Thư mục Media File của Host (chỉ đọc): ./media-files trên máy -> /media trong container.
-      - ${BEKO_MEDIA_DIR:-./media-files}:/media:ro
+      # Thư mục Media File của Host: ./media-files trên máy -> /media trong container. Ghi được để tải phim lên từ
+      # Library; thêm :ro để chỉ đọc, khi đó Library khoá phần tải lên kèm lý do.
+      - ${BEKO_MEDIA_DIR:-./media-files}:/media
     depends_on:
       - media
 

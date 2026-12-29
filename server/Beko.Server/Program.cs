@@ -21,6 +21,7 @@ builder.Services.AddSingleton<RoomPersistenceService>();
 builder.Services.AddHostedService<RoomPersistenceWorker>();
 builder.Services.AddSingleton<MediaAnalysisRepository>();
 builder.Services.AddSingleton<MediaAnalysisService>();
+builder.Services.AddSingleton<LibraryUploadService>();
 builder.Services.AddSingleton<PreEncodeService>();
 builder.Services.AddSingleton<PlaybackAccessService>();
 builder.Services.AddSingleton<PlaybackSegmentService>();
@@ -59,6 +60,7 @@ if (AdminPasswordPolicy.StartupError(app.Configuration["BEKO_ADMIN_PASSWORD"]) i
 
 await app.Services.GetRequiredService<TelemetryRepository>().MigrateAsync(CancellationToken.None);
 await app.Services.GetRequiredService<RoomPersistenceService>().RestoreAsync(CancellationToken.None);
+app.Services.GetRequiredService<LibraryUploadService>().DeleteLeftovers();
 
 app.MapControllers();
 app.MapHub<RoomHub>("/hubs/room");

@@ -1037,14 +1037,17 @@ async function runLiveYouTubeSuite(browserKind, browserBin, baseUrl) {
     }
     await hostCdp.evalIn(
       host.sessionId,
-      `(() => {
-        const inp = document.querySelector('input[aria-label="Vị trí seek (giây)"]');
-        const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-        setter.call(inp, '180');
-        inp.dispatchEvent(new Event('input', { bubbles: true }));
-        inp.dispatchEvent(new Event('change', { bubbles: true }));
-        const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Seek');
-        btn?.click();
+      `(async () => {
+        const bar = document.querySelector('[data-testid="seek-bar"] .ant-slider');
+        const max = Number(bar?.querySelector('[role="slider"]')?.getAttribute('aria-valuemax') ?? 0);
+        if (!bar || max <= 0 || bar.classList.contains('ant-slider-disabled')) return false;
+        const { left, top, width, height } = bar.getBoundingClientRect();
+        const at = { bubbles: true, button: 0, clientX: left + (width * 180) / max, clientY: top + height / 2 };
+        bar.dispatchEvent(new MouseEvent('mousedown', at));
+        // Thả tay gửi giá trị của lần render trước, nên chờ React render xong.
+        await new Promise((r) => setTimeout(r, 50));
+        document.dispatchEvent(new MouseEvent('mouseup', at));
+        return true;
       })()`,
       true,
     );

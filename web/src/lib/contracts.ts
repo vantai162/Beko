@@ -14,6 +14,7 @@ export const api = {
   libraryAnalysisOf: (path: string) => `/api/library/analysis?path=${encodeURIComponent(path)}`,
   libraryFiles: "/api/library/files",
   libraryMediaFiles: "/api/library/media-files",
+  libraryMediaFile: (name: string) => `/api/library/media-files/${encodeURIComponent(name)}`,
   libraryPreEncode: "/api/library/pre-encode",
 } as const;
 

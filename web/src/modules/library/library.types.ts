@@ -46,7 +46,9 @@ export type MediaAnalysis = {
 
 // File trong thư mục media của instance; name là đường dẫn tính từ thư mục đó.
 export type LibraryFolderFile = { path: string; name: string; sizeBytes: number; modifiedAtMs: number };
-export type LibraryFolder = { files: LibraryFolderFile[]; truncated: boolean };
+// lockedReason: vì sao không tải file lên được; null là tải được.
+export type LibraryUploadLimits = { lockedReason: string | null; maxBytes: number };
+export type LibraryFolder = { files: LibraryFolderFile[]; truncated: boolean; upload: LibraryUploadLimits };
 
 // Một dòng của library; analysis null: chưa phân tích, hoặc file đã đổi từ lần phân tích trước.
 export type LibraryEntry = { path: string; name: string; sizeBytes: number; analysis: MediaAnalysis | null };

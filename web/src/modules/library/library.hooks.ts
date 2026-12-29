@@ -1,11 +1,23 @@
 import { App } from "antd";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { clearRememberedAdminSession, loadRememberedAdminSession, saveRememberedAdminSession } from "~/lib/adminAuth";
 import { ADMIN_TOKEN_HEADER, api, type AdminSessionTicket } from "~/lib/contracts";
 import { AdminRequiredError, analyzeMediaFile, fetchLibrary, requestAdminSession } from "~/lib/library";
+import {
+  currentUpload,
+  uploadMediaFile,
+  uploadProblem,
+  type UploadItem,
+  type UploadProgress,
+} from "~/lib/libraryUpload";
 import { isPreEncodeFinished } from "~/lib/preEncode";
-import type { LibraryEntry, PreEncodeResponse, PreEncodeStatusResponse } from "~/modules/library/library.types";
+import type {
+  LibraryEntry,
+  LibraryUploadLimits,
+  PreEncodeResponse,
+  PreEncodeStatusResponse,
+} from "~/modules/library/library.types";
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -55,11 +67,14 @@ export function useLibrary(
   loadError: string | null;
   analyzingPath: string | null;
   errors: Readonly<Record<string, string>>;
+  uploadLimits: LibraryUploadLimits;
   retry: (path: string) => void;
+  refresh: () => void;
   reload: () => void;
 } {
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
   const [truncated, setTruncated] = useState(false);
+  const [uploadLimits, setUploadLimits] = useState<LibraryUploadLimits>({ lockedReason: null, maxBytes: 0 });
   const [loadedSeq, setLoadedSeq] = useState(0);
   const [loadSeq, setLoadSeq] = useState(1);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -76,6 +91,7 @@ export function useLibrary(
         if (!cancelled) {
           setEntries(library.entries);
           setTruncated(library.truncated);
+          setUploadLimits(library.upload);
           setLoadError(null);
         }
       })
@@ -126,10 +142,11 @@ export function useLibrary(
     setForced((prev) => new Set(prev).add(path));
     setErrors((prev) => Object.fromEntries(Object.entries(prev).filter(([failed]) => failed !== path)));
   }, []);
+  const refresh = useCallback(() => setLoadSeq((seq) => seq + 1), []);
   const reload = useCallback(() => {
     setErrors({});
-    setLoadSeq((seq) => seq + 1);
-  }, []);
+    refresh();
+  }, [refresh]);
 
   return {
     entries,
@@ -138,9 +155,98 @@ export function useLibrary(
     loadError,
     analyzingPath,
     errors,
+    uploadLimits,
     retry,
+    refresh,
     reload,
   };
+}
+
+// Lựa chọn UX: đủ mượt cho thanh tiến độ; trình duyệt báo khoảng 20 lần mỗi giây.
+const UPLOAD_PROGRESS_MS = 250;
+
+// Tải Media File lên server, mỗi lần một file để không chia nhỏ đường mạng. Rời trang thì lượt đang tải bị huỷ.
+export function useLibraryUpload(
+  adminToken: string | null,
+  existingNames: readonly string[],
+  maxBytes: number,
+  onUploaded: () => void,
+  onAdminExpired: (reason: string) => void,
+): {
+  items: readonly UploadItem[];
+  progress: UploadProgress | null;
+  add: (files: readonly File[]) => void;
+  cancel: (id: number) => void;
+  clearFinished: () => void;
+} {
+  const [items, setItems] = useState<UploadItem[]>([]);
+  const [progress, setProgress] = useState<UploadProgress | null>(null);
+  const nextId = useRef(1);
+  const current = currentUpload(items);
+
+  const finish = useCallback((id: number, status: UploadItem["status"], error: string | null = null) => {
+    setItems((prev) => prev.map((item) => (item.id === id ? { ...item, status, error } : item)));
+  }, []);
+
+  useEffect(() => {
+    if (adminToken === null || current === null) {
+      return undefined;
+    }
+    const { id, file } = current;
+    const controller = new AbortController();
+    let reportedMs = -UPLOAD_PROGRESS_MS;
+    const report = (loadedBytes: number, elapsedMs: number) => {
+      if (elapsedMs - reportedMs >= UPLOAD_PROGRESS_MS || loadedBytes === file.size) {
+        reportedMs = elapsedMs;
+        setProgress({ id, loadedBytes, elapsedMs });
+      }
+    };
+    uploadMediaFile(adminToken, file, report, controller.signal)
+      .then(() => {
+        if (!controller.signal.aborted) {
+          finish(id, "done");
+          onUploaded();
+        }
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) {
+          return;
+        }
+        if (error instanceof AdminRequiredError) {
+          onAdminExpired(error.message);
+        } else {
+          finish(id, "failed", messageOf(error));
+        }
+      });
+    return () => controller.abort();
+  }, [adminToken, current, finish, onAdminExpired, onUploaded]);
+
+  const uploading = current !== null;
+  useEffect(() => {
+    if (!uploading) {
+      return undefined;
+    }
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [uploading]);
+
+  const add = (files: readonly File[]) => {
+    const taken = new Set([
+      ...existingNames,
+      ...items.filter((item) => item.status === "waiting").map((item) => item.file.name),
+    ]);
+    const added = files.map((file): UploadItem => {
+      const error = uploadProblem(file, taken, maxBytes);
+      taken.add(file.name);
+      return { id: nextId.current++, file, status: error === null ? "waiting" : "failed", error };
+    });
+    setItems((prev) => [...prev, ...added]);
+  };
+  const cancel = (id: number) => finish(id, "cancelled");
+  const clearFinished = () => setItems((prev) => prev.filter((item) => item.status === "waiting"));
+
+  return { items, progress, add, cancel, clearFinished };
 }
 
 // Lựa chọn UX: tiến độ tạo trước đổi theo phút nên hỏi lại mỗi 3 s là đủ.

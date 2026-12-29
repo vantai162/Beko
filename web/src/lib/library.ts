@@ -3,10 +3,11 @@ import type {
   AnalyzeMediaFileResponse,
   LibraryEntry,
   LibraryFolder,
+  LibraryUploadLimits,
   MediaAnalysis,
 } from "~/modules/library/library.types";
 
-export type LibrarySnapshot = { entries: LibraryEntry[]; truncated: boolean };
+export type LibrarySnapshot = { entries: LibraryEntry[]; truncated: boolean; upload: LibraryUploadLimits };
 
 // Ghép file đang có trong thư mục media với Media Analysis đã lưu. File đã đổi từ lần phân tích thì coi như chưa phân tích.
 export function mergeLibrary(folder: LibraryFolder, analyses: readonly MediaAnalysis[]): LibraryEntry[] {
@@ -38,7 +39,11 @@ export async function fetchLibrary(adminToken: string): Promise<LibrarySnapshot>
     ),
     fetch(api.libraryFiles, { headers }).then((r) => readOrThrow<MediaAnalysis[]>(r, "Không đọc được library")),
   ]);
-  return { entries: mergeLibrary(folder, analyses), truncated: folder.truncated };
+  return {
+    entries: mergeLibrary(folder, analyses),
+    truncated: folder.truncated,
+    upload: folder.upload,
+  };
 }
 
 export async function requestAdminSession(adminPassword: string): Promise<AdminSessionTicket> {

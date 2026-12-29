@@ -548,16 +548,17 @@ async function runPersistenceScenarios({ mode, browserBin, baseUrl, controller, 
     // Seek tới 1.2s ở trạng thái paused rồi đóng tab (Room trống tự pause tại mốc này).
     await cdp.evalIn(
       page1.sessionId,
-      `(() => {
-        const input = document.querySelector('input[aria-label="Vị trí seek (giây)"]');
-        if (input) {
-          const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-          setter.call(input, '1.2');
-          input.dispatchEvent(new Event('input', { bubbles: true }));
-          input.dispatchEvent(new Event('change', { bubbles: true }));
-        }
-        const seekBtn = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Seek');
-        seekBtn?.click();
+      `(async () => {
+        const bar = document.querySelector('[data-testid="seek-bar"] .ant-slider');
+        const max = Number(bar?.querySelector('[role="slider"]')?.getAttribute('aria-valuemax') ?? 0);
+        if (!bar || max <= 0 || bar.classList.contains('ant-slider-disabled')) return false;
+        const { left, top, width, height } = bar.getBoundingClientRect();
+        const at = { bubbles: true, button: 0, clientX: left + (width * 1.2) / max, clientY: top + height / 2 };
+        bar.dispatchEvent(new MouseEvent('mousedown', at));
+        // Thả tay gửi giá trị của lần render trước, nên chờ React render xong.
+        await new Promise((r) => setTimeout(r, 50));
+        document.dispatchEvent(new MouseEvent('mouseup', at));
+        return true;
       })()`,
       true,
     );

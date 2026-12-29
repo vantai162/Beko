@@ -5,8 +5,7 @@ import {
   FullscreenOutlined,
   PauseOutlined,
 } from "@ant-design/icons";
-import { Button, Flex, InputNumber, Space, Tag, Tooltip, Typography } from "antd";
-import { useState } from "react";
+import { Button, Flex, Space, Tag, Tooltip, Typography } from "antd";
 
 import { SeekBar } from "~/modules/playback/components/SeekBar";
 import { VolumeControl } from "~/modules/playback/components/VolumeControl";
@@ -19,7 +18,6 @@ type LiveControlsProps = {
   onJumpToLive: () => void;
 };
 
-// Chỉ khi Beko tự vẽ thẻ video; trình phát của YouTube có sẵn âm lượng và toàn màn hình.
 type ScreenControlsProps = {
   volume: number;
   onVolumeChange: (volume: number) => void;
@@ -32,8 +30,8 @@ type PlaybackControlsProps = {
   disabled: boolean;
   disabledReason: string | null;
   allowSeek?: boolean;
-  // null: không biết phim dài bao nhiêu (YouTube, Source live) nên chỉ có ô nhập giây.
-  timeline?: { durationMs: number; roomPositionMs: () => number } | null;
+  // durationMs null: chưa biết phim dài bao nhiêu (video chưa nạp xong).
+  timeline: { durationMs: number | null; roomPositionMs: () => number };
   liveControls?: LiveControlsProps | null;
   screenControls?: ScreenControlsProps | null;
   onPlay: () => void;
@@ -45,18 +43,16 @@ export function PlaybackControls({
   disabled,
   disabledReason,
   allowSeek = true,
-  timeline = null,
+  timeline,
   liveControls = null,
   screenControls = null,
   onPlay,
   onPause,
   onSeek,
 }: PlaybackControlsProps) {
-  const [seekSeconds, setSeekSeconds] = useState<number | null>(0);
-
   return (
     <Flex vertical gap={4} data-testid="playback-controls">
-      {timeline && allowSeek && <SeekBar {...timeline} disabled={disabled} onSeek={onSeek} />}
+      {allowSeek && <SeekBar {...timeline} disabled={disabled} onSeek={onSeek} />}
       <Space wrap align="center">
         <Tooltip title={disabled ? disabledReason : null}>
           <Space wrap title={disabledReason ?? undefined}>
@@ -66,21 +62,6 @@ export function PlaybackControls({
             <Button icon={<PauseOutlined />} disabled={disabled} onClick={onPause} data-testid="pause">
               Pause
             </Button>
-            {allowSeek && (
-              <Space.Compact>
-                <InputNumber
-                  min={0}
-                  value={seekSeconds}
-                  onChange={setSeekSeconds}
-                  suffix="s"
-                  disabled={disabled}
-                  aria-label="Vị trí seek (giây)"
-                />
-                <Button disabled={disabled || seekSeconds === null} onClick={() => onSeek((seekSeconds ?? 0) * 1000)}>
-                  Seek
-                </Button>
-              </Space.Compact>
-            )}
           </Space>
         </Tooltip>
 

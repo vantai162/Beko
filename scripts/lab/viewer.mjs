@@ -209,16 +209,20 @@ export async function launchViewer({ chrome, mode, slot, base, invite, token, na
     slowCpu: (rate) => cdp.send("Emulation.setCPUThrottlingRate", { rate }),
     click: (testId) =>
       evaluate(`(() => { const b = document.querySelector('[data-testid="${testId}"]'); if (!b || b.disabled) return false; b.click(); return true; })()`),
-    async seek(seconds) {
-      await evaluate(`(() => {
-        const input = document.querySelector('input[aria-label="Vị trí seek (giây)"]');
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '${seconds}');
-        input.dispatchEvent(new Event('input', { bubbles: true }));
+    // Bấm lên thanh vị trí của phòng; sai số một pixel của thanh.
+    seek: (seconds) =>
+      evaluate(`(async () => {
+        const bar = document.querySelector('[data-testid="seek-bar"] .ant-slider');
+        const max = Number(bar?.querySelector('[role="slider"]')?.getAttribute('aria-valuemax') ?? 0);
+        if (!bar || max <= 0 || bar.classList.contains('ant-slider-disabled')) return false;
+        const { left, top, width, height } = bar.getBoundingClientRect();
+        const at = { bubbles: true, button: 0, clientX: left + (width * ${seconds}) / max, clientY: top + height / 2 };
+        bar.dispatchEvent(new MouseEvent('mousedown', at));
+        // Thả tay gửi giá trị của lần render trước, nên chờ React render xong.
+        await new Promise((r) => setTimeout(r, 50));
+        document.dispatchEvent(new MouseEvent('mouseup', at));
         return true;
-      })()`);
-      await sleep(100);
-      return evaluate(`(() => { const b = [...document.querySelectorAll('button')].find(b => b.innerText.trim() === 'Seek'); if (!b || b.disabled) return false; b.click(); return true; })()`);
-    },
+      })()`),
     // Chỉ Host: chọn Sync Policy trong Room Settings; Free nằm trong phần "Nâng cao" (sync-policy.md mục 3).
     async setSyncPolicy(policy) {
       if (policy === "free") {

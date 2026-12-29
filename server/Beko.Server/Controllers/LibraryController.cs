@@ -12,7 +12,9 @@ namespace Beko.Server.Controllers;
 public sealed class LibraryController(
     MediaAnalysisService analysis,
     InstanceCoordinatorService coordinator,
-    PreEncodeService preEncode) : ControllerBase
+    PreEncodeService preEncode,
+    LibraryUploadService uploads,
+    IHostApplicationLifetime lifetime) : ControllerBase
 {
     [HttpPost("analysis")]
     public async Task<ActionResult<AnalyzeMediaFileResponse>> Analyze(
@@ -76,7 +78,27 @@ public sealed class LibraryController(
                 session.Error ?? "Cần admin password để xem library."));
         }
 
-        return Ok(analysis.ListMediaFolder());
+        return Ok(analysis.ListMediaFolder() with { Upload = uploads.Limits() });
+    }
+
+    // Thân yêu cầu là chính nội dung file, ghi thẳng ra đĩa: multipart sẽ phải đệm cả phim ra một file tạm khác trước.
+    [HttpPut("media-files/{name}")]
+    [DisableRequestSizeLimit]
+    public async Task<ActionResult<LibraryFolderFile>> Upload(string name)
+    {
+        var adminToken = Request.Headers[InstanceController.AdminTokenHeaderName].FirstOrDefault();
+        var session = coordinator.VerifyAdminSessionToken(adminToken);
+        if (!session.Valid)
+        {
+            return Unauthorized(new ApiErrorResponse(
+                "admin_required",
+                session.Error ?? "Cần admin password để tải file lên."));
+        }
+
+        // Lúc tắt, Kestrel chờ mọi yêu cầu xong, mà một phim có thể còn tải nhiều phút.
+        using var stop = lifetime.ApplicationStopping.Register(HttpContext.Abort);
+        var result = await uploads.SaveAsync(name, Request.ContentLength, Request.Body, HttpContext.RequestAborted);
+        return StatusCode(result.HttpStatusCode, result.Payload is not null ? result.Payload : result.Error);
     }
 
     // Tạo trước Variant (#57, quality.md mục 6): mặc định là tạo khi cần, đây là tuỳ chọn của Host/admin.

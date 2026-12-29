@@ -57,6 +57,7 @@ export type YouTubeTargetHandle = {
   target: PlayoutTarget;
   notifyStateChange: (state: number) => void;
   enableSound: () => boolean;
+  setVolume: (volume: number) => void;
   resetRate: () => void;
   dispose: () => void;
 };
@@ -68,6 +69,7 @@ export function createYouTubePlayoutTarget(
   callbacks: YouTubeTargetCallbacks,
 ): YouTubeTargetHandle {
   let disposed = false;
+  let volumePercent = 100;
   let cancelAutoplayCheck: (() => void) | null = null;
   let seekWaiters: Array<() => void> = [];
 
@@ -144,7 +146,13 @@ export function createYouTubePlayoutTarget(
         };
         seekWaiters.push(finish);
         cancelTimeout = callbacks.schedule(finish, YOUTUBE_SEEK_RESOLVE_TIMEOUT_MS);
+        const state = player.getPlayerState();
+        const neverPlayed = state === YOUTUBE_PLAYER_STATE.CUED || state === YOUTUBE_PLAYER_STATE.UNSTARTED;
         player.seekTo(Math.max(0, positionMs / 1000), true);
+        // seekTo trên video chưa phát lần nào làm YouTube tự phát (iframe_api_reference#seekTo), kể cả khi Room đang dừng.
+        if (neverPlayed) {
+          player.pauseVideo();
+        }
       }),
     positionMs: () => Math.max(0, player.getCurrentTime() * 1000),
     advancing: () => {
@@ -174,7 +182,7 @@ export function createYouTubePlayoutTarget(
         return false;
       }
       player.unMute();
-      player.setVolume?.(100);
+      player.setVolume?.(volumePercent);
       const st = player.getPlayerState();
       const stillMuted = player.isMuted();
       if (stillMuted && (st === YOUTUBE_PLAYER_STATE.PLAYING || st === YOUTUBE_PLAYER_STATE.BUFFERING)) {
@@ -182,6 +190,10 @@ export function createYouTubePlayoutTarget(
       }
       callbacks.onSoundBlocked(false);
       return false;
+    },
+    setVolume: (volume) => {
+      volumePercent = Math.round(volume * 100);
+      player.setVolume?.(volumePercent);
     },
     resetRate,
     dispose: () => {
