@@ -56,6 +56,17 @@ public sealed partial class RoomPlaybackService
         }
     }
 
+    // Danh tính Viewer + Room đang kết nối; dùng cho signaling WebRTC qua Hub (#73).
+    public (string RoomId, string ViewerId)? ViewerIdentity(string connectionId)
+    {
+        lock (_gate)
+        {
+            return _viewers.TryGetValue(connectionId, out var viewer)
+                ? (viewer.RoomId, viewer.ViewerId)
+                : null;
+        }
+    }
+
     // Kiểm chỗ trống và cấp ticket trong cùng một khoá, để hai Viewer xin cùng lúc không cùng lấy slot cuối. Mở lại đúng thứ
     // đang có thì trả lại ticket cũ. null: Viewer đã rời hoặc Source vừa đổi.
     public OpenedTicket? OpenTicket(
@@ -176,6 +187,54 @@ public sealed partial class RoomPlaybackService
                         media.DurationMs),
                     room.Anchor,
                     tracks);
+            }
+
+            return states;
+        }
+    }
+
+    // Trạng thái Server Stream cho mọi Room đang chọn (mediaFile, serverStream) (ADR 0001, #73).
+    // Revision do worker gán; media server là idempotent theo (sourcePath, layers, anchor).
+    public IReadOnlyDictionary<string, MediaFanoutState> FanoutStates(
+        Func<string, string?> resolveMediaPath,
+        string outputRoot,
+        int audioBitrateKbps)
+    {
+        lock (_gate)
+        {
+            var states = new Dictionary<string, MediaFanoutState>(StringComparer.Ordinal);
+            foreach (var (roomId, room) in _rooms)
+            {
+                if (room.SourceSpec.Source != SourceKinds.MediaFile ||
+                    room.SourceSpec.DeliveryMode != DeliveryModes.ServerStream ||
+                    room.SourceSpec.Media is not { } media)
+                {
+                    continue;
+                }
+
+                var path = resolveMediaPath(media.Path);
+                if (path is null)
+                {
+                    continue;
+                }
+
+                var height = room.Ceiling.MaxHeight;
+                var fps = room.Ceiling.MaxFps;
+                var layers = new List<MediaFanoutLayer>
+                {
+                    new("v-" + height, height, fps, 0),
+                    new("v-720", Math.Min(720, height), Math.Min(30, fps), 2500),
+                    new("v-360", Math.Min(360, height), Math.Min(30, fps), 800),
+                };
+                states[roomId] = new MediaFanoutState(
+                    path,
+                    Path.Combine(outputRoot, roomId),
+                    media.StartTimeMs ?? 0,
+                    media.DurationMs,
+                    room.SourceSpec.Media.Audio.Count > 0 ? 0 : -1,
+                    audioBitrateKbps,
+                    layers,
+                    room.Anchor);
             }
 
             return states;

@@ -43,7 +43,8 @@ public sealed record SourceMediaSummary(
     VideoTrackInfo? Video,
     IReadOnlyList<AudioTrackInfo> Audio,
     IReadOnlyList<CostWarning> Warnings,
-    long? StartTimeMs = null);
+    long? StartTimeMs = null,
+    IReadOnlyList<SubtitleTrackInfo>? Subtitles = null);
 
 // Source và Delivery Mode đang chọn cho Room (overview.md, user-journey.md mục 8).
 public sealed record RoomSourceSpec(

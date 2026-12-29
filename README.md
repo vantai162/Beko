@@ -36,7 +36,8 @@ Sửa code: dùng `compose.dev.yaml` hoặc `make dev` (xem [`AGENTS.md`](AGENTS
 
 Mời bạn bè: chép phim vào `./media-files` (đổi thư mục bằng `BEKO_MEDIA_DIR`), rồi mở Beko bằng địa chỉ mà bạn bè cũng vào
 được, hoặc đặt địa chỉ đó vào `BEKO_PUBLIC_URL` để link mời luôn dùng nó. Link mời có `localhost` chỉ chạy trên máy của Host.
-Các biến khác ở [`.env.example`](.env.example).
+Các biến khác ở [`.env.example`](.env.example). Hướng dẫn đầy đủ Linux/Windows, HTTPS, mạng NAT/TURN và xử lý sự cố:
+[`docs/self-host.md`](docs/self-host.md).
 
 ## Thư mục
 

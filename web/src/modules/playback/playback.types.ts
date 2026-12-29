@@ -81,6 +81,8 @@ export type MediaFileRequest = {
   ceilingKey: string;
   // Chiều cao của bản gốc: mức thấp hơn nó mới là "hạ".
   sourceHeight: number;
+  // Track âm thanh Viewer chọn theo ngôn ngữ ưu tiên (#61/#67); mặc định 0.
+  audioTrackIndex: number;
 };
 
 // Vòng sync ra lệnh cho phần phát của chính Viewer này (Degrade then Skip, #11). level 0 là mức Viewer chọn.

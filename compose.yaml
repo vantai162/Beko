@@ -49,6 +49,7 @@ services:
       # Media Analysis (#55): cùng thư mục media với media server, để đường dẫn coordinator kiểm được là đường dẫn
       # media server đọc được.
       BEKO_MEDIA_ROOT: /media
+      BEKO_FANOUT_ROOT: /fanout
       BEKO_BITRATE_HEAVY_MBPS: ${BEKO_BITRATE_HEAVY_MBPS:-40}
       BEKO_ANALYZE_FORCE_IDET: ${BEKO_ANALYZE_FORCE_IDET:-false}
     volumes:
@@ -64,12 +65,18 @@ services:
       BEKO_FFPROBE: ffprobe
       BEKO_FFMPEG: ffmpeg
       BEKO_MEDIA_CACHE_DIR: /cache
+      # UDP WebRTC tới Viewer trên máy host: media server cần publish cổng UDP (ICE host candidate).
     volumes:
       - ${BEKO_MEDIA_DIR:-./media-files}:/media:ro
       # Đoạn fMP4 của Remux và Transcode (docs/adr/0003): khoảng 900 MB mỗi Room với bản copy 80 Mbit/s, dọn khi khởi động.
       - media-cache:/cache
+      # Bản H.264/Opus mã hoá một lần cho Server Stream (#72, #73); ghi được, khác /media chỉ đọc.
+      - media-fanout:/fanout
+    ports:
+      - "3478-3480:3478-3480/udp"
 
 volumes:
   beko-data:
   media-cache:
+  media-fanout:
   caddy-data:

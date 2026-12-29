@@ -1,5 +1,2 @@
-// Package rtc bọc Pion: PeerConnection, interceptor, Sender Report tự viết.
-//
-// Placeholder giữ package (xem mục "Media server" trong AGENTS.md). Xoá comment này khi thêm file thật đầu tiên;
-// giữ lại dòng mô tả package ở trên.
+// Package rtc bọc Pion: PeerConnection, interceptor, Sender Report tự viết, và fan-out một lần mã hoá tới nhiều Viewer.
 package rtc

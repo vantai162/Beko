@@ -39,7 +39,8 @@ func main() {
 	log.Printf("media server %s, bootId %s, nghe ở %s, backend %s", health.Version, health.BootID, addr, backend)
 	rooms := newRooms(tools)
 	go rooms.Run(context.Background())
-	handler := api.NewHandlerWithPreEncode(health, analyzer, runner, backend, slots, rooms)
+	fanoutManager := api.NewFanoutManager(func() int64 { return time.Now().UnixMilli() })
+	handler := api.NewHandlerWithPreEncode(health, analyzer, runner, backend, slots, rooms, fanoutManager)
 	log.Fatal(http.ListenAndServe(addr, handler))
 }
 

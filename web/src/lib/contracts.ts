@@ -142,6 +142,11 @@ export type SourceMediaAudio = {
   language: string;
 };
 
+export type SourceMediaSubtitle = {
+  codec: string;
+  language: string;
+};
+
 export type SourceMediaWarning = {
   kind: string;
   detail: string;
@@ -154,6 +159,7 @@ export type SourceMediaSummary = {
   fps: SourceMediaFps;
   video: SourceMediaVideo | null;
   audio: SourceMediaAudio[];
+  subtitles?: SourceMediaSubtitle[];
   warnings: SourceMediaWarning[];
   startTimeMs?: number | null;
 };

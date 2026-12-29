@@ -10,8 +10,16 @@ import {
 import { parseExternalUrlTarget } from "~/lib/external/externalUrl";
 import { isPlayedTrack, tracksFromMediaAnalysis } from "~/lib/playback/analysisTracks";
 import { isSameStep } from "~/lib/playback/degradeSteps";
+import { useMeasuredBitrate } from "~/lib/playback/measuredBitrate";
 import type { MediaPlayer } from "~/lib/playback/mediaPlayer";
 import { playbackRequestFor, type PlaybackChoice, type PlayedTrack } from "~/lib/playback/playbackRequest";
+import { buildSourceAndPlayingModel } from "~/lib/playback/sourceAndPlaying";
+import {
+  chooseTrackIndexByLanguage,
+  loadViewerPreferences,
+  saveViewerPreferences,
+  type ViewerPreferences,
+} from "~/lib/playback/viewerPreferences";
 import { buildViewerQualityReport } from "~/lib/playback/viewerQuality";
 import { DELIVERY_MODE_LABELS, SOURCE_LABELS, isLiveSourceKind } from "~/lib/source/sourceRules";
 import { canControlPlayback, canForceRun } from "~/lib/sync/waitForAll";
@@ -28,12 +36,15 @@ import { LagNotice } from "~/modules/playback/components/LagNotice";
 import { MediaFileVideo } from "~/modules/playback/components/MediaFileVideo";
 import { OverloadedNotice } from "~/modules/playback/components/OverloadedNotice";
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
+import { AudioSubtitleSelect } from "~/modules/playback/components/AudioSubtitleSelect";
 import { QualitySelect } from "~/modules/playback/components/QualitySelect";
 import { RoomNoticeBar } from "~/modules/playback/components/RoomNoticeBar";
 import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard";
 import { RoomSourceCard } from "~/modules/playback/components/RoomSourceCard";
 import { RoomViewersCard } from "~/modules/playback/components/RoomViewersCard";
 import { SoundBlockedNotice } from "~/modules/playback/components/SoundBlockedNotice";
+import { SourceAndPlayingCard } from "~/modules/playback/components/SourceAndPlayingCard";
+import { ViewerPreferencesCard } from "~/modules/playback/components/ViewerPreferencesCard";
 import { ViewerCapabilityCard } from "~/modules/playback/components/ViewerCapabilityCard";
 import { WaitBanner } from "~/modules/playback/components/WaitBanner";
 import {
@@ -74,9 +85,10 @@ export function RoomPlaybackPage() {
   );
   const [draftName, setDraftName] = useState(() => savedIdentity.displayName ?? "");
   const [claimHostOpen, setClaimHostOpen] = useState(false);
+  const [viewerPreferences, setViewerPreferences] = useState<ViewerPreferences>(() => loadViewerPreferences());
   const [userChoiceState, setUserChoiceState] = useState<{ sourceSeq: number | null; choice: PlaybackChoice }>({
     sourceSeq: null,
-    choice: AUTO_PLAYBACK_CHOICE,
+    choice: viewerPreferences.quality ?? AUTO_PLAYBACK_CHOICE,
   });
 
   const inviteLookup = useRoomInviteLookup(joinInviteCode);
@@ -135,6 +147,10 @@ export function RoomPlaybackPage() {
   });
   const playedTracks = useMemo(() => trackCapabilities.tracks.filter(isPlayedTrack), [trackCapabilities.tracks]);
   const joinedSnapshot = sync.connection.kind === "joined" ? sync.connection.room : null;
+  const preferredAudioTrackIndex = useMemo(
+    () => chooseTrackIndexByLanguage(sync.sourceSpec.media?.audio ?? [], viewerPreferences.audioLanguages),
+    [sync.sourceSpec.media?.audio, viewerPreferences.audioLanguages],
+  );
   const isMediaFile = sync.sourceSpec.source === "mediaFile";
   // Dò xong mới xin phát: track của Source mới chưa có kết quả thì kết quả cũ còn nằm trong state.
   const probed = !trackCapabilities.pending && trackCapabilities.tracks.length === sourceTracks.length;
@@ -145,15 +161,26 @@ export function RoomPlaybackPage() {
       return probe && method ? { probe, method } : null;
     };
     const video = played("video");
+    const preferredAudio =
+      preferredAudioTrackIndex >= 0
+        ? played(`audio-${preferredAudioTrackIndex}`) ?? played("audio-0")
+        : played("audio-0");
     return probed && video && sync.sourceSpec.media
-      ? playbackRequestFor(sync.sourceSpec.media, video, played("audio-0"))
+      ? playbackRequestFor(sync.sourceSpec.media, video, preferredAudio)
       : null;
-  }, [playedTracks, probed, sourceTracks, sync.sourceSpec.media]);
+  }, [playedTracks, preferredAudioTrackIndex, probed, sourceTracks, sync.sourceSpec.media]);
   const sourceHeight = sync.sourceSpec.media?.video?.height ?? 0;
   const playback = useMediaFilePlayback(
     sync.openPlayback,
     joinedSnapshot && isMediaFile && sync.sourceSpec.target && playbackRequest
-      ? { room: joinedSnapshot, sourceSeq: sync.sourceSeq, playback: playbackRequest, ceilingKey, sourceHeight }
+      ? {
+          room: joinedSnapshot,
+          sourceSeq: sync.sourceSeq,
+          playback: playbackRequest,
+          ceilingKey,
+          sourceHeight,
+          audioTrackIndex: Math.max(0, preferredAudioTrackIndex),
+        }
       : null,
     degradeRef,
   );
@@ -174,6 +201,45 @@ export function RoomPlaybackPage() {
   );
   const granted = playback.grant && playback.grant.status !== "unavailable" ? playback.grant : null;
   const mediaUrl = granted?.url ?? null;
+  const measuredBitrate = useMeasuredBitrate(mediaUrl);
+  const sourceAndPlaying = useMemo(
+    () =>
+      buildSourceAndPlayingModel({
+        sourceSpec: sync.sourceSpec,
+        sourceSeq: sync.sourceSeq,
+        playing: granted
+          ? {
+              method: granted.method,
+              step:
+                granted.videoHeight === null
+                  ? null
+                  : { height: granted.videoHeight, maxFps: granted.videoMaxFps ?? 0 },
+              options: granted.options,
+              chosen: playback.choice.kind === "variant" && granted.status === "ready",
+              degradedFrom: playback.degraded?.fromLabel ?? null,
+              reason:
+                playback.degraded?.detail ??
+                (playback.choice.kind === "fallback" ? playback.choice.reason : granted.reason),
+              measuredBitrate,
+            }
+          : null,
+        videoDims: activeVideoDims,
+        reasons: [
+          ...trackCapabilities.tracks.filter((t) => t.degraded).map((t) => t.reason),
+          ...(playback.degraded ? [playback.degraded.detail] : []),
+        ],
+      }),
+    [
+      activeVideoDims,
+      granted,
+      measuredBitrate,
+      playback.choice,
+      playback.degraded,
+      sync.sourceSeq,
+      sync.sourceSpec,
+      trackCapabilities.tracks,
+    ],
+  );
   const lagDetail = playback.degraded?.detail ?? null;
   const lagFromLabel = playback.degraded?.fromLabel ?? null;
   const playing = useMemo(
@@ -235,11 +301,21 @@ export function RoomPlaybackPage() {
     return [originalVariant, ...extras];
   }, [baseFps, baseHeight, baseWidth, eligibleAwayOptions, originalVariant]);
   const userChoice: PlaybackChoice =
-    userChoiceState.sourceSeq === sync.sourceSeq ? userChoiceState.choice : AUTO_PLAYBACK_CHOICE;
+    userChoiceState.sourceSeq === sync.sourceSeq ? userChoiceState.choice : (viewerPreferences.quality ?? AUTO_PLAYBACK_CHOICE);
   const handleUserChoose = (next: PlaybackChoice) => {
     awaySavedChoiceRef.current = null;
     setUserChoiceState({ sourceSeq: sync.sourceSeq, choice: next });
+    const persistedQuality = next.kind === "fallback" ? null : next;
+    setViewerPreferences((prev) => {
+      const updated = { ...prev, quality: persistedQuality };
+      saveViewerPreferences(updated);
+      return updated;
+    });
     playback.choose(next);
+  };
+  const updateViewerPreferences = (next: ViewerPreferences) => {
+    setViewerPreferences(next);
+    saveViewerPreferences(next);
   };
   const awaySelectedVariant = useMemo(() => {
     if (userChoice.kind === "variant") {
@@ -796,13 +872,21 @@ export function RoomPlaybackPage() {
                     />
                   )}
                   {playback.grant && !playback.overloaded && !fullscreen && (
-                    <QualitySelect
-                      options={granted?.options ?? []}
-                      choice={playback.choice}
-                      hasAudio={hasAudio}
-                      onChoose={handleUserChoose}
-                      onRefresh={playback.refresh}
-                    />
+                    <>
+                      <QualitySelect
+                        options={granted?.options ?? []}
+                        choice={playback.choice}
+                        hasAudio={hasAudio}
+                        onChoose={handleUserChoose}
+                        onRefresh={playback.refresh}
+                      />
+                      <AudioSubtitleSelect
+                        audioTracks={sync.sourceSpec.media?.audio ?? []}
+                        subtitleTracks={sync.sourceSpec.media?.subtitles ?? []}
+                        preferences={viewerPreferences}
+                        onChange={updateViewerPreferences}
+                      />
+                    </>
                   )}
                   {playback.grant && !fullscreen && (
                     <DegradeSetting
@@ -982,6 +1066,12 @@ export function RoomPlaybackPage() {
           />
         )}
         <ViewerCapabilityCard model={trackCapabilities} />
+        <ViewerPreferencesCard
+          preferences={viewerPreferences}
+          audioLanguages={[...new Set((sync.sourceSpec.media?.audio ?? []).map((a) => a.language.toLowerCase()))].sort()}
+          onChange={updateViewerPreferences}
+        />
+        <SourceAndPlayingCard model={sourceAndPlaying} />
         <RoomSettingsCard
           syncPolicy={sync.syncPolicy}
           waitTimeoutMs={sync.waitTimeoutMs}

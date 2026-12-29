@@ -13,6 +13,7 @@
 |---|---|---|
 | [`product/`](product/) | Quyết định nghiệp vụ đã chốt với domain expert | **Ràng buộc**. Phần "Gợi ý cho team" trong mỗi file là điểm xuất phát, đổi được nếu có lý do |
 | [`research/`](research/README.md) | Research đã làm, có nguồn | Nền tảng kỹ thuật cho code; con số của hệ thống khác không phải con số của Beko |
+| [`self-host.md`](self-host.md) | Cài đặt Linux/Windows, HTTPS, mạng NAT/TURN, xử lý sự cố (#78) | Hướng dẫn triển khai |
 | [`process/`](process/) | Cách làm issue nghiên cứu và backlog | Quy ước làm việc |
 
 ### `product/`
