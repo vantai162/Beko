@@ -146,7 +146,13 @@ export function createYouTubePlayoutTarget(
         };
         seekWaiters.push(finish);
         cancelTimeout = callbacks.schedule(finish, YOUTUBE_SEEK_RESOLVE_TIMEOUT_MS);
+        const state = player.getPlayerState();
+        const neverPlayed = state === YOUTUBE_PLAYER_STATE.CUED || state === YOUTUBE_PLAYER_STATE.UNSTARTED;
         player.seekTo(Math.max(0, positionMs / 1000), true);
+        // seekTo trên video chưa phát lần nào làm YouTube tự phát (iframe_api_reference#seekTo), kể cả khi Room đang dừng.
+        if (neverPlayed) {
+          player.pauseVideo();
+        }
       }),
     positionMs: () => Math.max(0, player.getCurrentTime() * 1000),
     advancing: () => {

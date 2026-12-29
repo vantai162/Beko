@@ -101,6 +101,22 @@ describe("youtubePlayout", () => {
     expect(fake.calls.slice(-2)).toEqual(["unMute", "setVolume(100)"]);
   });
 
+  it("không tự phát khi seek lúc video mới nạp, và không dừng video đang phát", () => {
+    const seekFrom = (state: number) => {
+      const fake = createFakeYouTubePlayer({ state });
+      const handle = createYouTubePlayoutTarget(fake.player, {
+        onSoundBlocked: () => undefined,
+        schedule: () => () => undefined,
+      });
+      void handle.target.seekTo(0);
+      return fake.calls;
+    };
+
+    expect(seekFrom(YOUTUBE_PLAYER_STATE.CUED)).toEqual(["seekTo(0.00,true)", "pauseVideo"]);
+    expect(seekFrom(YOUTUBE_PLAYER_STATE.UNSTARTED)).toEqual(["seekTo(0.00,true)", "pauseVideo"]);
+    expect(seekFrom(YOUTUBE_PLAYER_STATE.PLAYING)).toEqual(["seekTo(0.00,true)"]);
+  });
+
   it("bật tiếng lại theo âm lượng đã chọn", () => {
     const fake = createFakeYouTubePlayer({ state: YOUTUBE_PLAYER_STATE.PLAYING });
     const handle = createYouTubePlayoutTarget(fake.player, {
