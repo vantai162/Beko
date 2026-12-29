@@ -57,6 +57,7 @@ export type YouTubeTargetHandle = {
   target: PlayoutTarget;
   notifyStateChange: (state: number) => void;
   enableSound: () => boolean;
+  setVolume: (volume: number) => void;
   resetRate: () => void;
   dispose: () => void;
 };
@@ -68,6 +69,7 @@ export function createYouTubePlayoutTarget(
   callbacks: YouTubeTargetCallbacks,
 ): YouTubeTargetHandle {
   let disposed = false;
+  let volumePercent = 100;
   let cancelAutoplayCheck: (() => void) | null = null;
   let seekWaiters: Array<() => void> = [];
 
@@ -174,7 +176,7 @@ export function createYouTubePlayoutTarget(
         return false;
       }
       player.unMute();
-      player.setVolume?.(100);
+      player.setVolume?.(volumePercent);
       const st = player.getPlayerState();
       const stillMuted = player.isMuted();
       if (stillMuted && (st === YOUTUBE_PLAYER_STATE.PLAYING || st === YOUTUBE_PLAYER_STATE.BUFFERING)) {
@@ -182,6 +184,10 @@ export function createYouTubePlayoutTarget(
       }
       callbacks.onSoundBlocked(false);
       return false;
+    },
+    setVolume: (volume) => {
+      volumePercent = Math.round(volume * 100);
+      player.setVolume?.(volumePercent);
     },
     resetRate,
     dispose: () => {

@@ -101,6 +101,18 @@ describe("youtubePlayout", () => {
     expect(fake.calls.slice(-2)).toEqual(["unMute", "setVolume(100)"]);
   });
 
+  it("bật tiếng lại theo âm lượng đã chọn", () => {
+    const fake = createFakeYouTubePlayer({ state: YOUTUBE_PLAYER_STATE.PLAYING });
+    const handle = createYouTubePlayoutTarget(fake.player, {
+      onSoundBlocked: () => undefined,
+      schedule: () => () => undefined,
+    });
+
+    handle.setVolume(0.3);
+    handle.enableSound();
+    expect(fake.calls).toEqual(["setVolume(30)", "unMute", "setVolume(30)"]);
+  });
+
   it("resets non-1 playback rate on pause and resolves seekTo promptly upon state transition", async () => {
     const timers: Array<{ fn: () => void }> = [];
     const fake = createFakeYouTubePlayer({ state: YOUTUBE_PLAYER_STATE.PLAYING });

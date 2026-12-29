@@ -89,6 +89,7 @@ export function RoomPlaybackPage() {
   const controlsRef = useRef<HTMLDivElement>(null);
   const awaySettingsRef = useRef<HTMLDivElement>(null);
   const awaySavedChoiceRef = useRef<{ sourceSeq: number; choice: PlaybackChoice } | null>(null);
+  const [youtubeDuration, setYoutubeDuration] = useState<{ sourceKey: string; durationMs: number } | null>(null);
   const [videoMeta, setVideoMeta] = useState<(VideoMetadata & { sourceKey: string }) | null>(null);
   const { volume, setVolume, toggleMute } = useVolume();
   const { fullscreen, toggleFullscreen } = useFullscreen();
@@ -104,8 +105,11 @@ export function RoomPlaybackPage() {
     externalPlayoutRef,
   );
 
-  // Phòng đang dừng thì giữ nút Play trên màn hình.
-  const controlsHidden = useIdleHidden(fullscreen && sync.roomPlaying, controlsRef);
+  const externalKind =
+    sync.sourceSpec.source === "externalUrl" ? parseExternalUrlTarget(sync.sourceSpec.target).kind : null;
+  const isYouTube = externalKind === "youtube";
+  // Phòng đang dừng thì giữ nút Play trên màn hình. YouTube: chuột trên iframe không báo về trang nên ẩn rồi khó gọi lại.
+  const controlsHidden = useIdleHidden(fullscreen && sync.roomPlaying && !isYouTube, controlsRef);
   const { roomTarget } = sync;
   const roomPositionMs = useCallback(() => roomTarget().positionMs, [roomTarget]);
 
@@ -571,15 +575,17 @@ export function RoomPlaybackPage() {
   });
   const ownsVideoElement = isMediaFile
     ? playback.player !== null
-    : sync.sourceSpec.source === "externalUrl" &&
-      parseExternalUrlTarget(sync.sourceSpec.target).kind === "directVideo" &&
-      externalPlayback.failure === null;
+    : externalKind === "directVideo" && externalPlayback.failure === null;
+  const hasScreenControls = ownsVideoElement || (isYouTube && externalPlayback.failure === null);
+  const youtubeDurationMs = youtubeDuration?.sourceKey === currentSourceKey ? youtubeDuration.durationMs : null;
   const directDurationMs = videoMeta?.sourceKey === currentSourceKey ? videoMeta.durationMs : null;
   const durationMs = isMediaFile
     ? (sync.sourceSpec.media?.durationMs ?? null)
-    : ownsVideoElement
-      ? directDurationMs
-      : null;
+    : isYouTube
+      ? youtubeDurationMs
+      : ownsVideoElement
+        ? directDurationMs
+        : null;
   const scrollToSource = () => {
     if (fullscreen) {
       toggleFullscreen();
@@ -597,18 +603,19 @@ export function RoomPlaybackPage() {
         cursor: controlsHidden ? "none" : undefined,
       }
     : undefined;
-  // Nằm đè lên phim để hình không đổi cỡ mỗi lần thanh ẩn hay hiện.
-  const controlsStyle: CSSProperties | undefined = fullscreen
-    ? {
-        position: "absolute",
-        insetInline: 0,
-        bottom: 0,
-        padding: token.padding,
-        background: token.colorBgContainer,
-        opacity: controlsHidden ? 0 : 0.92,
-        transition: `opacity ${token.motionDurationSlow}`,
-      }
-    : undefined;
+  // Nằm đè lên phim để hình không đổi cỡ mỗi lần thanh ẩn hay hiện; riêng YouTube nằm dưới vì điều khoản cấm che iframe.
+  const controlsStyle: CSSProperties | undefined =
+    fullscreen && !isYouTube
+      ? {
+          position: "absolute",
+          insetInline: 0,
+          bottom: 0,
+          padding: token.padding,
+          background: token.colorBgContainer,
+          opacity: controlsHidden ? 0 : 0.92,
+          transition: `opacity ${token.motionDurationSlow}`,
+        }
+      : undefined;
   const controlsDisabledReason = !joined
     ? "Chưa vào Room"
     : baselineProbe.kind !== "ready"
@@ -814,11 +821,13 @@ export function RoomPlaybackPage() {
                 </>
               ) : sync.sourceSpec.source === "externalUrl" ? (
                 <>
-                  <Typography.Text type="secondary" data-testid="external-url-target-summary">
-                    {sync.sourceSpec.target
-                      ? `Đang mở link ngoài: ${sync.sourceSpec.target}`
-                      : "Chưa có đường dẫn External URL: Host dán link YouTube hoặc URL video trực tiếp ở thẻ Source phía dưới."}
-                  </Typography.Text>
+                  {!fullscreen && (
+                    <Typography.Text type="secondary" data-testid="external-url-target-summary">
+                      {sync.sourceSpec.target
+                        ? `Đang mở link ngoài: ${sync.sourceSpec.target}`
+                        : "Chưa có đường dẫn External URL: Host dán link YouTube hoặc URL video trực tiếp ở thẻ Source phía dưới."}
+                    </Typography.Text>
+                  )}
                   <LagNotice
                     allowDegrade={false}
                     choose={playback.choose}
@@ -872,12 +881,15 @@ export function RoomPlaybackPage() {
                     onRoomTarget={sync.roomTarget}
                     onVideoMetadata={(metadata) => setVideoMeta({ sourceKey: currentSourceKey, ...metadata })}
                     onVideoLoaded={sync.onVideoLoaded}
+                    onYouTubeDuration={(durationMs) => setYoutubeDuration({ sourceKey: currentSourceKey, durationMs })}
                   />
-                  <DegradeSetting
-                    allow={playback.allowDegrade}
-                    lockedReason="Beko không đổi được chất lượng của link ngoài, nên khi lag bạn được nhảy tới vị trí của phòng."
-                    onChange={playback.setAllowDegrade}
-                  />
+                  {!fullscreen && (
+                    <DegradeSetting
+                      allow={playback.allowDegrade}
+                      lockedReason="Beko không đổi được chất lượng của link ngoài, nên khi lag bạn được nhảy tới vị trí của phòng."
+                      onChange={playback.setAllowDegrade}
+                    />
+                  )}
                 </>
               ) : (
                 <Alert
@@ -896,9 +908,9 @@ export function RoomPlaybackPage() {
                   disabled={!canControl || baselineProbe.kind !== "ready"}
                   disabledReason={controlsDisabledReason}
                   allowSeek={!isLiveSourceKind(sync.sourceSpec.source)}
-                  timeline={durationMs === null ? null : { durationMs, roomPositionMs }}
+                  timeline={{ durationMs, roomPositionMs }}
                   screenControls={
-                    ownsVideoElement
+                    hasScreenControls
                       ? {
                           volume,
                           onVolumeChange: setVolume,
