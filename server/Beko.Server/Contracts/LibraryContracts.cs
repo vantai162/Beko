@@ -60,7 +60,14 @@ public sealed record AnalyzeMediaFileRequest(string Path, bool ForceIdet = false
 
 // GET /api/library/media-files: file video trong thư mục media của instance. Path là đường dẫn dùng làm Source, Name là
 // đường dẫn tính từ thư mục media để hiện cho người đọc. Truncated: thư mục có nhiều file hơn số trả về.
-public sealed record LibraryFolder(IReadOnlyList<LibraryFolderFile> Files, bool Truncated);
+public sealed record LibraryFolder(
+    IReadOnlyList<LibraryFolderFile> Files,
+    bool Truncated,
+    LibraryUploadLimits? Upload = null);
+
+// Giới hạn của PUT /api/library/media-files/{name}, để giao diện khoá kèm lý do và báo ngay lúc chọn file: trình duyệt
+// thường chỉ thấy lỗi của server sau khi đã gửi một phần phim. LockedReason null là tải được.
+public sealed record LibraryUploadLimits(string? LockedReason, long MaxBytes);
 
 public sealed record LibraryFolderFile(string Path, string Name, long SizeBytes, long ModifiedAtMs);
 

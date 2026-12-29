@@ -27,13 +27,8 @@ public sealed class MediaAnalysisService(
     // Lựa chọn UX: đủ cho library của một nhóm bạn mà danh sách vẫn mở nhanh.
     private const int MaxFolderFiles = 1000;
 
-    private static readonly HashSet<string> MediaFileExtensions = new(StringComparer.OrdinalIgnoreCase)
-    {
-        ".mp4", ".m4v", ".mkv", ".webm", ".mov", ".avi", ".ts", ".m2ts",
-    };
-
     // Đường dẫn Media File nằm trong thư mục mount của instance; không cho đọc file ngoài nó.
-    private string MediaRoot => configuration["BEKO_MEDIA_ROOT"] ?? "/media";
+    public string MediaRoot => configuration["BEKO_MEDIA_ROOT"] ?? "/media";
     // Ngưỡng bitrate nặng là lựa chọn UX của instance (0 = không cảnh báo).
     private long BitrateHeavyBps => configuration.GetValue<long?>("BEKO_BITRATE_HEAVY_MBPS") is { } mbps
         ? mbps * 1_000_000
@@ -183,20 +178,22 @@ public sealed class MediaAnalysisService(
             AttributesToSkip = FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint,
         };
         var found = root.EnumerateFiles("*", options)
-            .Where(file => MediaFileExtensions.Contains(file.Extension))
+            .Where(file => LibraryUploadPolicy.IsMediaFile(file.Name))
             .Take(MaxFolderFiles + 1)
             .ToList();
         var files = found
             .Take(MaxFolderFiles)
-            .Select(file => new LibraryFolderFile(
-                file.FullName,
-                Path.GetRelativePath(root.FullName, file.FullName).Replace('\\', '/'),
-                file.Length,
-                ModifiedAtMsOf(file)))
+            .Select(DescribeFile)
             .OrderBy(file => file.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
         return new LibraryFolder(files, Truncated: found.Count > MaxFolderFiles);
     }
+
+    public LibraryFolderFile DescribeFile(FileInfo file) => new(
+        file.FullName,
+        Path.GetRelativePath(Path.GetFullPath(MediaRoot), file.FullName).Replace('\\', '/'),
+        file.Length,
+        ModifiedAtMsOf(file));
 
     private static long ModifiedAtMsOf(FileInfo file) =>
         new DateTimeOffset(file.LastWriteTimeUtc, TimeSpan.Zero).ToUnixTimeMilliseconds();
