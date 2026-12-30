@@ -1,3 +1,4 @@
+using Beko.Server.Clients;
 using Beko.Server.Contracts;
 using Beko.Server.Domain;
 using Beko.Server.Services;
@@ -9,7 +10,9 @@ public sealed class RoomHub(
     TimeProvider clock,
     RoomPlaybackService playback,
     PlaybackAccessService access,
-    MediaAnalysisService? analysis = null) : Hub
+    MediaServerClient? media = null,
+    MediaAnalysisService? analysis = null,
+    ServerStreamTargetService? targets = null) : Hub
 {
     public ClockPong ClockPing(double clientSendMs)
     {
@@ -212,6 +215,61 @@ public sealed class RoomHub(
     // Viewer xin phát Source đang chọn bằng Playback Method mà máy họ cần (#47).
     public PlaybackGrant OpenPlayback(OpenPlaybackRequest request) => access.Open(Context.ConnectionId, request);
 
+    // Signaling WebRTC đi qua coordinator (docs/research/service-boundary.md); media server tạo offer đã gom đủ ICE.
+    public async Task<ServerStreamOffer> StartServerStream(ServerStreamLayerRequest? request = null)
+    {
+        var id = RequireServerStreamViewer();
+        return await media!.OfferViewerAsync(id.RoomId, id.ViewerId, request ?? new ServerStreamLayerRequest(), Context.ConnectionAborted);
+    }
+
+    public async Task SendSdpAnswer(ServerStreamAnswer answer)
+    {
+        var id = RequireServerStreamViewer();
+        await media!.AnswerViewerAsync(id.RoomId, id.ViewerId, answer, Context.ConnectionAborted);
+    }
+
+    public async Task<ServerStreamLayerResponse> SetServerStreamLayer(ServerStreamLayerRequest request)
+    {
+        var id = RequireServerStreamViewer();
+        return await media!.SetViewerLayerAsync(id.RoomId, id.ViewerId, request, Context.ConnectionAborted);
+    }
+
+    public async Task StopServerStream()
+    {
+        var id = RequireServerStreamViewer();
+        await media!.RemoveViewerAsync(id.RoomId, id.ViewerId, Context.ConnectionAborted);
+    }
+
+    public double GetServerStreamTarget()
+    {
+        var id = RequireServerStreamViewer();
+        return targets?.Target(id.RoomId) ?? 0;
+    }
+
+    // Mỗi Viewer báo mức sàn mỗi 500 ms; target đổi thì cả Room được báo (RoomTarget, #5).
+    public async Task ReportServerStreamFloor(double floorMs)
+    {
+        var id = RequireServerStreamViewer();
+        if (targets?.ReportFloor(id.RoomId, id.ViewerId, floorMs) is { } target)
+        {
+            await Clients.Group(id.RoomId).SendAsync(RoomHubEvents.ServerStreamTargetChanged, target);
+        }
+    }
+
+    private (string RoomId, string ViewerId) RequireServerStreamViewer()
+    {
+        if (media is null ||
+            playback.ViewerIdentity(Context.ConnectionId) is not { } id ||
+            playback.CurrentSource(Context.ConnectionId) is not { } current ||
+            current.Spec.Source != SourceKinds.MediaFile ||
+            current.Spec.DeliveryMode != DeliveryModes.ServerStream)
+        {
+            throw new HubException("server_stream_unavailable");
+        }
+
+        return id;
+    }
+
     public async Task SetPlaybackControl(string playbackControl)
     {
         var outcome = playback.SetPlaybackControl(Context.ConnectionId, playbackControl);
@@ -340,6 +398,10 @@ public sealed class RoomHub(
                 {
                     await Clients.Client(connId).SendAsync(RoomHubEvents.Kicked, notice);
                     await Groups.RemoveFromGroupAsync(connId, roomId);
+                    if (playback.ViewerIdentity(connId) is { } kickedId)
+                    {
+                        await RemoveServerStreamViewer(kickedId.RoomId, kickedId.ViewerId);
+                    }
                 }
 
                 await BroadcastViewers(roomId);
@@ -494,8 +556,14 @@ public sealed class RoomHub(
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        var identity = playback.ViewerIdentity(Context.ConnectionId);
         if (playback.Leave(Context.ConnectionId) is { } outcome)
         {
+            if (identity is { } id)
+            {
+                await RemoveServerStreamViewer(id.RoomId, id.ViewerId);
+            }
+
             await BroadcastViewers(outcome.RoomId);
             if (outcome.HostGrace is not null)
             {
@@ -519,6 +587,23 @@ public sealed class RoomHub(
         }
 
         await base.OnDisconnectedAsync(exception);
+    }
+
+    private async Task RemoveServerStreamViewer(string roomId, string viewerId)
+    {
+        if (media is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await media.RemoveViewerAsync(roomId, viewerId, Context.ConnectionAborted);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or MediaServerException or OperationCanceledException)
+        {
+            // Viewer đã rời: media server restart hoặc lỗi mạng không được chặn đóng kết nối.
+        }
     }
 
     private async Task BroadcastExpiredHostGraces()

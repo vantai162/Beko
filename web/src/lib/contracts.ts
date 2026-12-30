@@ -71,6 +71,13 @@ export const roomHub = {
   liveStateChanged: "LiveStateChanged",
   reportMediaEnded: "ReportMediaEnded",
   mediaEndedChanged: "MediaEndedChanged",
+  startServerStream: "StartServerStream",
+  sendSdpAnswer: "SendSdpAnswer",
+  setServerStreamLayer: "SetServerStreamLayer",
+  stopServerStream: "StopServerStream",
+  getServerStreamTarget: "GetServerStreamTarget",
+  reportServerStreamFloor: "ReportServerStreamFloor",
+  serverStreamTargetChanged: "ServerStreamTargetChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -112,6 +119,11 @@ export type SourceKind = "mediaFile" | "externalUrl" | "virtualBrowser" | "hostS
 
 export type DeliveryMode = "clientPlayback" | "serverStream";
 
+export type ServerStreamOffer = { sdp: string };
+export type ServerStreamAnswer = { sdp: string };
+export type ServerStreamLayerRequest = { height?: number; maxFps?: number; opusBitrateKbps?: number };
+export type ServerStreamLayerResponse = { layerId: string };
+
 export type PlayoutPriority = "synchronized" | "interactive";
 
 export type SourceMediaFps = {
@@ -143,6 +155,11 @@ export type SourceMediaAudio = {
   language: string;
 };
 
+export type SourceMediaSubtitle = {
+  codec: string;
+  language: string;
+};
+
 export type SourceMediaWarning = {
   kind: string;
   detail: string;
@@ -155,6 +172,7 @@ export type SourceMediaSummary = {
   fps: SourceMediaFps;
   video: SourceMediaVideo | null;
   audio: SourceMediaAudio[];
+  subtitles?: SourceMediaSubtitle[];
   warnings: SourceMediaWarning[];
   startTimeMs?: number | null;
 };

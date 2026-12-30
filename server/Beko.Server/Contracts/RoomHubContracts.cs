@@ -186,6 +186,9 @@ public static class RoomHubEvents
 
     public const string LiveStateChanged = "LiveStateChanged";
     public const string MediaEndedChanged = "MediaEndedChanged";
+
+    // Độ trễ đầu-cuối mục tiêu của Room cho vòng điều khiển kín Server Stream (#5, #73).
+    public const string ServerStreamTargetChanged = "ServerStreamTargetChanged";
 }
 
 // Trạng thái trễ live cộng dồn cho Source live (Virtual Browser / Host Screen) khi Synchronized + Wait for All

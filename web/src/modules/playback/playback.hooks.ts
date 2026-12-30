@@ -34,6 +34,9 @@ import {
   type RoomSourceSpec,
   type RoomViewer,
   type RoomWait,
+  type ServerStreamAnswer,
+  type ServerStreamLayerRequest,
+  type ServerStreamOffer,
   type SetQualityCeilingRequest,
   type SetSourceRequest,
   type SourceChange,
@@ -325,6 +328,7 @@ export function useMediaFilePlayback(
   const videoHeight = wanted?.video?.height ?? null;
   const videoMaxFps = wanted?.video?.maxFps ?? null;
 
+  const audioTrackIndex = request?.audioTrackIndex ?? 0;
   useEffect(() => {
     if (room === null || sourceSeq === null || method === null || ceilingKey === null) {
       return undefined;
@@ -337,7 +341,7 @@ export function useMediaFilePlayback(
         const next = await openPlayback({
           sourceSeq,
           method,
-          audioTrackIndex: 0,
+          audioTrackIndex,
           audioCodec,
           videoHeight,
           videoMaxFps,
@@ -379,6 +383,7 @@ export function useMediaFilePlayback(
   }, [
     attempt,
     audioCodec,
+    audioTrackIndex,
     ceilingKey,
     method,
     move,
@@ -1725,6 +1730,44 @@ export function usePlaybackSync(
     }
     return hubRef.current.invoke<PlaybackGrant>(roomHub.openPlayback, request);
   }, []);
+  const startServerStream = useCallback((request?: ServerStreamLayerRequest) => {
+    if (!hubRef.current) {
+      return Promise.reject(new Error("Chưa kết nối tới Room."));
+    }
+    return hubRef.current.invoke<ServerStreamOffer>(roomHub.startServerStream, request ?? null);
+  }, []);
+  const sendSdpAnswer = useCallback((answer: ServerStreamAnswer) => {
+    if (!hubRef.current) {
+      return Promise.reject(new Error("Chưa kết nối tới Room."));
+    }
+    return hubRef.current.invoke(roomHub.sendSdpAnswer, answer);
+  }, []);
+  const setServerStreamLayer = useCallback((request: ServerStreamLayerRequest) => {
+    if (!hubRef.current) {
+      return Promise.reject(new Error("Chưa kết nối tới Room."));
+    }
+    return hubRef.current.invoke<{ layerId: string }>(roomHub.setServerStreamLayer, request).then((r) => r.layerId);
+  }, []);
+  const stopServerStream = useCallback(() => hubRef.current?.invoke(roomHub.stopServerStream) ?? Promise.resolve(), []);
+  const reportServerStreamFloor = useCallback(
+    (floorMs: number) => hubRef.current?.invoke(roomHub.reportServerStreamFloor, floorMs) ?? Promise.resolve(),
+    [],
+  );
+  const getServerStreamTarget = useCallback(
+    () => hubRef.current?.invoke<number>(roomHub.getServerStreamTarget) ?? Promise.resolve(0),
+    [],
+  );
+  const onServerStreamTarget = useCallback((listener: (targetMs: number) => void) => {
+    const hub = hubRef.current;
+    if (!hub) {
+      return () => undefined;
+    }
+    const handler = (targetMs: number) => listener(targetMs);
+    hub.on(roomHub.serverStreamTargetChanged, handler);
+    return () => {
+      hub.off(roomHub.serverStreamTargetChanged, handler);
+    };
+  }, []);
   const reportVariant = useCallback(
     (
       variantId: string,
@@ -1861,6 +1904,13 @@ export function usePlaybackSync(
     reportServerDegrade,
     reportViewerCapabilities,
     openPlayback,
+    startServerStream,
+    sendSdpAnswer,
+    setServerStreamLayer,
+    stopServerStream,
+    reportServerStreamFloor,
+    getServerStreamTarget,
+    onServerStreamTarget,
     soundBlocked,
     enableSound,
     reportSoundBlocked,

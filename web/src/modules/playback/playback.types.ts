@@ -21,6 +21,9 @@ import type {
   RoomSourceSpec,
   RoomViewer,
   RoomWait,
+  ServerStreamAnswer,
+  ServerStreamLayerRequest,
+  ServerStreamOffer,
   SetQualityCeilingRequest,
   SetSourceRequest,
   SourceChange,
@@ -81,6 +84,8 @@ export type MediaFileRequest = {
   ceilingKey: string;
   // Chiều cao của bản gốc: mức thấp hơn nó mới là "hạ".
   sourceHeight: number;
+  // Track âm thanh Viewer chọn theo ngôn ngữ ưu tiên (#61/#67); mặc định 0.
+  audioTrackIndex: number;
 };
 
 // Vòng sync ra lệnh cho phần phát của chính Viewer này (Degrade then Skip, #11). level 0 là mức Viewer chọn.
@@ -189,6 +194,13 @@ export type PlaybackSync = {
   reportServerDegrade: (detail?: string) => Promise<void>;
   reportViewerCapabilities: (report: ViewerCapabilityReportRequest) => Promise<void>;
   openPlayback: (request: OpenPlaybackRequest) => Promise<PlaybackGrant>;
+  startServerStream: (request?: ServerStreamLayerRequest) => Promise<ServerStreamOffer>;
+  sendSdpAnswer: (answer: ServerStreamAnswer) => Promise<void>;
+  setServerStreamLayer: (request: ServerStreamLayerRequest) => Promise<string>;
+  stopServerStream: () => Promise<void>;
+  reportServerStreamFloor: (floorMs: number) => Promise<void>;
+  getServerStreamTarget: () => Promise<number>;
+  onServerStreamTarget: (listener: (targetMs: number) => void) => () => void;
   reportVariant: (
     variantId: string,
     reason: VariantChangeReason,

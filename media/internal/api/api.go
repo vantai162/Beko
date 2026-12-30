@@ -17,7 +17,7 @@ type Analyzer interface {
 }
 
 func NewHandler(health Health, analyzer Analyzer) http.Handler {
-	return NewHandlerWithPreEncode(health, analyzer, nil, encode.BackendCpu, 1, nil)
+	return NewHandlerWithPreEncode(health, analyzer, nil, encode.BackendCpu, 1, nil, nil)
 }
 
 // NewHandlerWithPreEncode như NewHandler nhưng có thêm route tạo trước Variant (#57). preEncoder nil thì không
@@ -29,6 +29,7 @@ func NewHandlerWithPreEncode(
 	backend encode.Backend,
 	slots int,
 	rooms *stream.Rooms,
+	fanout ...*FanoutManager,
 ) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/health", func(w http.ResponseWriter, _ *http.Request) {
@@ -63,6 +64,9 @@ func NewHandlerWithPreEncode(
 	})
 	registerPreEncode(mux, preEncoder, backend, slots)
 	registerPlayback(mux, rooms)
+	if len(fanout) > 0 && fanout[0] != nil {
+		fanout[0].registerFanout(mux)
+	}
 	return mux
 }
 

@@ -370,5 +370,9 @@ public sealed partial class RoomPlaybackService
         }
     }
 
-    private void MarkDirtyLocked(string roomId) => _dirtySink?.Invoke(roomId);
+    private void MarkDirtyLocked(string roomId)
+    {
+        NotifyMediaChanged();
+        _dirtySink?.Invoke(roomId);
+    }
 }

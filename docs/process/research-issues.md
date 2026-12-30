@@ -42,11 +42,11 @@ Tài liệu này chia hai phần như [quality](../product/quality.md): **Quyế
 | [#52](https://github.com/vantai162/Beko/issues/52) | Transcode và Variant: tạo trước hay khi cần, GPU trong Docker, HDR | Media Pipeline | dung lượng, thời gian, độ trễ khởi động encoder; tone-map trình duyệt so với server |
 | [#53](https://github.com/vantai162/Beko/issues/53) | Media Analysis: fps thật, VFR, telecine | Media Pipeline | |
 | [#54](https://github.com/vantai162/Beko/issues/54) | Đổi Variant giữa chừng mượt | Media Pipeline | phát song song hay qua Joining |
-| [#68](https://github.com/vantai162/Beko/issues/68) | Ngưỡng tỉ lệ rớt frame để Auto hạ hoặc đề xuất hạ | Chất lượng | |
+| [#68](https://github.com/vantai162/Beko/issues/68) | Ngưỡng tỉ lệ rớt frame để Auto hạ hoặc đề xuất hạ | Chất lượng | [frame-drop-threshold](../research/frame-drop-threshold.md) |
 | [#70](https://github.com/vantai162/Beko/issues/70) | Prototype Pion fan-out tới 5 tab, đo Skew | Media Server | |
-| [#71](https://github.com/vantai162/Beko/issues/71) | Các mức Opus stereo của Server Stream | Media Server | M2/M3 của [audio-quality-model](../research/audio-quality-model.md) |
+| [#71](https://github.com/vantai162/Beko/issues/71) | Các mức Opus stereo của Server Stream | Media Server | M2/M3 của [audio-quality-model](../research/audio-quality-model.md); [opus-stereo-levels](../research/opus-stereo-levels.md) |
 | [#76](https://github.com/vantai162/Beko/issues/76) | Mạng khi self-host: NAT, TURN, upload của server | Self-host | tự đo upload làm ngân sách Client Playback |
-| [#79](https://github.com/vantai162/Beko/issues/79) | Tài liệu định hướng multi-tenant SaaS | Self-host | chỉ tài liệu, không code |
+| [#79](https://github.com/vantai162/Beko/issues/79) | Tài liệu định hướng multi-tenant SaaS | Self-host | chỉ tài liệu, không code ; [multi-tenant-saas](../research/multi-tenant-saas.md) |
 | [#81](https://github.com/vantai162/Beko/issues/81) | YouTube IFrame API cho External URL | External URL | còn cho chọn chất lượng không; mục tiêu Skew (Client Playback, External URL) |
 | [#84](https://github.com/vantai162/Beko/issues/84) | Virtual Browser kiểu Neko | Virtual Browser | |
 | [#85](https://github.com/vantai162/Beko/issues/85) | Playout Priority: chuyển Synchronized ↔ Interactive | Virtual Browser | dùng chung cho Host Screen |
