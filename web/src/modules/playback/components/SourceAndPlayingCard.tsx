@@ -15,7 +15,12 @@ export function SourceAndPlayingCard({ model }: SourceAndPlayingCardProps) {
   }
   const columns: ColumnsType<ComparisonRow> = [
     { title: "Thông số", dataIndex: "label", key: "label", width: 150 },
-    { title: "Nguồn (Original)", dataIndex: "source", key: "source", render: (value: string) => <span style={tabularNums}>{value}</span> },
+    {
+      title: "Nguồn (Original)",
+      dataIndex: "source",
+      key: "source",
+      render: (value: string) => <span style={tabularNums}>{value}</span>,
+    },
     {
       title: "Đang phát",
       dataIndex: "playing",
@@ -44,11 +49,7 @@ export function SourceAndPlayingCard({ model }: SourceAndPlayingCardProps) {
   return (
     <Card size="small" title="Nguồn và đang phát">
       <Flex vertical gap="small">
-        <Alert
-          type={model.hasDifference ? "warning" : "success"}
-          showIcon
-          message={model.summary}
-        />
+        <Alert type={model.hasDifference ? "warning" : "success"} showIcon message={model.summary} />
         <Table
           size="small"
           pagination={false}

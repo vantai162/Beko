@@ -111,8 +111,104 @@ public sealed class MediaServerClient(HttpClient http)
         response.EnsureSuccessStatusCode();
     }
 
+    public async Task ClearFanoutAsync(CancellationToken cancellationToken)
+    {
+        using var response = await http.DeleteAsync(new Uri("/v1/fanout", UriKind.Relative), cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task PutFanoutAsync(string roomId, MediaFanoutState state, CancellationToken cancellationToken)
+    {
+        using var response = await http.PutAsJsonAsync(FanoutUri(roomId), state, cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task DeleteFanoutAsync(string roomId, CancellationToken cancellationToken)
+    {
+        using var response = await http.DeleteAsync(FanoutUri(roomId), cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
+    public async Task<ServerStreamOffer> OfferViewerAsync(
+        string roomId,
+        string viewerId,
+        ServerStreamLayerRequest request,
+        CancellationToken cancellationToken)
+    {
+        using var response = await http.PostAsJsonAsync(ViewerUri(roomId, viewerId, "offer"), request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await FanoutExceptionAsync(response, "offer_failed", cancellationToken);
+        }
+
+        return await response.Content.ReadFromJsonAsync<ServerStreamOffer>(cancellationToken)
+            ?? throw new MediaServerException(response.StatusCode, "offer_failed", "Media server trả offer rỗng.");
+    }
+
+    public async Task AnswerViewerAsync(
+        string roomId,
+        string viewerId,
+        ServerStreamAnswer answer,
+        CancellationToken cancellationToken)
+    {
+        using var response = await http.PostAsJsonAsync(ViewerUri(roomId, viewerId, "answer"), answer, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await FanoutExceptionAsync(response, "answer_failed", cancellationToken);
+        }
+    }
+
+    public async Task<ServerStreamLayerResponse> SetViewerLayerAsync(
+        string roomId,
+        string viewerId,
+        ServerStreamLayerRequest request,
+        CancellationToken cancellationToken)
+    {
+        using var response = await http.PutAsJsonAsync(ViewerUri(roomId, viewerId, "layer"), request, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw await FanoutExceptionAsync(response, "layer_failed", cancellationToken);
+        }
+
+        return await response.Content.ReadFromJsonAsync<ServerStreamLayerResponse>(cancellationToken)
+            ?? throw new MediaServerException(response.StatusCode, "layer_failed", "Media server trả layer rỗng.");
+    }
+
+    public async Task RemoveViewerAsync(string roomId, string viewerId, CancellationToken cancellationToken)
+    {
+        using var response = await http.DeleteAsync(ViewerUri(roomId, viewerId, ""), cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
+
+    private static async Task<MediaServerException> FanoutExceptionAsync(
+        HttpResponseMessage response,
+        string defaultCode,
+        CancellationToken cancellationToken)
+    {
+        ApiErrorResponse? error = null;
+        try
+        {
+            error = await response.Content.ReadFromJsonAsync<ApiErrorResponse>(cancellationToken);
+        }
+        catch (Exception ex) when (ex is JsonException or NotSupportedException)
+        {
+        }
+
+        return new MediaServerException(
+            response.StatusCode,
+            error?.Code ?? defaultCode,
+            error?.Message ?? "Media server từ chối lệnh fanout.");
+    }
+
     private static Uri PlaybackUri(string roomId) =>
         new($"/v1/playback/{Uri.EscapeDataString(roomId)}", UriKind.Relative);
+
+    private static Uri FanoutUri(string roomId) =>
+        new($"/v1/fanout/{Uri.EscapeDataString(roomId)}", UriKind.Relative);
+
+    private static Uri ViewerUri(string roomId, string viewerId, string action) =>
+        new($"/v1/fanout/{Uri.EscapeDataString(roomId)}/viewers/{Uri.EscapeDataString(viewerId)}" +
+            (action.Length > 0 ? $"/{action}" : ""), UriKind.Relative);
 }
 
 public sealed class MediaServerException(HttpStatusCode statusCode, string code, string message)

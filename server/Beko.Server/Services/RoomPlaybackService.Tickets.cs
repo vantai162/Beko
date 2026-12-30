@@ -197,7 +197,6 @@ public sealed partial class RoomPlaybackService
     // Revision do worker gán; media server là idempotent theo (sourcePath, layers, anchor).
     public IReadOnlyDictionary<string, MediaFanoutState> FanoutStates(
         Func<string, string?> resolveMediaPath,
-        string outputRoot,
         int audioBitrateKbps)
     {
         lock (_gate)
@@ -228,13 +227,9 @@ public sealed partial class RoomPlaybackService
                 };
                 states[roomId] = new MediaFanoutState(
                     path,
-                    Path.Combine(outputRoot, roomId),
-                    media.StartTimeMs ?? 0,
-                    media.DurationMs,
                     room.SourceSpec.Media.Audio.Count > 0 ? 0 : -1,
                     audioBitrateKbps,
-                    layers,
-                    room.Anchor);
+                    layers);
             }
 
             return states;

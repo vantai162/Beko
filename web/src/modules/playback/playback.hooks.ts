@@ -1748,10 +1748,7 @@ export function usePlaybackSync(
     }
     return hubRef.current.invoke<{ layerId: string }>(roomHub.setServerStreamLayer, request).then((r) => r.layerId);
   }, []);
-  const stopServerStream = useCallback(
-    () => hubRef.current?.invoke(roomHub.stopServerStream) ?? Promise.resolve(),
-    [],
-  );
+  const stopServerStream = useCallback(() => hubRef.current?.invoke(roomHub.stopServerStream) ?? Promise.resolve(), []);
   const reportServerStreamFloor = useCallback(
     (floorMs: number) => hubRef.current?.invoke(roomHub.reportServerStreamFloor, floorMs) ?? Promise.resolve(),
     [],

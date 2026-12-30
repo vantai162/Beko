@@ -20,7 +20,7 @@ export const FRAME_DROP_THRESHOLDS = {
   autoDegradeRatio: 0.05,
   // Đề xuất hạ một lần (khi Viewer chọn cố định, không tự hạ): ≥ 10% frame rớt — máy đuối rõ rệt, không làm phiền
   // người đã chủ động chọn mức cao khi chỉ rớt lẻ tẻ.
-  suggestDegradeRatio: 0.10,
+  suggestDegradeRatio: 0.1,
   // Sau khi hạ/đề xuất: không xét lại trong 10 s để tránh hạ dây chuyền khi mức mới còn đang nạp.
   cooldownAfterActionMs: 10_000,
   // Hysteresis để lên lại: ≤ 1% rớt liên tục 30 s mới coi máy đã khỏe, tránh lên xuống liên tục.
@@ -49,14 +49,14 @@ export function initialFrameDropTracker(atMs: number): FrameDropTrackerState {
 }
 
 // Báo hiệu vừa đổi mức/seek/resume: xoá cửa sổ, bắt đầu warmup.
-export function notePlaybackSwitch(
-  state: FrameDropTrackerState,
-  atMs: number,
-): FrameDropTrackerState {
+export function notePlaybackSwitch(state: FrameDropTrackerState, atMs: number): FrameDropTrackerState {
   return { ...state, samples: [], lastSwitchAtMs: atMs, safeSinceMs: null };
 }
 
-function dropRatioInWindow(samples: readonly FrameQualitySample[], atMs: number): {
+function dropRatioInWindow(
+  samples: readonly FrameQualitySample[],
+  atMs: number,
+): {
   ratio: number;
   frames: number;
 } | null {
@@ -97,7 +97,10 @@ export function evaluateFrameDrop(
     return { state: next, decision: "none", ratio: null };
   }
 
-  if (window.ratio >= (allowAutoDegrade ? FRAME_DROP_THRESHOLDS.autoDegradeRatio : FRAME_DROP_THRESHOLDS.suggestDegradeRatio)) {
+  if (
+    window.ratio >=
+    (allowAutoDegrade ? FRAME_DROP_THRESHOLDS.autoDegradeRatio : FRAME_DROP_THRESHOLDS.suggestDegradeRatio)
+  ) {
     return {
       state: { ...next, lastActionAtMs: sample.atMs, safeSinceMs: null },
       decision: allowAutoDegrade ? "autoDegrade" : "suggestDegrade",

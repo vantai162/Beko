@@ -15,14 +15,7 @@ type ServerStreamVideoProps = {
 const VIDEO_MAX_HEIGHT = "75vh";
 
 // Phần tử <video> nhận luồng WebRTC từ media server, không dùng <video src> hay MSE.
-export function ServerStreamVideo({
-  stream,
-  videoRef,
-  hidden,
-  volume,
-  fill,
-  onLoadedData,
-}: ServerStreamVideoProps) {
+export function ServerStreamVideo({ stream, videoRef, hidden, volume, fill, onLoadedData }: ServerStreamVideoProps) {
   useEffect(() => {
     if (videoRef.current) {
       videoRef.current.volume = volume;

@@ -41,7 +41,10 @@ describe("viewerPreferences", () => {
     const storage = memoryStorage();
     storage.setItem(VIEWER_PREFERENCES_STORAGE_KEY, "{không phải JSON");
     expect(loadViewerPreferences(storage)).toEqual(DEFAULT_VIEWER_PREFERENCES);
-    storage.setItem(VIEWER_PREFERENCES_STORAGE_KEY, JSON.stringify({ quality: { kind: "variant", height: -1 }, audioLanguages: [123, "eng"] }));
+    storage.setItem(
+      VIEWER_PREFERENCES_STORAGE_KEY,
+      JSON.stringify({ quality: { kind: "variant", height: -1 }, audioLanguages: [123, "eng"] }),
+    );
     expect(loadViewerPreferences(storage)).toEqual({ ...DEFAULT_VIEWER_PREFERENCES, audioLanguages: ["eng"] });
   });
 

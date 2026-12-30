@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import type { RoomSourceSpec } from "~/lib/contracts";
-import { buildSourceAndPlayingModel, formatBitrateMbps, type SourceAndPlayingInput } from "~/lib/playback/sourceAndPlaying";
+import {
+  buildSourceAndPlayingModel,
+  formatBitrateMbps,
+  type SourceAndPlayingInput,
+} from "~/lib/playback/sourceAndPlaying";
 
 const sourceSpec: RoomSourceSpec = {
   source: "mediaFile",
@@ -12,8 +16,24 @@ const sourceSpec: RoomSourceSpec = {
     path: "film.mkv",
     formatName: "matroska,webm",
     durationMs: 600_000,
-    fps: { trueFps: 23.976, claimedFps: 24, kind: "variable", tier: "standard", fieldOrder: "progressive", framesAnalyzed: 100, telecineFrames: 0 },
-    video: { codec: "hevc", width: 3840, height: 2160, pixFmt: "yuv420p10le", hdr: "hdr10", interlaced: false, bitrateBps: 28_000_000 },
+    fps: {
+      trueFps: 23.976,
+      claimedFps: 24,
+      kind: "variable",
+      tier: "standard",
+      fieldOrder: "progressive",
+      framesAnalyzed: 100,
+      telecineFrames: 0,
+    },
+    video: {
+      codec: "hevc",
+      width: 3840,
+      height: 2160,
+      pixFmt: "yuv420p10le",
+      hdr: "hdr10",
+      interlaced: false,
+      bitrateBps: 28_000_000,
+    },
     audio: [{ codec: "truehd", channels: 8, language: "eng" }],
     warnings: [],
   },

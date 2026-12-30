@@ -24,11 +24,7 @@ export type ServerStreamState = {
 
 // Nối WebRTC Server Stream với vòng điều khiển kín #5: coordinator giữ RoomTarget,
 // mỗi Viewer đặt jitterBufferTarget theo vòng của mình và báo mức sàn.
-export function useServerStream(
-  enabled: boolean,
-  sourceKey: string,
-  signal: ServerStreamSignal,
-): ServerStreamState {
+export function useServerStream(enabled: boolean, sourceKey: string, signal: ServerStreamSignal): ServerStreamState {
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [state, setState] = useState<"connecting" | "connected" | "failed">("connecting");
   const handleRef = useRef<ServerStreamHandle | null>(null);
@@ -100,6 +96,7 @@ export function useServerStream(
   return {
     video,
     state,
-    setLayer: (request) => handleRef.current?.setLayer(request) ?? Promise.reject(new Error("Chưa có phiên Server Stream.")),
+    setLayer: (request) =>
+      handleRef.current?.setLayer(request) ?? Promise.reject(new Error("Chưa có phiên Server Stream.")),
   };
 }

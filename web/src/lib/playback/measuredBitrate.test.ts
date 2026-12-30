@@ -3,8 +3,18 @@ import { describe, expect, it } from "vitest";
 import { measureBitrateFromResources } from "~/lib/playback/measuredBitrate";
 
 const entries = [
-  { name: "http://localhost:5080/api/playback/film-720.ts?seg=1", encodedBodySize: 300_000, transferSize: 300_100, responseEnd: 3_800 },
-  { name: "http://localhost:5080/api/playback/film-720.ts?seg=2", encodedBodySize: 300_000, transferSize: 300_100, responseEnd: 4_900 },
+  {
+    name: "http://localhost:5080/api/playback/film-720.ts?seg=1",
+    encodedBodySize: 300_000,
+    transferSize: 300_100,
+    responseEnd: 3_800,
+  },
+  {
+    name: "http://localhost:5080/api/playback/film-720.ts?seg=2",
+    encodedBodySize: 300_000,
+    transferSize: 300_100,
+    responseEnd: 4_900,
+  },
   { name: "http://localhost:5080/api/other", encodedBodySize: 999_999, transferSize: 999_999, responseEnd: 4_900 },
 ];
 

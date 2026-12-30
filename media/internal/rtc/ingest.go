@@ -16,10 +16,10 @@ import (
 
 // IngestConfig mô tả nguồn Media File và các Variant cần fan-out (mã hoá một lần cho mỗi layer).
 type IngestConfig struct {
-	FFmpeg    string
-	Path      string
-	AudioIdx  int
-	Layers    []LayerInfo
+	FFmpeg   string
+	Path     string
+	AudioIdx int
+	Layers   []LayerInfo
 	// AudioBitrateKbps chọn một trong playout.OpusStereoLevels (0 = High 256 kbit/s).
 	AudioBitrateKbps int
 }
@@ -225,7 +225,7 @@ func EncodeVariants(ctx context.Context, cfg IngestConfig, outDir string, ffmpeg
 		args := []string{"-v", "error", "-nostdin", "-y", "-i", cfg.Path,
 			"-map", "0:v:0", "-vf", filter,
 			"-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
-			"-bf", "0", "-g", strconv.Itoa(gop), "-b:v", strconv.Itoa(bitrate)+"k",
+			"-bf", "0", "-g", strconv.Itoa(gop), "-b:v", strconv.Itoa(bitrate) + "k",
 			"-f", "h264", out}
 		if err := exec.CommandContext(ctx, ffmpeg, args...).Run(); err != nil {
 			return outputs, fmt.Errorf("mã hoá layer %s: %w", layer.ID, err)
@@ -236,7 +236,7 @@ func EncodeVariants(ctx context.Context, cfg IngestConfig, outDir string, ffmpeg
 	args := []string{"-v", "error", "-nostdin", "-y", "-i", cfg.Path,
 		"-map", fmt.Sprintf("0:a:%d", cfg.AudioIdx),
 		"-ac", strconv.Itoa(playout.OpusChannelsStereo), "-ar", strconv.Itoa(playout.OpusClockRateHz),
-		"-c:a", "libopus", "-b:a", strconv.Itoa(OpusBitrate(cfg.AudioBitrateKbps))+"k",
+		"-c:a", "libopus", "-b:a", strconv.Itoa(OpusBitrate(cfg.AudioBitrateKbps)) + "k",
 		"-frame_duration", strconv.Itoa(playout.OpusFrameDurationMs),
 		"-f", "ogg", audioOut}
 	if err := exec.CommandContext(ctx, ffmpeg, args...).Run(); err != nil {

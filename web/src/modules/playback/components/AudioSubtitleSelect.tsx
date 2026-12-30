@@ -13,12 +13,7 @@ type AudioSubtitleSelectProps = {
 
 // Chọn track âm thanh / phụ đề của riêng Viewer (#61, #67): thay đổi không ảnh hưởng Skew của Room,
 // không chờ Host hay Room. Mỗi selector bị khoá đều hiện lý do, không ẩn.
-export function AudioSubtitleSelect({
-  audioTracks,
-  subtitleTracks,
-  preferences,
-  onChange,
-}: AudioSubtitleSelectProps) {
+export function AudioSubtitleSelect({ audioTracks, subtitleTracks, preferences, onChange }: AudioSubtitleSelectProps) {
   if (audioTracks.length === 0 && subtitleTracks.length === 0) {
     return null;
   }
@@ -67,7 +62,10 @@ export function AudioSubtitleSelect({
               if (language) {
                 onChange({
                   ...preferences,
-                  audioLanguages: [language.toLowerCase(), ...preferences.audioLanguages.filter((l) => l !== language.toLowerCase())],
+                  audioLanguages: [
+                    language.toLowerCase(),
+                    ...preferences.audioLanguages.filter((l) => l !== language.toLowerCase()),
+                  ],
                 });
               }
             }}

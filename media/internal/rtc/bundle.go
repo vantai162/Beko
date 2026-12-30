@@ -63,7 +63,7 @@ func (c MediaClock) RTPAt(wallMs int64) uint32 {
 // WallAt đổi RTP timestamp về wall-clock (UTC epoch ms), hỗ trợ wrap-around 32-bit theo nửa vòng gần nhất.
 func (c MediaClock) WallAt(rtpTS uint32) int64 {
 	diff := int32(rtpTS - c.BaseRTP)
-	return c.BaseWall + (int64(diff) * 1000) / int64(c.ClockRate)
+	return c.BaseWall + (int64(diff)*1000)/int64(c.ClockRate)
 }
 
 // NTPAt đổi wall-clock (UTC epoch ms) sang NTP 64-bit (RFC 5905 §6).
@@ -79,10 +79,10 @@ func NTPAt(wallMs int64) uint64 {
 
 // Layer là một mức video đã mã hoá một lần; height=0 là bản gốc (Direct Play/Remux, không hạ).
 type Layer struct {
-	ID          string
-	Height      int
-	MaxFps      int
-	BitrateKbps int
+	ID           string
+	Height       int
+	MaxFps       int
+	BitrateKbps  int
 	KeyframeStep int // số frame giữa hai keyframe; dùng để đổi layer an toàn
 }
 

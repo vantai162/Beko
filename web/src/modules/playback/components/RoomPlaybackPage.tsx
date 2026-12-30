@@ -163,7 +163,7 @@ export function RoomPlaybackPage() {
     const video = played("video");
     const preferredAudio =
       preferredAudioTrackIndex >= 0
-        ? played(`audio-${preferredAudioTrackIndex}`) ?? played("audio-0")
+        ? (played(`audio-${preferredAudioTrackIndex}`) ?? played("audio-0"))
         : played("audio-0");
     return probed && video && sync.sourceSpec.media
       ? playbackRequestFor(sync.sourceSpec.media, video, preferredAudio)
@@ -211,9 +211,7 @@ export function RoomPlaybackPage() {
           ? {
               method: granted.method,
               step:
-                granted.videoHeight === null
-                  ? null
-                  : { height: granted.videoHeight, maxFps: granted.videoMaxFps ?? 0 },
+                granted.videoHeight === null ? null : { height: granted.videoHeight, maxFps: granted.videoMaxFps ?? 0 },
               options: granted.options,
               chosen: playback.choice.kind === "variant" && granted.status === "ready",
               degradedFrom: playback.degraded?.fromLabel ?? null,
@@ -301,7 +299,9 @@ export function RoomPlaybackPage() {
     return [originalVariant, ...extras];
   }, [baseFps, baseHeight, baseWidth, eligibleAwayOptions, originalVariant]);
   const userChoice: PlaybackChoice =
-    userChoiceState.sourceSeq === sync.sourceSeq ? userChoiceState.choice : (viewerPreferences.quality ?? AUTO_PLAYBACK_CHOICE);
+    userChoiceState.sourceSeq === sync.sourceSeq
+      ? userChoiceState.choice
+      : (viewerPreferences.quality ?? AUTO_PLAYBACK_CHOICE);
   const handleUserChoose = (next: PlaybackChoice) => {
     awaySavedChoiceRef.current = null;
     setUserChoiceState({ sourceSeq: sync.sourceSeq, choice: next });
@@ -1068,7 +1068,9 @@ export function RoomPlaybackPage() {
         <ViewerCapabilityCard model={trackCapabilities} />
         <ViewerPreferencesCard
           preferences={viewerPreferences}
-          audioLanguages={[...new Set((sync.sourceSpec.media?.audio ?? []).map((a) => a.language.toLowerCase()))].sort()}
+          audioLanguages={[
+            ...new Set((sync.sourceSpec.media?.audio ?? []).map((a) => a.language.toLowerCase())),
+          ].sort()}
           onChange={updateViewerPreferences}
         />
         <SourceAndPlayingCard model={sourceAndPlaying} />

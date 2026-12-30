@@ -24,20 +24,6 @@ public sealed partial class MediaFanoutWorker(
     // Mức Opus stereo mặc định High 256 kbit/s (#71); Degrade then Skip đổi layer sẽ gửi mức thấp hơn.
     private int AudioBitrateKbps => int.TryParse(configuration["BEKO_OPUS_BITRATE_KBPS"], out var kbps) ? kbps : 0;
 
-    private string OutputRoot
-    {
-        get
-        {
-            var root = configuration["BEKO_FANOUT_ROOT"];
-            if (root is { Length: > 0 })
-            {
-                return Path.GetFullPath(root);
-            }
-
-            return Path.Combine(Path.GetFullPath(configuration["BEKO_MEDIA_ROOT"] ?? "/media"), ".fanout");
-        }
-    }
-
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         while (!stoppingToken.IsCancellationRequested)
@@ -49,7 +35,7 @@ public sealed partial class MediaFanoutWorker(
 
     public async Task SyncAsync(bool checkHealth, CancellationToken ct)
     {
-        var wanted = rooms.FanoutStates(analysis.ResolveInsideRoot, OutputRoot, AudioBitrateKbps);
+        var wanted = rooms.FanoutStates(analysis.ResolveInsideRoot, AudioBitrateKbps);
         if (wanted.Count == 0 && _sent.Count == 0 && _leftoversCleared)
         {
             return;
@@ -99,10 +85,8 @@ public sealed partial class MediaFanoutWorker(
 
     private static bool SameState(MediaFanoutState a, MediaFanoutState b) =>
         a.SourcePath == b.SourcePath &&
-        a.OutputDir == b.OutputDir &&
-        a.StartTimeMs == b.StartTimeMs &&
-        a.DurationMs == b.DurationMs &&
-        a.Anchor == b.Anchor &&
+        a.AudioIndex == b.AudioIndex &&
+        a.AudioBitrateKbps == b.AudioBitrateKbps &&
         a.Layers.SequenceEqual(b.Layers);
 
     private void SetReachable(bool reachable, Exception? ex)

@@ -35,8 +35,7 @@ function feed(
   return { state: current, decision: "none" as const, ratio: null, atMs: startMs + samples.length * 500 };
 }
 
-const steady = (count: number, droppedPerSample = 0) =>
-  Array.from({ length: count }, () => ({ droppedPerSample }));
+const steady = (count: number, droppedPerSample = 0) => Array.from({ length: count }, () => ({ droppedPerSample }));
 
 describe("frame drop threshold (#68)", () => {
   it("auto-degrades at >= 5% dropped frames over the 5 s window", () => {

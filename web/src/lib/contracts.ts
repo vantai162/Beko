@@ -70,6 +70,13 @@ export const roomHub = {
   liveStateChanged: "LiveStateChanged",
   reportMediaEnded: "ReportMediaEnded",
   mediaEndedChanged: "MediaEndedChanged",
+  startServerStream: "StartServerStream",
+  sendSdpAnswer: "SendSdpAnswer",
+  setServerStreamLayer: "SetServerStreamLayer",
+  stopServerStream: "StopServerStream",
+  getServerStreamTarget: "GetServerStreamTarget",
+  reportServerStreamFloor: "ReportServerStreamFloor",
+  serverStreamTargetChanged: "ServerStreamTargetChanged",
 } as const;
 
 export type MediaHealth = { bootId: string; version: string };
@@ -110,6 +117,11 @@ export type PlaybackCommand = {
 export type SourceKind = "mediaFile" | "externalUrl" | "virtualBrowser" | "hostScreen";
 
 export type DeliveryMode = "clientPlayback" | "serverStream";
+
+export type ServerStreamOffer = { sdp: string };
+export type ServerStreamAnswer = { sdp: string };
+export type ServerStreamLayerRequest = { height?: number; maxFps?: number; opusBitrateKbps?: number };
+export type ServerStreamLayerResponse = { layerId: string };
 
 export type PlayoutPriority = "synchronized" | "interactive";
 

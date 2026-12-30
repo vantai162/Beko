@@ -21,7 +21,9 @@ describe("stepPlayoutLoop", () => {
   it("không đổi trong vùng chết và chặn chiều giảm khi đệm cạn (windup)", () => {
     const loop = createPlayoutLoop();
     stepPlayoutLoop(loop, 300, { e2eMs: 300, actualMs: 200, minimumMs: 100 });
-    expect(stepPlayoutLoop(loop, 300, { e2eMs: 300 + PLAYOUT_DEAD_ZONE_MS - 1, actualMs: 200, minimumMs: 100 })).toBe(200);
+    expect(stepPlayoutLoop(loop, 300, { e2eMs: 300 + PLAYOUT_DEAD_ZONE_MS - 1, actualMs: 200, minimumMs: 100 })).toBe(
+      200,
+    );
     expect(stepPlayoutLoop(loop, 100, { e2eMs: 60, actualMs: 295, minimumMs: 100 })).toBe(220);
   });
 
@@ -29,7 +31,9 @@ describe("stepPlayoutLoop", () => {
     const loop = createPlayoutLoop();
     loop.started = true;
     loop.requestedMs = 3990;
-    expect(stepPlayoutLoop(loop, 5000, { e2eMs: 1000, actualMs: 3990, minimumMs: 3990 })).toBe(JITTER_BUFFER_TARGET_MAX_MS);
+    expect(stepPlayoutLoop(loop, 5000, { e2eMs: 1000, actualMs: 3990, minimumMs: 3990 })).toBe(
+      JITTER_BUFFER_TARGET_MAX_MS,
+    );
   });
 });
 

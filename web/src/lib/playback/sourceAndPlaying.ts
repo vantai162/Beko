@@ -107,25 +107,18 @@ export function buildSourceAndPlayingModel(input: SourceAndPlayingInput): Source
   const dims = input.videoDims;
   const capabilityReason = input.reasons.find((r) => r.length > 0) ?? null;
   const degraded = playing?.reason === "degrade" || playing?.degradedFrom !== null;
-  const primaryReason = playing?.reason ?? capabilityReason ?? (degraded ? "Bị tạm hạ chất lượng để giữ nhịp phòng." : null);
-  const videoTranscoded = degraded || option !== null || playing?.method === "transcodeVideo" || capabilityReason !== null;
+  const primaryReason =
+    playing?.reason ?? capabilityReason ?? (degraded ? "Bị tạm hạ chất lượng để giữ nhịp phòng." : null);
+  const videoTranscoded =
+    degraded || option !== null || playing?.method === "transcodeVideo" || capabilityReason !== null;
 
   const playingHeight = dims?.height ?? step?.height ?? src.height;
   const playingFps = step?.maxFps && step.maxFps > 0 ? step.maxFps : src.fps;
   const playingHdr =
-    playing?.method === "audioOnly"
-      ? null
-      : videoTranscoded && src.hdr !== null && src.hdr !== "SDR"
-        ? "SDR"
-        : src.hdr;
+    playing?.method === "audioOnly" ? null : videoTranscoded && src.hdr !== null && src.hdr !== "SDR" ? "SDR" : src.hdr;
   const playingVideoCodec = videoTranscoded ? "H.264" : src.videoCodec;
   const playingAudioCodec = src.audioCodec;
-  const playingMethod =
-    playing?.method === "audioOnly"
-      ? "Chỉ âm thanh"
-      : videoTranscoded
-        ? "Transcode"
-        : src.method;
+  const playingMethod = playing?.method === "audioOnly" ? "Chỉ âm thanh" : videoTranscoded ? "Transcode" : src.method;
   const measured = formatBitrateMbps(playing?.measuredBitrate?.bps);
 
   const sourceBitrateMbps = parseMbps(src.bitrate);
@@ -155,9 +148,10 @@ export function buildSourceAndPlayingModel(input: SourceAndPlayingInput): Source
       source: src.hdr ?? "SDR",
       playing: playingHdr ?? "—",
       changed: (src.hdr ?? "SDR") !== (playingHdr ?? "—"),
-      reason: (src.hdr ?? "SDR") !== (playingHdr ?? "—")
-        ? primaryReason ?? "Trình duyệt hoặc server đổi sang SDR để phát được."
-        : null,
+      reason:
+        (src.hdr ?? "SDR") !== (playingHdr ?? "—")
+          ? (primaryReason ?? "Trình duyệt hoặc server đổi sang SDR để phát được.")
+          : null,
     },
     {
       label: "Codec hình",
@@ -168,7 +162,9 @@ export function buildSourceAndPlayingModel(input: SourceAndPlayingInput): Source
     },
     {
       label: "Codec âm thanh",
-      source: src.audioCodec ? `${src.audioCodec.toUpperCase()}${src.audioChannels ? ` ${src.audioChannels}ch` : ""}` : "—",
+      source: src.audioCodec
+        ? `${src.audioCodec.toUpperCase()}${src.audioChannels ? ` ${src.audioChannels}ch` : ""}`
+        : "—",
       playing: playingAudioCodec
         ? `${playingAudioCodec.toUpperCase()}${src.audioChannels ? ` ${src.audioChannels}ch` : ""}`
         : "—",

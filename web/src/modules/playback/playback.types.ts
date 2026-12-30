@@ -21,6 +21,9 @@ import type {
   RoomSourceSpec,
   RoomViewer,
   RoomWait,
+  ServerStreamAnswer,
+  ServerStreamLayerRequest,
+  ServerStreamOffer,
   SetQualityCeilingRequest,
   SetSourceRequest,
   SourceChange,
@@ -191,6 +194,13 @@ export type PlaybackSync = {
   reportServerDegrade: (detail?: string) => Promise<void>;
   reportViewerCapabilities: (report: ViewerCapabilityReportRequest) => Promise<void>;
   openPlayback: (request: OpenPlaybackRequest) => Promise<PlaybackGrant>;
+  startServerStream: (request?: ServerStreamLayerRequest) => Promise<ServerStreamOffer>;
+  sendSdpAnswer: (answer: ServerStreamAnswer) => Promise<void>;
+  setServerStreamLayer: (request: ServerStreamLayerRequest) => Promise<string>;
+  stopServerStream: () => Promise<void>;
+  reportServerStreamFloor: (floorMs: number) => Promise<void>;
+  getServerStreamTarget: () => Promise<number>;
+  onServerStreamTarget: (listener: (targetMs: number) => void) => () => void;
   reportVariant: (
     variantId: string,
     reason: VariantChangeReason,

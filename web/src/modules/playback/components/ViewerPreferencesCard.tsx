@@ -12,11 +12,7 @@ type ViewerPreferencesCardProps = {
 
 // Viewer Settings nhớ theo trình duyệt (#66, quality.md mục 28): ngôn ngữ ưu tiên của riêng Viewer,
 // không lưu server và Host không ghi đè được.
-export function ViewerPreferencesCard({
-  preferences,
-  audioLanguages,
-  onChange,
-}: ViewerPreferencesCardProps) {
+export function ViewerPreferencesCard({ preferences, audioLanguages, onChange }: ViewerPreferencesCardProps) {
   const options = audioLanguages.map((language) => ({ value: language, label: language.toUpperCase() }));
   const preferred = preferences.audioLanguages[0] ?? null;
 
@@ -43,7 +39,11 @@ export function ViewerPreferencesCard({
         </Flex>
         <Typography.Text type="secondary" style={tabularNums}>
           {`Đang nhớ: ${formatLanguagePriority(preferences.audioLanguages)} · chất lượng: ${
-            preferences.quality ? (preferences.quality.kind === "auto" ? "Tự động" : preferences.quality.kind) : "Tự động"
+            preferences.quality
+              ? preferences.quality.kind === "auto"
+                ? "Tự động"
+                : preferences.quality.kind
+              : "Tự động"
           }`}
         </Typography.Text>
       </Flex>
