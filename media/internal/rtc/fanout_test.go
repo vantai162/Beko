@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -150,8 +151,14 @@ func TestParseOggOpusPagesReadsGranuleAndPayload(t *testing.T) {
 
 func TestEncodeVariantsCallsFfmpegOncePerLayerPlusAudio(t *testing.T) {
 	dir := t.TempDir()
-	ffmpeg := filepath.Join(dir, "ffmpeg-fake.cmd")
-	script := "@echo off\r\necho %*>>\"%LOGFILE%\"\r\n"
+	ffmpeg := filepath.Join(dir, "ffmpeg-fake")
+	var script string
+	if runtime.GOOS == "windows" {
+		ffmpeg += ".cmd"
+		script = "@echo off\r\necho %*>>\"%LOGFILE%\"\r\n"
+	} else {
+		script = "#!/usr/bin/env bash\nprintf '%s\\n' \"$*\" >> \"$LOGFILE\"\n"
+	}
 	if err := os.WriteFile(ffmpeg, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
