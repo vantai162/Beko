@@ -199,12 +199,18 @@ async function runSeek() {
   await click(host, "Play");
   await sleep(8000);
   for (const seconds of [40, 15, 70, 5, 55, 30]) {
-    await host.evaluate(`(() => {
-      const input = document.querySelector('input[aria-label="Vị trí seek (giây)"]');
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, '${seconds}');
-      input.dispatchEvent(new Event('input', { bubbles: true }));
+    await host.evaluate(`(async () => {
+      const bar = document.querySelector('[data-testid="seek-bar"] .ant-slider');
+      const max = Number(bar?.querySelector('[role="slider"]')?.getAttribute('aria-valuemax') ?? 0);
+      if (!bar || max <= 0 || bar.classList.contains('ant-slider-disabled')) return false;
+      const { left, top, width, height } = bar.getBoundingClientRect();
+      const at = { bubbles: true, button: 0, clientX: left + (width * ${seconds}) / max, clientY: top + height / 2 };
+      bar.dispatchEvent(new MouseEvent('mousedown', at));
+      // Thả tay gửi giá trị của lần render trước, nên chờ React render xong.
+      await new Promise((r) => setTimeout(r, 50));
+      document.dispatchEvent(new MouseEvent('mouseup', at));
+      return true;
     })()`);
-    await click(host, "Seek");
     console.log(`seek tới ${seconds} s`);
     await sleep(8000);
   }

@@ -14,6 +14,7 @@ import {
   YOUTUBE_PLAYER_STATE,
   createYouTubeDriftLoop,
   createYouTubePlayoutTarget,
+  type YouTubeTargetHandle,
 } from "~/lib/external/youtubePlayout";
 import { createDirectPlayer, type MediaPlayer, type PlayerEvents } from "~/lib/playback/mediaPlayer";
 import {
@@ -55,10 +56,12 @@ type ExternalUrlPlayerProps = {
   onRoomTarget: PlayerEvents["start"];
   onVideoMetadata: (metadata: VideoMetadata) => void;
   onVideoLoaded: () => void;
+  onYouTubeDuration: (durationMs: number) => void;
 };
 
 // Phát External URL (YouTube IFrame API hoặc link video HTML5 trực tiếp). Giữ đúng ToS YouTube: khung >= 480x270,
-// Referrer-Policy strict-origin-when-cross-origin và không đặt lớp chặn click lên trên iframe (#81, #82).
+// Referrer-Policy strict-origin-when-cross-origin và không đặt lớp chặn click lên trên iframe (#81, #82). Thanh điều khiển
+// của YouTube được ẩn bằng playerVars: tua trên đó chỉ đổi máy của một người, còn tua của Beko đưa cả phòng đi theo.
 export function ExternalUrlPlayer({
   target,
   sourceSeq,
@@ -87,9 +90,11 @@ export function ExternalUrlPlayer({
   onRoomTarget,
   onVideoMetadata,
   onVideoLoaded,
+  onYouTubeDuration,
 }: ExternalUrlPlayerProps) {
   const parsed = useMemo(() => parseExternalUrlTarget(target), [target]);
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const youtubeRef = useRef<YouTubeTargetHandle | null>(null);
   const youtubeVideoId = parsed.kind === "youtube" ? parsed.videoId : null;
   const instanceKey = youtubeVideoId ? `${youtubeVideoId}:${sourceSeq}:${retryAttempt}` : null;
   const [readyKey, setReadyKey] = useState<string | null>(null);
@@ -109,6 +114,7 @@ export function ExternalUrlPlayer({
     onFailure,
     onExternalFailedFlag,
     onEnded,
+    onYouTubeDuration,
   });
 
   useEffect(() => {
@@ -124,6 +130,7 @@ export function ExternalUrlPlayer({
       onFailure,
       onExternalFailedFlag,
       onEnded,
+      onYouTubeDuration,
     };
   });
 
@@ -135,7 +142,7 @@ export function ExternalUrlPlayer({
 
     let disposed = false;
     let ytPlayer: { destroy: () => void; getIframe: () => HTMLIFrameElement } | null = null;
-    let targetHandle: ReturnType<typeof createYouTubePlayoutTarget> | null = null;
+    let targetHandle: YouTubeTargetHandle | null = null;
 
     void loadYouTubeIframeApi()
       .then((YT) => {
@@ -147,6 +154,12 @@ export function ExternalUrlPlayer({
 
         let lastState = YOUTUBE_PLAYER_STATE.UNSTARTED as number;
         const driftLoop = createYouTubeDriftLoop();
+        // YouTube trả 0 tới khi nạp xong metadata của video.
+        const reportDuration = (seconds: number) => {
+          if (seconds > 0) {
+            livePropsRef.current.onYouTubeDuration(seconds * 1000);
+          }
+        };
 
         ytPlayer = new YT.Player(hostEl, {
           width: YOUTUBE_RECOMMENDED_WIDTH_PX,
@@ -154,7 +167,9 @@ export function ExternalUrlPlayer({
           videoId: youtubeVideoId,
           playerVars: {
             autoplay: 0,
-            controls: 1,
+            controls: 0,
+            disablekb: 1,
+            fs: 0,
             rel: 0,
             playsinline: 1,
             origin: window.location.origin,
@@ -186,6 +201,8 @@ export function ExternalUrlPlayer({
                 },
               });
 
+              youtubeRef.current = targetHandle;
+              reportDuration(api.getDuration());
               externalPlayoutRef.current = {
                 ready: () => !disposed,
                 hasActiveMedia: () => !disposed,
@@ -228,10 +245,11 @@ export function ExternalUrlPlayer({
               livePropsRef.current.onExternalFailedFlag(false);
               livePropsRef.current.onReady();
             },
-            onStateChange: ({ data }) => {
+            onStateChange: ({ target: api, data }) => {
               if (disposed) {
                 return;
               }
+              reportDuration(api.getDuration());
               lastState = data;
               targetHandle?.notifyStateChange(data);
               if (data === YOUTUBE_PLAYER_STATE.ENDED) {
@@ -279,6 +297,7 @@ export function ExternalUrlPlayer({
     return () => {
       disposed = true;
       externalPlayoutRef.current = null;
+      youtubeRef.current = null;
       targetHandle?.dispose();
       try {
         ytPlayer?.destroy();
@@ -288,6 +307,10 @@ export function ExternalUrlPlayer({
       hostNode?.replaceChildren();
     };
   }, [youtubeVideoId, instanceKey, externalPlayoutRef]);
+
+  useEffect(() => {
+    youtubeRef.current?.setVolume(volume);
+  }, [readyKey, volume]);
 
   const directMedia = useMemo(() => {
     if (parsed.kind !== "directVideo") {
@@ -381,7 +404,7 @@ export function ExternalUrlPlayer({
       )}
 
       {parsed.kind === "youtube" && (
-        <Flex vertical gap="small">
+        <Flex vertical gap="small" style={fillStyle}>
           {ytPausedHostOnly && !isHost && playbackControl === "hostOnly" && roomPlaying && (
             <Alert
               type="info"
@@ -401,10 +424,10 @@ export function ExternalUrlPlayer({
             data-testid="youtube-player-frame"
             style={{
               width: "100%",
-              maxWidth: 854,
+              maxWidth: fill ? undefined : 854,
               minWidth: YOUTUBE_MIN_VIEWPORT_WIDTH_PX,
               minHeight: YOUTUBE_RECOMMENDED_HEIGHT_PX,
-              aspectRatio: "16 / 9",
+              ...(fill ? { flex: "1 1 0" } : { aspectRatio: "16 / 9" }),
               display: failure ? "none" : "block",
             }}
           />

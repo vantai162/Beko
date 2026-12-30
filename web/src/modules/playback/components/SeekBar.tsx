@@ -5,15 +5,15 @@ import { useSeekBar } from "~/modules/playback/playback.hooks";
 import { tabularNums } from "~/shared/theme/tokens";
 
 type SeekBarProps = {
-  durationMs: number;
+  durationMs: number | null;
   roomPositionMs: () => number;
   disabled: boolean;
   onSeek: (positionMs: number) => void;
 };
 
 export function SeekBar({ durationMs, roomPositionMs, disabled, onSeek }: SeekBarProps) {
-  const { shownMs, preview, commit } = useSeekBar(roomPositionMs, durationMs, onSeek);
-  const durationSec = Math.floor(durationMs / 1000);
+  const { shownMs, preview, commit } = useSeekBar(roomPositionMs, durationMs ?? Infinity, onSeek);
+  const durationSec = durationMs === null ? 0 : Math.floor(durationMs / 1000);
 
   return (
     <Flex align="center" gap="middle" data-testid="seek-bar">
@@ -22,7 +22,7 @@ export function SeekBar({ durationMs, roomPositionMs, disabled, onSeek }: SeekBa
         min={0}
         max={durationSec}
         value={Math.floor(shownMs / 1000)}
-        disabled={disabled}
+        disabled={disabled || durationMs === null}
         tooltip={{ formatter: (seconds) => formatMediaPosition((seconds ?? 0) * 1000) }}
         ariaLabelForHandle="Vị trí của phòng"
         ariaValueTextFormatterForHandle={(seconds) => formatMediaPosition(seconds * 1000)}
@@ -30,7 +30,7 @@ export function SeekBar({ durationMs, roomPositionMs, disabled, onSeek }: SeekBa
         onChangeComplete={(seconds) => commit(seconds * 1000)}
       />
       <Typography.Text style={tabularNums} data-testid="seek-bar-time">
-        {`${formatMediaPosition(shownMs)} / ${formatMediaPosition(durationMs)}`}
+        {`${formatMediaPosition(shownMs)} / ${durationMs === null ? "--:--" : formatMediaPosition(durationMs)}`}
       </Typography.Text>
     </Flex>
   );

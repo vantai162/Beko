@@ -34,7 +34,11 @@ media server chưa dùng WebRTC, và image của nó chưa có encoder GPU.
 
 Sửa code: dùng `compose.dev.yaml` hoặc `make dev` (xem [`AGENTS.md`](AGENTS.md#lệnh)).
 
-Mời bạn bè: chép phim vào `./media-files` (đổi thư mục bằng `BEKO_MEDIA_DIR`), rồi mở Beko bằng địa chỉ mà bạn bè cũng vào
+Thêm phim: mở Library rồi kéo thả file vào, hoặc chép thẳng vào `./media-files` (đổi thư mục bằng `BEKO_MEDIA_DIR`). Trên
+Linux, coordinator chạy bằng uid 1654, nên muốn tải lên từ Library thì cho uid đó ghi vào thư mục phim, ví dụ
+`sudo setfacl -m u:1654:rwx media-files`. Không muốn Beko ghi vào thư mục phim: thêm `:ro` vào volume đó trong `compose.yaml`.
+
+Mời bạn bè: mở Beko bằng địa chỉ mà bạn bè cũng vào
 được, hoặc đặt địa chỉ đó vào `BEKO_PUBLIC_URL` để link mời luôn dùng nó. Link mời có `localhost` chỉ chạy trên máy của Host.
 Các biến khác ở [`.env.example`](.env.example). Hướng dẫn đầy đủ Linux/Windows, HTTPS, mạng NAT/TURN và xử lý sự cố:
 [`docs/self-host.md`](docs/self-host.md).

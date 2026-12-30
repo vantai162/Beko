@@ -134,6 +134,109 @@ public sealed class LibraryControllerTests(BekoAppFactory factory) : IClassFixtu
         Assert.Equal(3, folder.Files[0].SizeBytes);
     }
 
+    private static async Task<HttpResponseMessage> UploadAsync(
+        HttpClient http,
+        string? token,
+        string name,
+        HttpContent content,
+        CancellationToken ct)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Put, $"/api/library/media-files/{Uri.EscapeDataString(name)}")
+        {
+            Content = content,
+        };
+        if (token is not null)
+        {
+            request.Headers.Add("X-Beko-Admin-Token", token);
+        }
+
+        return await http.SendAsync(request, ct);
+    }
+
+    [Fact]
+    public async Task UploadedFileAppearsInTheLibraryWithItsContent()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (app, http, _, dir) = CreateApp();
+        await using var _ = app;
+        var token = await AdminTokenAsync(http, ct);
+
+        using var response = await UploadAsync(http, token, "Phim tập 1 #2.mkv", new ByteArrayContent([1, 2, 3]), ct);
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var saved = (await response.Content.ReadFromJsonAsync<LibraryFolderFile>(ct))!;
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/library/media-files");
+        request.Headers.Add("X-Beko-Admin-Token", token);
+        using var listed = await http.SendAsync(request, ct);
+        var folder = (await listed.Content.ReadFromJsonAsync<LibraryFolder>(ct))!;
+        Assert.Null(folder.Upload!.LockedReason);
+        Assert.Equal([saved], folder.Files);
+        Assert.Equal([1, 2, 3], await File.ReadAllBytesAsync(Path.Combine(dir, "Phim tập 1 #2.mkv"), ct));
+    }
+
+    [Fact]
+    public async Task UploadRequiresAdminToken()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (app, http, _, dir) = CreateApp();
+        await using var _ = app;
+
+        using var response = await UploadAsync(http, null, "a.mp4", new ByteArrayContent([1]), ct);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+        Assert.Empty(Directory.GetFiles(dir));
+    }
+
+    [Fact]
+    public async Task UploadNeverOverwritesAnExistingFile()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (app, http, _, dir) = CreateApp();
+        await using var _ = app;
+        var existing = Path.Combine(dir, "a.mp4");
+        await File.WriteAllTextAsync(existing, "cũ", ct);
+
+        using var response = await UploadAsync(
+            http, await AdminTokenAsync(http, ct), "a.mp4", new ByteArrayContent([1]), ct);
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("cũ", await File.ReadAllTextAsync(existing, ct));
+    }
+
+    private sealed class BrokenUpload : HttpContent
+    {
+        protected override async Task SerializeToStreamAsync(Stream stream, System.Net.TransportContext? context)
+        {
+            await stream.WriteAsync(new byte[4096]);
+            await stream.FlushAsync();
+            throw new IOException("mất mạng");
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 1_000_000;
+            return true;
+        }
+    }
+
+    [Fact]
+    public async Task InterruptedUploadLeavesNothingInTheMediaFolder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (app, http, _, dir) = CreateApp();
+        await using var _ = app;
+        var token = await AdminTokenAsync(http, ct);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => UploadAsync(http, token, "a.mp4", new BrokenUpload(), ct));
+
+        for (var i = 0; i < 100 && Directory.GetFiles(dir).Length > 0; i++)
+        {
+            await Task.Delay(50, ct);
+        }
+
+        Assert.Empty(Directory.GetFiles(dir));
+    }
+
     [Fact]
     public async Task AnalysisRejectsPathOutsideMediaRoot()
     {
