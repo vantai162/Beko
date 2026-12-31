@@ -1,0 +1,11 @@
+\begin{tikzpicture}[zone/.style={box,minimum width=3cm,minimum height=1.3cm}]
+\node[zone,fill=cC!12] (s) at (0,0) {\textbf{In sync}\\lệch $\le$ 30 ms};
+\node[zone,fill=yellow!20] (c) at (5.6,0) {\textbf{Correcting}\\đang kéo về};
+\node[zone,fill=red!10] (l) at (11.2,0) {\textbf{Lagging}\\không theo kịp};
+\draw[->] ([yshift=3mm]s.east) -- node[above,align=center] {$>$ 45 ms\\giữ 0,5 s} ([yshift=3mm]c.west);
+\draw[->] ([yshift=-3mm]c.west) -- node[below,align=center] {$\le$ 30 ms\\giữ 1 s} ([yshift=-3mm]s.east);
+\draw[->] ([yshift=3mm]c.east) -- node[above,align=center] {sửa quá\\5 s} ([yshift=3mm]l.west);
+\draw[->] ([yshift=-3mm]l.west) -- node[below,align=center] {hết đứng hình\\giữ 0,5 s} ([yshift=-3mm]c.east);
+\draw[->] (s.north) .. controls +(0,1.9) and +(0,1.9) .. node[above] {video đứng yên $\ge$ 300 ms khi Room đang phát} (l.north);
+\draw[->] (l.south) .. controls +(0,-1.9) and +(0,-1.9) .. node[below] {lệch $\le$ 30 ms giữ 1 s (Lagging do sửa quá lâu)} (s.south);
+\end{tikzpicture}

@@ -1,0 +1,30 @@
+\begin{tikzpicture}[
+  uc/.style={draw,ellipse,minimum width=7.2cm,minimum height=8.5mm,inner sep=1pt,align=center},
+  actor/.pic={
+    \draw (0,0.62) circle (0.18);
+    \draw (0,0.44) -- (0,0) (-0.32,0.28) -- (0.32,0.28) (0,0) -- (-0.26,-0.42) (0,0) -- (0.26,-0.42);
+  }]
+\foreach \n/\t [count=\i from 0] in {
+  lib/{Quản lý Library, tạo trước Variant},
+  create/{Tạo Room, chọn Source},
+  settings/{Đổi Room Settings, Sync Policy},
+  transfer/{Chuyển Host, mời ra, đổi link mời},
+  join/{Vào Room bằng link mời},
+  control/{Play / Pause / Seek},
+  quality/{Chọn chất lượng cho riêng mình},
+  break/{Gửi và trả lời Break Request},
+  leave/{Tự rút khỏi đợt chờ}}
+  \node[uc] (\n) at (0,-1.05*\i) {\t};
+\node[font=\figfont\bfseries] (title) at (0,0.95) {Hệ thống Beko};
+\node[draw,fit=(title)(lib)(leave),inner sep=7pt] {};
+\pic at (-5.7,-0.6) {actor};
+\node[font=\figfont\bfseries] at (-5.7,-1.3) {Admin};
+\pic at (-5.7,-3.9) {actor};
+\node[font=\figfont\bfseries] at (-5.7,-4.6) {Host};
+\node[note] at (-5.7,-5.2) {Host cũng là\\một Viewer};
+\pic at (5.7,-5.9) {actor};
+\node[font=\figfont\bfseries] at (5.7,-6.6) {Viewer};
+\foreach \u in {lib,create} \draw (-5.3,-0.45) -- (\u.west);
+\foreach \u in {settings,transfer,control} \draw (-5.3,-3.75) -- (\u.west);
+\foreach \u in {join,control,quality,break,leave} \draw (5.3,-5.75) -- (\u.east);
+\end{tikzpicture}

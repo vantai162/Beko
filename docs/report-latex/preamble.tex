@@ -1,0 +1,98 @@
+% Cỡ chữ 13pt: lớp report không có sẵn cỡ này.
+\usepackage[fontsize=13pt]{scrextend}
+\usepackage[a4paper,left=3cm,right=2cm,top=2.5cm,bottom=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{fontspec}
+\usepackage{unicode-math}
+\setmathfont{texgyretermes-math.otf}
+% Gọi font theo tên file để chạy giống nhau trên Overleaf, TeX Live, MiKTeX và Tectonic.
+\setmainfont{texgyretermes}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\setsansfont{texgyreheros}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic]
+\setmonofont{texgyrecursor}[Extension=.otf,UprightFont=*-regular,BoldFont=*-bold,ItalicFont=*-italic,BoldItalicFont=*-bolditalic,Scale=0.88,Ligatures=NoCommon]
+
+\usepackage{setspace}
+\onehalfspacing
+\usepackage{indentfirst}
+\setlength{\parindent}{1cm}
+\setlength{\parskip}{4pt}
+% Tiếng Việt viết rời từng âm tiết: tắt ngắt từ theo quy tắc tiếng Anh.
+\hyphenpenalty=10000
+\exhyphenpenalty=10000
+\emergencystretch=4em
+
+\usepackage{graphicx}
+\graphicspath{{images/}}
+\usepackage{booktabs,tabularx,longtable,array,multirow}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt,parsep=0pt}
+\usepackage[font=small,labelfont=bf,labelsep=colon,skip=6pt]{caption}
+\usepackage[section]{placeins}
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.75}
+\usepackage{titlesec}
+\titleformat{\chapter}[display]{\centering\bfseries\Large}{\MakeUppercase{\chaptertitlename}\ \thechapter}{6pt}{\MakeUppercase}
+\titlespacing*{\chapter}{0pt}{-10pt}{20pt}
+\titleformat{\section}{\bfseries\large}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\bfseries\normalsize}{\thesubsection.}{0.5em}{}
+
+\usepackage{fancyhdr}
+\pagestyle{plain}
+
+\usepackage{xcolor}
+\definecolor{cA}{HTML}{0072B2}
+\definecolor{cB}{HTML}{D55E00}
+\definecolor{cC}{HTML}{009E73}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,shapes.multipart,fit,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+% Sơ đồ dùng giãn dòng đơn, không theo giãn dòng 1,5 của thân bài.
+\newcommand{\figfont}{\linespread{1}\sffamily\fontsize{9.5}{11.5}\selectfont}
+\newcommand{\fignote}{\linespread{1}\sffamily\fontsize{8.5}{10.5}\selectfont}
+\tikzset{
+  every picture/.style={font=\figfont},
+  >={Stealth[length=2.2mm]},
+  box/.style={draw,rounded corners=2pt,align=center,minimum height=9mm,inner sep=5pt},
+  note/.style={align=center,text=black!65,font=\fignote},
+  store/.style={box,fill=black!6},
+}
+\pgfplotsset{
+  hbar/.style={
+    xbar,xmin=0,width=0.72\textwidth,
+    axis x line*=bottom,axis y line*=left,
+    xmajorgrids,grid style={black!12},
+    ytick=data,y dir=reverse,
+    tick label style={font=\figfont},
+    label style={font=\figfont},
+    reverse legend,legend style={font=\figfont,draw=none,at={(0.5,1.03)},anchor=south,legend columns=-1,/tikz/every even column/.append style={column sep=8pt}},
+    legend image code/.code={\draw[##1,draw=none] (0cm,-0.1cm) rectangle (0.3cm,0.1cm);},
+    /pgf/number format/.cd,assume math mode=true,use comma,1000 sep={.},/pgfplots/.cd,
+    nodes near coords,nodes near coords style={font=\fignote,text=black,fill=white,inner sep=1pt,xshift=2pt},
+  },
+}
+
+\usepackage[hidelinks,unicode]{hyperref}
+\hypersetup{
+  pdftitle={Nghiên cứu và xây dựng hệ thống xem phim chung tự triển khai với khả năng phát đồng bộ giữa nhiều người xem},
+  pdfauthor={Hoàng Văn Tài, Hứa Văn Lý}
+}
+\usepackage{xurl}
+
+\renewcommand{\chaptername}{Chương}
+\renewcommand{\contentsname}{Mục lục}
+\renewcommand{\listfigurename}{Danh sách hình ảnh}
+\renewcommand{\listtablename}{Danh sách bảng}
+\renewcommand{\figurename}{Hình}
+\renewcommand{\tablename}{Bảng}
+\renewcommand{\bibname}{Tài liệu tham khảo}
+
+\newcommand{\Rmin}{R_{\min}}
+\newcommand{\Vmin}{V_{\min}}
+\newcommand{\code}[1]{\texttt{#1}}
+% Chỗ nhóm còn phải điền; tô đỏ để không sót khi nộp.
+\newcommand{\todo}[1]{\textcolor{red}{[#1]}}
+\newcommand{\frontchapter}[1]{\chapter*{#1}\addcontentsline{toc}{chapter}{#1}}

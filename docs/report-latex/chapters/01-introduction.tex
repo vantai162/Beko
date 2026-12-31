@@ -1,0 +1,65 @@
+\chapter{Tổng quan đề tài}
+
+\section{Lý do chọn đề tài}
+Xem phim cùng nhau từ xa đã trở thành nhu cầu quen thuộc của các nhóm bạn ở khác nơi. Cách làm phổ biến là một người chia sẻ màn hình qua ứng dụng gọi thoại, hoặc cả nhóm cùng mở một bộ phim rồi đếm ngược để bấm phát. Chia sẻ màn hình nén lại hình ảnh, làm mất chất lượng gốc và âm thanh nhiều kênh. Tự đếm ngược thì sau vài lần tạm dừng, tua hoặc mạng chập chờn, mỗi người lại ở một đoạn khác nhau.
+
+Độ lệch này gây khó chịu nhất khi cả nhóm vừa xem vừa nói chuyện. Người xem nhanh hơn cười hoặc hét lên trước, và người xem chậm hơn bị lộ nội dung ngay trước khi cảnh đó xuất hiện trên màn hình của mình. Các công cụ có sẵn như Jellyfin SyncPlay~\cite{jellyfin} hay Syncplay~\cite{syncplay} đã giải quyết một phần. Tuy nhiên, qua mã nguồn và tài liệu mà nhóm khảo sát, nhóm không thấy hai công cụ này đo Skew trong ứng dụng.
+
+Từ đó nhóm xây dựng Beko, một hệ thống xem chung tự triển khai cho nhóm nhỏ 4--5 người. Đề tài đặt trọng tâm vào một câu hỏi có thể kiểm chứng bằng số đo: làm thế nào để mọi người thấy cùng một khung hình tại cùng một thời điểm, dù máy, mạng và cách phát của mỗi người khác nhau.
+
+\section{Bài toán đặt ra}
+\subsection{Bài toán phát đồng bộ}
+Beko gọi bài toán lõi là \emph{Synchronized Playout}: mọi người xem (Viewer) trong cùng một phòng (Room) phải thấy cùng một khung hình cùng lúc. Đại lượng đánh giá là \emph{Skew}, tức chênh lệch vị trí phát giữa hai Viewer tại cùng một thời điểm; định nghĩa hình thức nằm ở mục~\ref{sec:skew-def}.
+
+Bài toán khó vì nhiều nguồn sai lệch cộng dồn với nhau:
+\begin{itemize}
+  \item Đồng hồ của mỗi máy lệch nhau và trôi với tốc độ khác nhau.
+  \item Lệnh phát, tạm dừng, tua đi qua mạng nên tới mỗi máy vào một thời điểm khác nhau.
+  \item Trình duyệt không phát ngay khi được yêu cầu. Phép đo của nhóm trên Chrome cho thấy độ trễ khởi động sau lệnh phát hoặc tua là 200--265~ms.
+  \item Mạng yếu làm video đứng hình, và mỗi lần đứng hình là một lần tụt lại phía sau.
+  \item Các Viewer có thể nhận những bản video khác nhau (file gốc, bản đổi container, bản mã hoá lại). Nếu mốc thời gian của các bản không khớp, hệ thống sẽ báo đồng bộ trong khi hình thực tế đang lệch.
+\end{itemize}
+
+\subsection{Các câu hỏi nghiên cứu}
+\label{sec:rq}
+\begin{enumerate}[label=\textbf{RQ\arabic*.},leftmargin=*,align=left]
+  \item Skew cần nhỏ tới mức nào để người xem không bị lộ nội dung?
+  \item Đo Skew bằng cách nào trong trình duyệt, và sai số của phép đo là bao nhiêu?
+  \item Đồng bộ đồng hồ và sửa lệch theo phương pháp nào thì đạt mức đó trên mạng không đồng đều?
+  \item Khi một người không theo kịp, cả phòng nên chờ, hay hạ chất lượng rồi cho người đó nhảy theo?
+  \item Các cách phát khác nhau (Direct Play, Remux, Transcode) có giữ được mốc thời gian khớp nhau tới từng khung hình không?
+  \item Nếu phát bằng WebRTC từ máy chủ thì cần cơ chế gì để các Viewer cùng thấy một khung hình?
+\end{enumerate}
+
+\section{Mục tiêu đề tài}
+\label{sec:goals}
+Mục tiêu tổng quát là xây dựng một hệ thống xem chung có thể tự triển khai bằng một lệnh, đồng thời trả lời các câu hỏi nghiên cứu ở trên bằng số đo tái hiện được. Các mục tiêu cụ thể gồm:
+\begin{itemize}
+  \item Xây dựng ứng dụng hoàn chỉnh cho luồng chính: tạo Room, mời bạn bè bằng đường dẫn, chọn phim, phát đồng bộ, điều khiển chung.
+  \item Phát được file phim cá nhân với chất lượng gốc khi máy người xem cho phép, và tự đổi cách phát khi không cho phép.
+  \item Thiết kế và so sánh ba chính sách đồng bộ: Wait for All, Degrade then Skip và Free (nhóm đối chứng).
+  \item Xây dựng công cụ đo Skew ngay trong ứng dụng và một phòng thí nghiệm tự động (lab) chạy nhiều trình duyệt cùng lúc.
+  \item Ghi lại quyết định thiết kế kèm phương án đã cân nhắc và số đo, để người khác kiểm chứng hoặc thay đổi được.
+\end{itemize}
+
+\section{Phạm vi và giới hạn}
+\subsection{Phạm vi thực hiện}
+\begin{itemize}
+  \item \textbf{Nền tảng:} trình duyệt Chrome và Edge trên máy tính.
+  \item \textbf{Quy mô:} một Room từ 4 đến 5 người; một máy chủ mặc định cho tối đa 8 Room.
+  \item \textbf{Nguồn phim:} file phim trên máy chủ (Media File) và liên kết ngoài (External URL) như YouTube hoặc file video trực tiếp.
+  \item \textbf{Triển khai:} tự triển khai bằng Docker Compose, không cần tài khoản; người quản trị dùng một mật khẩu cấu hình qua biến môi trường.
+  \item \textbf{Nghiên cứu:} đồng bộ đồng hồ, đo Skew, sửa lệch, chính sách đồng bộ, đổi chất lượng, và nguyên mẫu phát qua WebRTC.
+\end{itemize}
+
+\subsection{Giới hạn của đề tài}
+\begin{itemize}
+  \item Không có gọi thoại hay nhắn tin trong ứng dụng. Nhóm bạn dùng ứng dụng gọi thoại riêng.
+  \item Không hỗ trợ Safari, Firefox và điện thoại.
+  \item Phát từ máy chủ bằng WebRTC (Server Stream) mới dừng ở mức nghiên cứu và nguyên mẫu, chưa có trong ứng dụng.
+  \item Trình duyệt ảo dùng chung (Virtual Browser), chia sẻ màn hình (Host Screen) và ứng dụng native đã được đưa ra khỏi phạm vi phiên bản này.
+  \item Phần lớn số đo lấy trên một máy với mạng giả lập. Đề tài chưa đo với nhiều máy thật qua internet.
+\end{itemize}
+
+\section{Bố cục báo cáo}
+Chương~\ref{ch:background} trình bày cơ sở lý thuyết và các hệ thống liên quan. Chương~\ref{ch:design} phân tích yêu cầu và thiết kế hệ thống, trọng tâm là thiết kế đồng bộ. Chương~\ref{ch:implementation} mô tả quá trình xây dựng, các màn hình và cách triển khai. Chương~\ref{ch:evaluation} trình bày phương pháp đo, các thí nghiệm, kết quả và đánh giá. Chương~\ref{ch:conclusion} tổng kết kết quả, hạn chế, hướng phát triển và phân công công việc.

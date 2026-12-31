@@ -1,0 +1,20 @@
+\begin{tikzpicture}[b/.style={box,text width=3.6cm},q/.style={box,text width=4.4cm}]
+\node[b] (f) at (0,0) {\textbf{Media File}\\thêm vào Library};
+\node[b] (a) at (5,0) {\textbf{Media Analysis}\\ffprobe, PTS, idet};
+\node[b] (p) at (10.2,0) {\textbf{Dò khả năng từng Viewer}\\\texttt{decodingInfo}};
+\node[q] (q1) at (5,-2.2) {\textbf{Container, hình và tiếng đều phát được?}};
+\node[q] (q2) at (5,-4.1) {\textbf{Hình phát được qua MSE?}};
+\node[q] (q3) at (5,-6) {\textbf{Còn Encode Slot?}};
+\node[q] (q4) at (5,-7.9) {\textbf{Dùng chung Variant đang chạy}\\hoặc Chỉ âm thanh, kèm lý do};
+\node[b,fill=cC!12] (d) at (10.2,-2.2) {\textbf{Direct Play}\\file gốc, HTTP Range};
+\node[b,fill=cC!12] (r) at (10.2,-4.1) {\textbf{Remux}\\giữ nguyên hình};
+\node[b,fill=yellow!20] (t) at (10.2,-6) {\textbf{Transcode hình}\\H.264, tối đa 1080p};
+\draw[->] (f) -- (a); \draw[->] (a) -- (p);
+\draw[->] (p.south) -- ++(0,-0.35) -| (q1.north);
+\draw[->] (q1) -- node[above] {có} (d);
+\draw[->] (q2) -- node[above] {có} (r);
+\draw[->] (q3) -- node[above] {có} (t);
+\draw[->] (q1) -- node[right] {không} (q2);
+\draw[->] (q2) -- node[right] {không} (q3);
+\draw[->] (q3) -- node[right] {không} (q4);
+\end{tikzpicture}

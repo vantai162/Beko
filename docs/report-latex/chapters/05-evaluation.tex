@@ -1,0 +1,354 @@
+\chapter{Nghiên cứu và kiểm thử}
+\label{ch:evaluation}
+
+\section{Phương pháp nghiên cứu}
+Mỗi vấn đề kỹ thuật khó được xử lý theo cùng một quy trình: đặt câu hỏi, liệt kê phương án, đọc tài liệu và mã nguồn liên quan, xây thí nghiệm nhỏ, đo, rồi mới chọn. Kết quả được ghi trong thư mục \code{docs/research} của kho mã nguồn~\cite{beko} cùng script để chạy lại. Ngưỡng dùng trong mã nguồn là hằng số có tên, kèm nguồn của con số. Những giá trị chọn theo trải nghiệm được ghi rõ là lựa chọn UX.
+
+\subsection{Cách đo Skew}
+\label{sec:measure}
+Mỗi trình duyệt ghi lại cặp \code{mediaTime} và thời điểm hiển thị theo giờ máy chủ, lấy mẫu 10 lần mỗi giây và gửi theo lô. Coordinator và công cụ phân tích nội suy vị trí của các Viewer về cùng thời điểm, lấy trung vị trong cửa sổ 500~ms, rồi tính chênh lệch của cặp xấu nhất.
+
+Để biết phép đo có tin được không, nhóm cho hai video lệch nhau một khoảng biết trước rồi so với kết quả đo. Sai số trung bình không quá 1~ms khi khớp từng khung hình, và không quá 3,7~ms khi lấy mẫu 10~Hz. Từng khung hình riêng lẻ thì nhiễu hơn nhiều, p99 từ 16 đến 67~ms do nhịp quét màn hình. Đó là lý do báo cáo dùng cửa sổ 500~ms thay vì từng khung hình. Khi so với Skew thật đọc từ số in trong hình, trên năm Viewer lúc phát ổn định, sai số của một cửa sổ 500~ms là không quá 16,3~ms ở p99. Vì vậy cần thận trọng khi diễn giải những chênh lệch nhỏ, cỡ mười mấy mili giây, giữa hai cấu hình.
+
+\subsection{Chỉ số đánh giá}
+\label{sec:metrics}
+\begin{itemize}
+  \item \textbf{Skew p99 lúc ổn định:} p99 của Skew cặp xấu nhất trên các cửa sổ nằm cách lệnh, lượt vào hoặc rời phòng, hay đợt Lagging gần nhất ít nhất 5 giây. Trừ khi ghi khác, p99 trong chương này là chỉ số này. Nó \emph{không} phản ánh độ lệch ngay sau một lệnh.
+  \item \textbf{Thời gian hồi phục:} thời gian từ một sự kiện tới khi Viewer về lại trạng thái đồng bộ. Định nghĩa mốc kết thúc được ghi ở từng thí nghiệm.
+\end{itemize}
+
+\subsection{Môi trường đo}
+Bảng~\ref{tab:env} ghi môi trường của từng nhóm thí nghiệm.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Các môi trường đo}
+\label{tab:env}
+\begin{tabularx}{\textwidth}{@{}P{5cm}L@{}}
+\toprule
+\textbf{Thí nghiệm} & \textbf{Môi trường}\\
+\midrule
+Lab ứng dụng lần đầu & Linux, 16 CPU, 5 Chrome headless, 1 lượt mỗi ô, ngày 22/12/2026\\
+Phòng trộn cách phát & Apple M3 Pro, 5 Chrome headless, 4 lượt mỗi ô, ngày 26/12/2026\\
+Baseline hồi phục & Apple M3 Pro, 5 Chrome headless, 8 lượt mỗi ô, ngày 24/12/2026\\
+Hạ chất lượng khi mạng yếu & Apple M3 Pro, 4 Chrome headless, 1 lượt mỗi ô, ngày 26/12/2026\\
+Kiểm tra mốc thời gian & Apple M3 Pro, Chrome 159, FFmpeg 6.1.2 và 9.0.2\\
+Nguyên mẫu WebRTC & Linux, i5-11400H, Go 1.27, Chrome 159 headless, 3 lượt $\times$ 20 giây\\
+Mạng giả lập & Profile loopback, LAN, WAN, WAN bất đối xứng, Slow 4G, mất gói\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Tất cả trình duyệt trong một lượt lab chạy trên cùng một máy. Điều này giúp so sánh các phương án công bằng, nhưng không thay thế được phép đo trên nhiều máy thật.
+
+\section{Kiểm thử tự động}
+Test tập trung vào các luật thuần, vì đây là nơi lỗi khó thấy bằng mắt nhất. Nhóm chạy lại toàn bộ test trên phiên bản mã nguồn dùng để viết báo cáo.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Kết quả chạy test ngày 29/12/2026}
+\label{tab:tests}
+\begin{tabularx}{\textwidth}{@{}P{2.5cm}P{1.8cm}P{2.6cm}L@{}}
+\toprule
+\textbf{Phần} & \textbf{Công cụ} & \textbf{Số test đạt} & \textbf{Nội dung chính}\\
+\midrule
+Coordinator & xUnit & 260/260 & Playhead, Wait for All, quyền, vé phát, khôi phục sau khởi động lại, API và hub\\
+Web client & Vitest & 281/281 (48 file) & Đồng bộ đồng hồ, vùng trạng thái, sửa lệch, hạ chất lượng, đo Skew\\
+Media server & go test & 74/74 & Tham số FFmpeg, cửa sổ đoạn, phân tích fps, API nội bộ, vòng điều khiển nguyên mẫu\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Trong lượt này, test đối chiếu Media Analysis với bộ file mẫu chỉ kiểm một file, vì bản FFmpeg trên máy không tạo được đủ bộ. Khi có đủ bộ, tài liệu dự án ghi nhận kết quả đúng 14/14 file.
+
+Ngoài unit test, dự án có ba bộ kiểm thử đầu cuối trên trình duyệt thật cho trạng thái Away, liên kết ngoài và khôi phục sau khởi động lại, cùng script \code{dev-smoke.sh} kiểm đường đi qua cả ba dịch vụ. Các bộ này không được chạy lại khi viết báo cáo.
+
+\section{Các thí nghiệm nghiên cứu}
+\subsection{Đồng bộ đồng hồ}
+\label{sec:exp-clock}
+\textbf{Câu hỏi.} Chọn mẫu đo nào để ước lượng đồng hồ chính xác nhất? Nhóm so sánh năm bộ lọc trên năm loại mạng giả lập, mỗi loại 240 lần đo cách nhau 250~ms, lặp lại 3 lần; bảng~\ref{tab:clock} ghi giá trị lớn nhất trong 3 lần.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Sai số đồng hồ p99 theo bộ lọc (ms)}
+\label{tab:clock}
+\begin{tabularx}{\textwidth}{@{}Lrrrrr@{}}
+\toprule
+\textbf{Mạng} & \textbf{Mới nhất} & \textbf{TB 8} & \textbf{Trung vị 8} & \textbf{RTT min/8} & \textbf{RTT min/16}\\
+\midrule
+loopback & 1,38 & \textbf{0,62} & 0,70 & 0,92 & 0,91\\
+LAN & 3,26 & 1,17 & \textbf{1,13} & 1,34 & 1,36\\
+WAN & 12,99 & 3,78 & 5,20 & 3,53 & \textbf{2,40}\\
+WAN bất đối xứng & 24,95 & 18,16 & 18,05 & 17,44 & \textbf{17,34}\\
+Slow 4G & 74,51 & 25,12 & 18,61 & 20,73 & \textbf{10,86}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/chart-clock}
+\caption{Sai số đồng hồ p99 của cách đơn giản nhất và cách được chọn}
+\label{fig:clock}
+\end{figure}
+
+\textbf{Quyết định.} Chọn mẫu có RTT nhỏ nhất trong 16 mẫu gần nhất. Trên mạng tốt, trung bình hoặc trung vị nhỉnh hơn chưa tới 0,3~ms, nhưng trên Slow 4G cách được chọn tốt hơn rõ rệt. Khi hai chiều mạng không cân, mọi bộ lọc theo cửa sổ đều giữ sai số khoảng 17--18~ms, phù hợp với giới hạn lý thuyết ở mục~\ref{sec:clock}.
+
+\subsection{Phương pháp sửa lệch}
+\label{sec:exp-drift}
+\textbf{Câu hỏi.} Nên sửa lệch bằng seek, bằng tốc độ hay kết hợp? Thí nghiệm dùng năm cửa sổ với năm loại mạng, ba cách phát khác nhau, đồng hồ lệch giả tới 52 giây, một Viewer có đồng hồ media nhanh 0,2\% và một Viewer bị đứng hình 600~ms. Mỗi cấu hình chạy 3 lượt. Các lượt này dùng bộ lọc đồng hồ 8 mẫu, trước khi nhóm chốt 16 mẫu ở mục~\ref{sec:exp-clock}. Hồi phục ở đây là thời gian tới khi Skew xuống dưới 100~ms liên tục 2 giây.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{So sánh các phương pháp sửa lệch (trung vị 3 lượt)}
+\label{tab:drift-exp}
+\begin{tabularx}{\textwidth}{@{}Lrrrrr@{}}
+\toprule
+& \multicolumn{2}{c}{\textbf{Skew (ms)}} & \multicolumn{2}{c}{\textbf{Hồi phục sau (s)}} & \textbf{Số seek}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+\textbf{Phương pháp} & \textbf{p50} & \textbf{p99 (xấu nhất)} & \textbf{tua} & \textbf{tạm dừng} & \textbf{mỗi lượt}\\
+\midrule
+Free (không sửa) & 41,8 & 642 (650) & 0,5 & 0,5 & 0\\
+Chỉ seek ở 100 ms & 66,6 & 94 (116) & 0,5 & 0,5 & 18--19\\
+Tốc độ, seek ở 1000 ms & 24,9 & 395 (400) & 0,5 & 0,5 & 0\\
+Tốc độ, seek ở 250 ms & 25,7 & 57 (67) & 4,5 & 4,0 & 6--11\\
+Như trên, dead zone 8 ms & 33,2 & 75 (86) & 3,5 & 4,5 & 5--11\\
+\textbf{Tốc độ, seek 250 ms, nạp trước (chọn)} & 25,1 & 80 (87) & 0,5 & 1,0 & 1\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/chart-drift}
+\caption{Skew p99 theo phương pháp sửa lệch}
+\label{fig:drift}
+\end{figure}
+
+\textbf{Quyết định.} Chọn đổi tốc độ tối đa $\pm5\%$, seek từ 250~ms và nạp trước khi thực hiện lệnh. Phương án không nạp trước có p99 thấp hơn (57 so với 80~ms), nhưng phải seek 6--11 lần mỗi lượt và mất từ 4 giây trở lên để hồi phục sau tua hoặc tạm dừng. Phương án được chọn chỉ seek một lần và hồi phục trong 0,5--1 giây, trong khi p99 vẫn dưới mốc 100~ms.
+
+Free cũng hồi phục trong 0,5 giây sau tua và tạm dừng, vì mọi Viewer cùng chậm như nhau. Điều Free không làm được là xoá độ lệch do đứng hình và đồng hồ trôi, nên p99 của nó lên tới 642~ms.
+
+Thí nghiệm còn cho thấy Chrome bỏ qua thay đổi tốc độ rất nhỏ, trong khoảng $\pm0{,}1\%$. Vì vậy bước chỉnh nhỏ nhất được đặt là 0,5\%. Khi chạy cùng thuật toán qua coordinator thật với bộ lọc 16 mẫu, p99 của ba lượt là 37,6, 51,3 và 62,3~ms.
+
+\subsection{Ngưỡng trạng thái và ngưỡng hạ chất lượng}
+\textbf{Câu hỏi.} Khi nào thì một người thật sự bị lag, và khi nào chỉ là nhiễu? Nhóm ghi lại timeline của các lượt lab có và không có giới hạn băng thông, sau đó chạy lại bộ quy tắc với nhiều ngưỡng khác nhau trên cùng dữ liệu.
+\begin{itemize}
+  \item Ngưỡng rời In sync là 45~ms, bằng nửa mục tiêu thiết kế 90~ms cho một cặp: hai người cùng lệch không quá 45~ms so với phòng thì cặp đó không vượt mục tiêu.
+  \item Ngưỡng đứng hình 300~ms lớn hơn các lần khựng nhỏ 100--265~ms và nhỏ hơn đợt đứng hình ngắn nhất của người thật sự lag (390~ms).
+  \item Ba đợt Lagging trong 20 giây phát hiện lag kéo dài sau 7--12 giây và không hạ nhầm ai trong 30 lượt Viewer.
+  \item Một lần đứng hình 3 giây đơn lẻ không đủ để hạ chất lượng.
+\end{itemize}
+
+Với một Viewer có băng thông 650~kbit/s, hạ bản phát từ khoảng 900 xuống 470~kbit/s đưa p99 độ lệch của người đó từ khoảng 24,8--208~ms về 26,6--50,3~ms, và không còn đợt Lagging nào.
+
+\subsection{Hành vi khi tab bị ẩn}
+Trình duyệt giảm hoạt động của tab ẩn để tiết kiệm pin. Nhóm đo thời gian phát hiện cửa sổ bị che là 30,9--38,2~ms, và thấy Web Worker vẫn giữ được nhịp 100~ms trong khi bộ hẹn giờ của trang bị giãn ra. Riêng video không có track âm thanh bị trình duyệt tự tạm dừng khi ẩn: ẩn tab 4 giây thì tụt khoảng 4,2 giây.
+
+Từ kết quả này, Beko có trạng thái Away riêng: phòng không chờ người đang ẩn tab, tiếng được giữ nguyên, và khi quay lại người đó được đưa về vị trí phòng.
+
+\subsection{Đồng bộ YouTube}
+Với YouTube, trang web chỉ điều khiển được trình phát nhúng qua IFrame API~\cite{ytapi}. Phép đo trên Chrome và Edge cho thấy tốc độ thực tế thay đổi theo bước 0,05, và lệnh đổi chất lượng không có tác dụng.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Skew khi phát YouTube trên năm cửa sổ (ms, trung vị 3 lượt)}
+\label{tab:youtube}
+\begin{tabularx}{\textwidth}{@{}Lrr@{}}
+\toprule
+\textbf{Phương pháp} & \textbf{p50} & \textbf{p99}\\
+\midrule
+Free (không sửa) & 176,8 & 1.060,2\\
+Tốc độ $\pm5\%$ kết hợp seek (chọn) & 24,4 & 78,7\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Lượt xấu nhất của phương án được chọn là 110,3~ms, vượt mốc tham khảo. Số đo này dựa trên \code{getCurrentTime()} nên là số đo thô, không phải khung hình thực sự hiển thị. Quảng cáo riêng của từng người cũng nằm ngoài khả năng kiểm soát.
+
+\subsection{Giữ mốc thời gian khi Remux và Transcode}
+\label{sec:timestamps}
+Đây là loại lỗi nguy hiểm vì hệ thống không tự thấy được: nếu bản Remux lệch hai khung hình so với bản gốc, \code{mediaTime} vẫn báo khớp. Nhóm in số thứ tự vào từng khung hình, phát luồng qua MSE trên Chrome thật, đọc lại số đó và so với mốc thời gian. Âm thanh được kiểm bằng tương quan chéo với bản gốc.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Kết quả kiểm tra mốc thời gian}
+\label{tab:timestamps}
+\begin{tabularx}{\textwidth}{@{}Lrr@{}}
+\toprule
+\textbf{Hạng mục} & \textbf{FFmpeg 6.1.2} & \textbf{FFmpeg 9.0.2}\\
+\midrule
+Số tổ hợp đạt & 304/304 & 304/304\\
+Lệch khung hình lớn nhất & 0 & 0\\
+Lệch tiếng lớn nhất & 1,5~ms & 1,5~ms\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Các tổ hợp gồm H.264 có B-frame, HEVC, khoảng cách keyframe 10 giây, file bắt đầu ở giây thứ 5, tiếng hoặc hình vào muộn, và nhiều loại âm thanh. Để đối chứng, khi cố ý dùng cờ sai (\code{empty\_moov}), phép đo báo lệch đúng 2 khung hình, tức 83~ms; nghĩa là phép đo phát hiện được loại lỗi này. Thí nghiệm chưa kiểm nguồn có tốc độ khung hình biến thiên (VFR), HDR và mã hoá bằng GPU.
+
+\subsection{Chi phí Transcode}
+Nhóm đo thời gian từ lúc chạy FFmpeg tới đoạn đầu tiên trên file 4K HEVC 82~Mbit/s. Remux hình mất 31--41~ms và đổi tiếng mất dưới 0,1 giây, nằm gọn trong khoảng chờ 500~ms của lệnh. Transcode hình 1080p mất từ 1,1 đến 3,3 giây tuỳ vị trí so với keyframe. Vì vậy hệ thống luôn ưu tiên Direct Play và Remux.
+
+Chuyển HDR sang SDR bằng CPU chỉ đạt 0,53--0,57 lần thời gian thực. Do đó phiên bản này không Transcode hình HDR mà khoá lựa chọn kèm lý do.
+
+\subsection{Nguyên mẫu phát từ máy chủ bằng WebRTC}
+\label{sec:exp-webrtc}
+\textbf{Câu hỏi.} Nếu máy chủ phát một luồng cho cả phòng, các Viewer có tự đồng bộ không? Thí nghiệm đầu tiên với Pion cho thấy phần chuyển tiếp của máy chủ chỉ lệch khoảng 0,03~ms ở p99, nhưng trên mạng hỗn hợp các Viewer vẫn lệch nhau 271--294~ms. Nguyên nhân nằm ở đường mạng và jitter buffer của từng trình duyệt.
+
+Nhóm thiết kế một vòng điều khiển kín: mỗi 500~ms, mỗi Viewer báo độ trễ thấp nhất họ theo kịp; phòng lấy mức cao nhất cộng khoảng dư làm mục tiêu; mỗi trình duyệt tự chỉnh \code{jitterBufferTarget} của mình về mục tiêu đó. Thí nghiệm thứ hai so bốn cơ chế trên cùng loại mạng (hình~\ref{fig:webrtc}).
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/chart-webrtc}
+\caption{Skew hình p99 trên mạng hỗn hợp, lượt xấu nhất trong ba lượt}
+\label{fig:webrtc}
+\end{figure}
+
+Vòng kín đưa Skew từ 257--277~ms xuống 11--14~ms p99, tiếng còn 13--21~ms. Đổi lại, cả phòng trễ khoảng 459--485~ms so với máy chủ. Với phim, độ trễ này chấp nhận được vì mọi người cùng trễ như nhau. Khi mạng một người xấu đi đột ngột, Skew lên tới 93--130~ms và vòng điều khiển cần 6,5--7,5 giây để về dưới 40~ms.
+
+Kết quả này mới ở mức nguyên mẫu với mọi trình duyệt trên một máy, chưa được đưa vào ứng dụng.
+
+\section{Lab nhiều Viewer trên ứng dụng thật}
+\subsection{Thiết kế lab}
+Lab khởi động đủ ba dịch vụ, mở năm Chrome riêng biệt, cho cả năm vào một Room thật và thao tác như người dùng. Timeline được tải từ máy chủ để phân tích. Lệnh \code{scripts/lab.sh run} chạy toàn bộ và lệnh \code{compare} so hai lần chạy để phát hiện suy giảm.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Các kịch bản của lab}
+\label{tab:scenarios}
+\begin{tabularx}{\textwidth}{@{}P{3cm}LP{4.3cm}@{}}
+\toprule
+\textbf{Kịch bản} & \textbf{Nội dung} & \textbf{Đại lượng đo}\\
+\midrule
+\code{steady} & Phát liên tục 60 giây & Skew p99 khi ổn định\\
+\code{seek} & Host tua 6 lần, cách nhau 8 giây & Thời gian hồi phục\\
+\code{pauseResume} & 4 lần tạm dừng 4 giây rồi phát tiếp & Thời gian hồi phục\\
+\code{lateJoin} & 3 người lần lượt vào khi phòng đang phát & Thời gian nhập vào\\
+\code{reconnect} & Người cuối rời 3 giây rồi vào lại, 3 lần & Thời gian nhập vào\\
+\code{throttle} & Mạng một người bị bóp còn 600~kbit/s, trễ 150~ms & Số đợt Lagging, đợt chờ\\
+\code{slowViewer} & CPU của một người chậm đi 6 lần & Skew, Lagging\\
+\code{degradeLadder} & Bóp còn 300~kbit/s rồi mở lại & Các mức chất lượng đi qua\\
+\code{degradeOff} & Như trên nhưng tắt cho phép tạm hạ & Chỉ nhảy, không hạ\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Ở lần chạy đầu (mục~\ref{sec:lab-direct}), kịch bản \code{lateJoin} chỉ có một người vào muộn mỗi lượt; các lần sau dùng ba người như trong bảng.
+
+\subsection{Kết quả khi mọi người Direct Play}
+\label{sec:lab-direct}
+Hình~\ref{fig:direct} so sánh ba chính sách trên năm kịch bản không bóp mạng.
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/chart-direct}
+\caption{Skew p99 lúc ổn định, năm Viewer cùng Direct Play (1 lượt mỗi ô)}
+\label{fig:direct}
+\end{figure}
+
+Wait for All và Degrade then Skip giữ p99 trong khoảng 50--67~ms ở cả năm kịch bản. Free cho 128~ms khi có người vào lại, vượt mốc 100~ms.
+
+Có một kết quả bất lợi cần nêu rõ: khi phát liên tục, Free chỉ lệch 2~ms, tốt hơn hai chính sách có sửa lệch; điều này cũng đúng ở kịch bản tua và tạm dừng. Năm trình duyệt chạy trên cùng một máy, cùng đồng hồ và cùng độ trễ khởi động, nên nếu không có xáo trộn thì chúng tự khớp. Trong khi đó, bộ sửa lệch phản ứng với nhiễu đo của chế độ headless và tự tạo ra dao động vài chục mili giây. Mức này vẫn dưới mốc ở mục~\ref{sec:budget}. Cần chạy lại ở chế độ có màn hình trước khi kết luận việc sửa lệch làm tăng Skew khi các máy đồng đều. Lợi ích của việc sửa lệch thấy rõ khi có người vào lại, hoặc khi máy và mạng khác nhau như thí nghiệm ở mục~\ref{sec:exp-drift}.
+
+Hình~\ref{fig:direct} chỉ gồm các cửa sổ ổn định. Nếu tính mọi cửa sổ từ lệnh phát đầu tiên, p99 của Degrade then Skip trong kịch bản tạm dừng là 283~ms. Nhóm chưa tách được phần nào là lệch thật và phần nào do phép nội suy quanh lệnh Pause, một hiện tượng được mô tả ở mục~\ref{sec:lab-mixed}. Mục~\ref{sec:recovery} xét riêng giai đoạn sau lệnh.
+
+Trong kịch bản \code{throttle}, Skew lên tới vài giây (2.239~ms với Wait for All và 3.783~ms với Free); Degrade then Skip gần như không còn cửa sổ ổn định để tính. Lượt đo này thực hiện trước khi hệ thống có các mức chất lượng thấp hơn để hạ. Mục~\ref{sec:lab-degrade} đo lại sau khi có.
+
+\subsection{Kết quả khi trộn ba cách phát}
+\label{sec:lab-mixed}
+Thí nghiệm này gần thực tế hơn: hai người Direct Play, hai người Remux và một người Transcode trong cùng một phòng, bốn lượt mỗi ô (hình~\ref{fig:mixed}).
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/chart-mixed}
+\caption{Skew p99 lúc ổn định khi trộn Direct Play, Remux và Transcode (4 lượt mỗi ô)}
+\label{fig:mixed}
+\end{figure}
+
+Hai chính sách có sửa lệch giữ p99 ở 52--60~ms. Free lên 138--140~ms khi có người vào muộn hoặc vào lại. Trong 53.899 khung hình được kiểm, không có khung nào lệch giữa số in trên hình và mốc thời gian.
+
+Ô Wait for All với kịch bản tạm dừng ban đầu cho 301~ms. Nhóm xác định đây không phải hình lệch thật: hai cửa sổ sát lệnh Pause bị phép nội suy nối khung hình cuối trước khi dừng với khung hình đầu sau 4 giây dừng, trong khi không Viewer nào lệch nhịp phòng quá 150~ms ở thời điểm đó. Lỗi này của phép đo chưa được sửa, vì coordinator dùng cùng thuật toán và baseline sẽ phải đo lại; do đó p99 của kịch bản tạm dừng có thể bị đội lên ở vài cửa sổ. Sau khi sửa một lỗi khác, về thứ tự giữa lệnh Seek và Play, nhóm chạy lại hai kịch bản tua và tạm dừng, mỗi ô bốn lượt: Wait for All đạt 58 và 58~ms, Degrade then Skip đạt 59 và 63~ms. Hình~\ref{fig:mixed} dùng giá trị chạy lại cho riêng ô có số liệu bất thường, các ô khác giữ lần chạy đầu.
+
+\subsection{Thời gian hồi phục}
+\label{sec:recovery}
+Baseline gồm 96 lượt chạy với mọi người Direct Play (bảng~\ref{tab:recovery}). Với tua và phát tiếp, hồi phục tính từ khi có lệnh đến khi Viewer cuối cùng về lại vùng In sync, gồm cả 1 giây giữ ổn định; Viewer không rời In sync được tính là 0. Với vào muộn và vào lại, tính từ lúc người đó vào Room. Cửa sổ quan sát là 8 giây.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Thời gian về In sync (ms)}
+\label{tab:recovery}
+\begin{tabularx}{\textwidth}{@{}LLrrrr@{}}
+\toprule
+\textbf{Sync Policy} & \textbf{Sự kiện} & \textbf{Số lần} & \textbf{p50} & \textbf{p95} & \textbf{Chưa về trong 8 s}\\
+\midrule
+Wait for All & tua & 48 & 2.865 & 4.996 & 1\\
+ & phát tiếp & 32 & 0 & 6.880 & 1\\
+ & vào muộn & 24 & 3.010 & 3.041 & 0\\
+ & vào lại & 24 & 2.990 & 3.031 & 0\\
+\midrule
+Degrade then Skip & tua & 48 & 2.462 & 5.354 & 1\\
+ & phát tiếp & 32 & 0 & 6.929 & 0\\
+ & vào muộn & 24 & 3.014 & 3.054 & 0\\
+ & vào lại & 24 & 2.994 & 3.035 & 0\\
+\midrule
+Free & tua & 48 & chưa về & chưa về & 48\\
+ & phát tiếp & 32 & chưa về & chưa về & 32\\
+ & vào muộn & 24 & 3.016 & 3.049 & 0\\
+ & vào lại & 24 & 3.003 & 3.043 & 0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Với Free, không lần tua hay phát tiếp nào trong 80 lần về được In sync, vì không có gì kéo độ lệch còn lại về. Với hai chính sách còn lại, Skew xuống dưới 100~ms trong khoảng nửa giây; phần thời gian còn lại là để về tới mức 30~ms và giữ ổn định 1 giây. Phân bố của sự kiện phát tiếp có hai nhóm: khoảng một nửa số lần trở lên không ai rời In sync, nhưng nhóm chậm mất tới gần 7 giây, nên p50 bằng 0 không đại diện cho cả phân bố. Người vào muộn mất khoảng 3 giây, gồm đồng bộ đồng hồ, nạp video và chờ mốc nhập vào.
+
+\subsection{Hạ chất lượng khi mạng yếu}
+\label{sec:lab-degrade}
+Trong phòng bốn người, một Viewer xem bản 720p60 bị bóp băng thông còn 300~kbit/s, sau đó mạng được mở lại (hình~\ref{fig:degrade}).
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/chart-degrade}
+\caption{Mức chất lượng của Viewer bị nghẽn theo thời gian (Degrade then Skip, 1 lượt)}
+\label{fig:degrade}
+\end{figure}
+
+Hệ thống hạ ba mức trong 28,8 giây, cho nhảy tới vị trí phòng ở giây 62,5, và sau khi mạng tốt lại thì lên dần về đúng mức đã chọn ở giây 245. Skew p99 của phòng khi ổn định là 48~ms, và phòng không nhận thêm lệnh dừng nào. Với Wait for All, phòng dừng đúng một đợt từ giây 3,9 đến 19,0, sau đó người này chuyển sang quy trình hạ như trên. Mỗi ô của thí nghiệm này mới chạy một lượt, nên các mốc thời gian là ví dụ chứ không phải phân bố.
+
+\section{Đánh giá kết quả}
+Bảng~\ref{tab:answers} trả lời các câu hỏi nghiên cứu ở mục~\ref{sec:rq}, kèm mức chắc chắn của từng câu trả lời.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Trả lời các câu hỏi nghiên cứu}
+\label{tab:answers}
+\begin{tabularx}{\textwidth}{@{}P{3.6cm}LP{4.2cm}@{}}
+\toprule
+\textbf{Câu hỏi} & \textbf{Trả lời} & \textbf{Mức chắc chắn}\\
+\midrule
+RQ1. Skew cần nhỏ tới đâu? & Khoảng 100~ms p99 là mốc tham khảo; dưới 40~ms không còn lợi ích rõ & Suy ra từ tài liệu, chưa thử với người dùng\\
+\addlinespace
+RQ2. Đo Skew thế nào? & \code{requestVideo\-FrameCallback}, cửa sổ 500~ms; sai số trung bình không quá 3,7~ms, p99 của cửa sổ không quá 16,3~ms & Đã đo với độ lệch biết trước và với số in trong hình\\
+\addlinespace
+RQ3. Đồng bộ và sửa lệch thế nào? & RTT nhỏ nhất trong 16 mẫu; tốc độ $\pm5\%$, seek từ 250~ms, nạp trước & Đã đo, một máy, mạng giả lập\\
+\addlinespace
+RQ4. Chờ hay hạ chất lượng? & Kết hợp: chờ có hạn rồi hạ và nhảy & Đã đo một lượt; chưa khảo sát người dùng\\
+\addlinespace
+RQ5. Các cách phát có khớp khung hình? & Có, 304/304 tổ hợp trên hai bản FFmpeg & Đã đo; chưa gồm VFR, HDR, GPU\\
+\addlinespace
+RQ6. WebRTC cần gì để đồng bộ? & Vòng kín chỉnh \code{jitterBufferTarget}, còn 11--14~ms & Mới ở nguyên mẫu\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+So với mục tiêu ở mục~\ref{sec:goals}, với hai chính sách có sửa lệch, ứng dụng đạt mốc Skew tham khảo lúc ổn định trong các kịch bản phát, tua, tạm dừng, vào muộn và vào lại, với cả phòng đồng nhất lẫn phòng trộn cách phát. Kết luận này chỉ đúng trong điều kiện đo: trình duyệt headless trên một máy.
+
+\subsection*{Các yếu tố ảnh hưởng tới giá trị của kết quả}
+Những yếu tố sau có thể làm kết quả thực tế khác đi:
+\begin{itemize}
+  \item Các trình duyệt dùng chung đồng hồ hệ thống. Trên nhiều máy thật, sai số đồng hồ cộng thêm vào Skew, tới khoảng 17~ms trong profile WAN bất đối xứng đã đo, và có thể lớn hơn khi hai chiều mạng chênh nhau nhiều hơn.
+  \item Chế độ headless không có màn hình và thiết bị âm thanh thật.
+  \item Một số ô của lab chỉ chạy một lượt nên chưa ước lượng được độ dao động.
+  \item Viewer đang đứng hình không có khung hình mới nên không đóng góp vào Skew của cửa sổ đó. Khi mạng yếu, cần đọc p99 cùng với số đợt Lagging và thời gian hồi phục.
+  \item Âm thanh chưa được đo trực tiếp trong lab ứng dụng.
+\end{itemize}

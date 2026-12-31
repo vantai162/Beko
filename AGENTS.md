@@ -60,7 +60,7 @@ server/   Coordinator ASP.NET Core (.NET 10): Beko.Server/, Beko.Server.Tests/ (
 media/    Media server Go (xem "Media server"; Pion thêm khi làm WebRTC)
 web/      React + Vite + TS
 scripts/  script dev (dev-smoke.sh, test-media.sh, lab.sh: lab nhiều Viewer)
-docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/; scenarios.md, lab.md, blockers.md
+docs/     product/ (quyết định nghiệp vụ), research/, process/, adr/, report-latex/ (báo cáo đồ án); scenarios.md, lab.md, blockers.md
 .github/  CI (web-ci, server-ci, media-ci), template issue (epic, user story, issue nghiên cứu)
 compose.yaml  docker compose để self-host (bản production, profile https); compose.dev.yaml thay web bằng Vite cho dev
 Makefile  lệnh dev chạy thẳng trên máy (make help)

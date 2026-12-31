@@ -1,0 +1,319 @@
+\chapter{Phân tích và thiết kế hệ thống}
+\label{ch:design}
+
+\section{Tác nhân và use case}
+\subsection{Danh sách tác nhân}
+Hệ thống có ba tác nhân, mô tả trong bảng~\ref{tab:actors}. Một người có thể giữ nhiều vai trò cùng lúc.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Danh sách tác nhân}
+\label{tab:actors}
+\begin{tabularx}{\textwidth}{@{}P{2.2cm}L@{}}
+\toprule
+\textbf{Tác nhân} & \textbf{Mô tả}\\
+\midrule
+Admin & Người giữ mật khẩu quản trị của máy chủ. Quản lý thư viện phim và tạo Room.\\
+Host & Người chủ trì một Room. Chọn phim, đổi cài đặt phòng, chuyển quyền, mời người khác ra. Host đồng thời là một Viewer.\\
+Viewer & Người tham gia bằng đường dẫn mời, không cần tài khoản. Xem phim, điều khiển phát nếu được phép và tự chọn chất lượng cho riêng mình.\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Sơ đồ use case}
+Hình~\ref{fig:usecase} cho thấy các chức năng chính và tác nhân sử dụng.
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/usecase}
+\caption{Sơ đồ use case tổng quát của Beko}
+\label{fig:usecase}
+\end{figure}
+
+\subsection{Danh sách use case}
+Bảng~\ref{tab:usecases} liệt kê chín use case của hệ thống.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Danh sách use case}
+\label{tab:usecases}
+\begin{tabularx}{\textwidth}{@{}lP{3.6cm}P{2.4cm}L@{}}
+\toprule
+\textbf{Mã} & \textbf{Use case} & \textbf{Tác nhân} & \textbf{Mô tả ngắn}\\
+\midrule
+UC01 & Tạo Room & Admin & Nhập mật khẩu quản trị, chọn nguồn phim và cài đặt, nhận đường dẫn mời\\
+UC02 & Vào Room & Viewer & Mở đường dẫn, nhập tên hiển thị, nhập vào đúng vị trí đang phát\\
+UC03 & Điều khiển phát & Host, Viewer & Play, Pause, Seek cho cả phòng theo quyền Playback Control\\
+UC04 & Xử lý người bị lag & Hệ thống & Chờ, hạ chất lượng hoặc nhảy theo Sync Policy\\
+UC05 & Chọn chất lượng & Viewer & Đổi chất lượng cho riêng mình, không ảnh hưởng người khác\\
+UC06 & Đổi cài đặt phòng & Host & Đổi Sync Policy, quyền điều khiển, trần chất lượng, nguồn phim\\
+UC07 & Chuyển quyền, mời ra & Host & Chuyển Host, mời một Viewer ra, đổi đường dẫn mời\\
+UC08 & Xin nghỉ & Viewer & Gửi Break Request, chờ người có quyền dừng ở đoạn phù hợp\\
+UC09 & Quản lý Library & Admin & Tải phim lên, xem kết quả phân tích, tạo trước bản nhẹ hơn\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Đặc tả use case chính}
+Các bảng từ~\ref{tab:uc-create} đến~\ref{tab:uc-lag} đặc tả bốn use case ảnh hưởng trực tiếp tới việc giữ phòng đồng bộ.
+
+\newcommand{\ucspec}[7]{%
+\begin{table}[!htbp]
+\centering\small
+\caption{Đặc tả use case #1}
+\label{#2}
+\begin{tabularx}{\textwidth}{@{}P{3cm}L@{}}
+\toprule
+\textbf{Mục} & \textbf{Nội dung}\\
+\midrule
+Tác nhân & #3\\
+\addlinespace
+Tiền điều kiện & #4\\
+\addlinespace
+Luồng chính & #5\\
+\addlinespace
+Luồng thay thế & #6\\
+\addlinespace
+Hậu điều kiện & #7\\
+\bottomrule
+\end{tabularx}
+\end{table}}
+
+\ucspec{Tạo Room}{tab:uc-create}
+{Admin}
+{Máy chủ đang chạy và đã cấu hình mật khẩu quản trị}
+{1. Admin mở trang chủ và chọn tạo Room.\newline 2. Nhập mật khẩu, tên hiển thị, tên phòng.\newline 3. Chọn Source, phim và Sync Policy.\newline 4. Hệ thống hiện dự báo cho lựa chọn.\newline 5. Hệ thống tạo Room và trả đường dẫn mời. Người tạo trở thành Host.}
+{Sai mật khẩu 5 lần trong 5 phút: khoá thử lại 15 phút cho máy đó.\newline Đã đủ số Room tối đa: từ chối kèm lý do.}
+{Room được lưu và tồn tại qua khởi động lại máy chủ}
+
+\ucspec{Vào Room giữa chừng}{tab:uc-join}
+{Viewer}
+{Có đường dẫn mời còn hiệu lực}
+{1. Viewer mở đường dẫn và nhập tên.\newline 2. Trình duyệt đồng bộ đồng hồ (8 mẫu) và dò khả năng phát.\newline 3. Hệ thống chọn cách phát và nạp trước video.\newline 4. Viewer nhập vào tại một mốc hẹn trước, đúng vị trí của phòng.}
+{Nạp không kịp mốc: thử lại với thời gian chuẩn bị gấp đôi, tối đa 4~s.\newline Phòng đang dừng: đứng đúng vị trí dừng.}
+{Viewer ở trạng thái In sync. Phòng không dừng chờ người mới vào.}
+
+\ucspec{Điều khiển phát}{tab:uc-control}
+{Host, hoặc mọi Viewer khi Playback Control là Everyone}
+{Đã ở trong Room}
+{1. Người dùng bấm Play, Pause hoặc tua.\newline 2. Coordinator kiểm quyền và tính mốc thực hiện ở tương lai.\newline 3. Mọi trình duyệt nhận lệnh, chuẩn bị trước và thực hiện đúng mốc.}
+{Không có quyền: lệnh bị từ chối, giao diện nêu lý do.\newline Hai lệnh gần nhau: lệnh sau thay thế lệnh trước theo số thứ tự.}
+{Mọi Viewer cùng vị trí; diễn biến phòng ghi ai đã thao tác}
+
+\ucspec{Xử lý người bị lag}{tab:uc-lag}
+{Hệ thống}
+{Phòng đang phát và một Viewer chuyển sang Lagging}
+{1. Với Wait for All, cả phòng dừng và hiện ai đang được chờ cùng đồng hồ đếm ngược.\newline 2. Khi người đó về In sync, phòng tự chạy tiếp.}
+{Hết hạn chờ: người đó chuyển sang Degrade then Skip, phòng chạy tiếp.\newline Người có quyền chọn cho chạy luôn, hoặc người được chờ tự rút.\newline Với Degrade then Skip: phòng không dừng, người đó được hạ dần chất lượng rồi nhảy tới vị trí phòng.}
+{Không ai bị chờ vô hạn}
+
+\section{Yêu cầu phi chức năng}
+Bảng~\ref{tab:nfr} nêu các yêu cầu phi chức năng.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Yêu cầu phi chức năng}
+\label{tab:nfr}
+\begin{tabularx}{\textwidth}{@{}P{3cm}L@{}}
+\toprule
+\textbf{Nhóm} & \textbf{Yêu cầu}\\
+\midrule
+Đồng bộ & Skew p99 của cặp xấu nhất dưới mốc tham khảo khoảng 100~ms khi phát ổn định; số liệu phải đo bằng code\\
+Chất lượng & Giữ bản gốc khi có thể; khi không giữ được phải nói rõ đã đổi gì và vì sao\\
+Tin cậy & Room sống qua khởi động lại; media server chết không làm mất trạng thái phòng\\
+Không chặn nhau & Phòng không chờ người đang vào, đang đổi chất lượng hoặc đã rời tab\\
+Bảo mật & Chỉ lưu bản băm của mã nhận dạng Viewer; giới hạn số lần thử mật khẩu; chỉ một thành phần mở cổng ra ngoài\\
+Triển khai & Chạy bằng một lệnh Docker Compose, một biến bắt buộc\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Kiến trúc hệ thống}
+\subsection{Tổng quan ba dịch vụ}
+\begin{figure}[!htbp]
+\centering
+\input{figures/architecture}
+\caption{Kiến trúc tổng thể của Beko}
+\label{fig:architecture}
+\end{figure}
+
+Hệ thống gồm web client, coordinator và media server (hình~\ref{fig:architecture}). Coordinator là nguồn sự thật duy nhất cho mọi trạng thái của Room. Media server không giữ trạng thái: coordinator gửi cho nó trạng thái mong muốn, và nó dựng lại được mọi thứ từ đó. Trình duyệt chỉ nói chuyện với coordinator, kể cả khi tải các đoạn video.
+
+Cách chia này giúp trạng thái đồng bộ chỉ nằm ở một nơi. Khi media server khởi động lại giữa buổi xem, phòng không mất vị trí. Trong phép thử tắt đột ngột media server khi đang phát, hình không dừng và trình duyệt nạp tiếp được 1,4 giây sau khi dịch vụ sống lại.
+
+\subsection{Các quyết định kiến trúc}
+Mỗi quyết định khó đảo ngược được ghi thành một Architecture Decision Record (ADR) kèm phương án đã loại (bảng~\ref{tab:adr}).
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Các quyết định kiến trúc}
+\label{tab:adr}
+\begin{tabularx}{\textwidth}{@{}lLL@{}}
+\toprule
+\textbf{ADR} & \textbf{Quyết định} & \textbf{Lý do chính}\\
+\midrule
+0001 & Coordinator giữ mọi trạng thái Room; media server không giữ trạng thái & Đồng bộ chỉ đúng khi có một nguồn sự thật\\
+0002 & Lưu vào một file SQLite do coordinator quản lý & Room sống qua khởi động lại mà không thêm dịch vụ phải vận hành\\
+0003 & Đoạn Remux và Transcode đi qua coordinator; mỗi Room có tiến trình mã hoá chạy theo vị trí phòng & Kiểm soát quyền tại một nơi; chi phí đo được khoảng 2~ms mỗi đoạn 10~MB\\
+0004 & Số suất mã hoá (Encode Slot) suy ra từ vé phát còn hiệu lực, không đếm cộng trừ & Mất kết nối không làm rò suất mã hoá\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Thiết kế đồng bộ}
+\label{sec:sync-design}
+\subsection{Mốc phát và lệnh hẹn giờ}
+Coordinator không gửi vị trí liên tục. Nó giữ một mốc gồm ba giá trị: vị trí $p_0$ (\code{positionMs}), thời điểm $t_0$ theo giờ máy chủ (\code{atServerMs}) và trạng thái đang phát hay dừng. Mọi trình duyệt tự tính vị trí của phòng từ mốc này, nên không cần truyền dữ liệu khi không có lệnh mới:
+\begin{equation}
+  \label{eq:playhead}
+  p(t) =
+  \begin{cases}
+    p_0 + (t - t_0) & \text{nếu đang phát,}\\
+    p_0 & \text{nếu đang dừng.}
+  \end{cases}
+\end{equation}
+
+Khi có lệnh, coordinator đặt mốc mới ở tương lai. Khoảng chờ là
+\begin{equation}
+  \label{eq:lead}
+  L = \min\bigl(\max(2\,\mathrm{RTT}_{\max},\ 500\ \mathrm{ms}),\ 3000\ \mathrm{ms}\bigr),
+\end{equation}
+với $\mathrm{RTT}_{\max}$ là RTT cao nhất trong phòng. Trong khoảng đó trình duyệt tua trước tới đích và nạp dữ liệu, rồi phát đúng mốc (hình~\ref{fig:sequence}). Trình duyệt cũng phát sớm hơn một chút để bù độ trễ khởi động của chính nó, và giá trị bù được học từ các lần tua trước.
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/sequence}
+\caption{Trình tự đồng bộ đồng hồ và thực hiện một lệnh tua}
+\label{fig:sequence}
+\end{figure}
+
+\subsection{Sửa lệch khi đang phát}
+Trong lúc phát, trình duyệt đo độ lệch của mình so với vị trí phòng theo cửa sổ 500~ms và lấy trung vị. Bảng~\ref{tab:drift} là quy tắc sửa lệch (Drift Correction).
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Quy tắc Drift Correction cho file phim}
+\label{tab:drift}
+\begin{tabularx}{\textwidth}{@{}P{4.5cm}L@{}}
+\toprule
+\textbf{Độ lệch $|e|$} & \textbf{Hành động}\\
+\midrule
+$|e| \le 15$~ms & Không sửa (dead zone), tốc độ 1,0\\
+$15 < |e| < 250$~ms & Đổi tốc độ phát theo bước 0,5\%, tối đa $\pm5\%$, nhằm hết lệch trong khoảng 2 giây\\
+$|e| \ge 250$~ms & Seek tới vị trí phòng, cộng khoảng bù đã học\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Ba vùng trạng thái}
+Mỗi Viewer thuộc một trong ba vùng. Ngưỡng vào và ngưỡng ra khác nhau, kèm thời gian giữ, để trạng thái không nhấp nháy khi độ lệch dao động quanh ngưỡng (hình~\ref{fig:zones}). Ngoài ba vùng này còn có hai trạng thái mà phòng không bao giờ chờ: Joining (đang vào hoặc vào lại) và Away (tab bị ẩn).
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/zones}
+\caption{Chuyển trạng thái In sync, Correcting và Lagging}
+\label{fig:zones}
+\end{figure}
+
+\subsection{Ba chính sách đồng bộ}
+\begin{itemize}
+  \item \textbf{Wait for All:} cả phòng dừng chờ người bị lag. Hạn chờ tính chung cho cả đợt, mặc định 15 giây, chỉnh được từ 5 đến 120 giây.
+  \item \textbf{Degrade then Skip:} phòng không chờ. Người bị lag được hạ chất lượng từng mức. Nếu ở mức thấp nhất vẫn lag thì nhảy tới vị trí phòng. Khi ổn định 60 giây thì thử lên lại một mức.
+  \item \textbf{Free:} chỉ thực hiện lệnh chung, không sửa lệch. Chính sách này dùng làm nhóm đối chứng trong thí nghiệm và nằm trong mục nâng cao.
+\end{itemize}
+
+Hai chính sách đầu được nối với nhau: người hết hạn chờ, hoặc lag lại trong vòng 20 giây sau khi vừa được chờ, sẽ chuyển sang Degrade then Skip (hình~\ref{fig:policies}). Nhờ vậy một máy yếu không thể làm cả phòng dừng lặp đi lặp lại.
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/policies}
+\caption{Xử lý một Viewer bị lag theo từng Sync Policy}
+\label{fig:policies}
+\end{figure}
+
+\section{Thiết kế luồng xử lý video}
+\subsection{Chọn cách phát cho từng Viewer}
+Khi thêm phim, Media Analysis đọc codec, độ phân giải, HDR và tốc độ khung hình thật. Khi vào phòng, trình duyệt dò khả năng giải mã bằng \code{mediaCapabilities.decodingInfo}~\cite{mediacap}. Coordinator kết hợp hai nguồn thông tin để chọn cách phát nhẹ nhất mà vẫn giữ chất lượng cao nhất (hình~\ref{fig:playback}). Hai người trong cùng phòng có thể nhận hai cách phát khác nhau.
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/playback}
+\caption{Quy trình chọn cách phát}
+\label{fig:playback}
+\end{figure}
+
+\subsection{Tiến trình mã hoá chạy theo phòng}
+Với Remux và Transcode, mỗi luồng hình hoặc tiếng của một Room có tối đa một tiến trình FFmpeg, gọi là EncodeRun. Tiến trình chạy theo vị trí phòng và giữ các đoạn từ 30 giây trước tới 60 giây sau vị trí đó. Khi phòng tua ra ngoài khoảng đang có, tiến trình cũ dừng và tiến trình mới bắt đầu từ 1 giây trước đích.
+
+Vì tiến trình gắn với phòng chứ không gắn với người, nhiều Viewer dùng cùng mức chất lượng chỉ tốn một suất mã hoá. Mặc định máy chủ cho 4 suất mã hoá đồng thời. Khi hết suất, Viewer được đề nghị dùng chung bản đang chạy hoặc chỉ nghe tiếng, kèm lý do.
+
+\section{Thiết kế cơ sở dữ liệu}
+Cơ sở dữ liệu có bốn bảng (hình~\ref{fig:schema}), chỉ lưu những gì phải sống qua khởi động lại. Kết nối, độ lệch đồng hồ và trạng thái từng Viewer nằm trong bộ nhớ vì chúng mất ý nghĩa khi kết nối đứt.
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/schema}
+\caption{Lược đồ cơ sở dữ liệu}
+\label{fig:schema}
+\end{figure}
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Mô tả các bảng dữ liệu}
+\label{tab:tables}
+\begin{tabularx}{\textwidth}{@{}P{3cm}LL@{}}
+\toprule
+\textbf{Bảng} & \textbf{Nội dung} & \textbf{Ghi chú}\\
+\midrule
+\code{rooms} & Mã mời, tên, Host, nguồn phim, mốc phát, cài đặt phòng, thời hạn & Room hết hạn được đánh dấu thay vì xoá\\
+\code{viewers} & Danh tính trong từng phòng, tên hiển thị & Chỉ lưu bản băm của token; duy nhất theo phòng\\
+\code{media\_analysis} & Kết quả phân tích từng file & Khoá theo đường dẫn, kích thước và thời gian sửa\\
+\code{telemetry} & Số đo khung hình và sự kiện theo thời gian & Giữ lại sau khi Room hết hạn để phân tích\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Vị trí phát được ghi khi có lệnh, theo chu kỳ 5 giây khi đang phát, và khi máy chủ nhận tín hiệu tắt. Sau khi khởi động lại, phòng trở về trạng thái tạm dừng tại vị trí cuối. Nếu máy chủ sập đột ngột, sai lệch tối đa bằng một chu kỳ ghi.
+
+\section{Thiết kế giao tiếp}
+Trình duyệt dùng SignalR cho mọi trao đổi thời gian thực và HTTP cho dữ liệu lớn hoặc thao tác quản trị. Mọi mốc thời gian gửi qua mạng là số mili giây UTC. Bảng~\ref{tab:hub} và bảng~\ref{tab:http} liệt kê các điểm giao tiếp chính.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Một số phương thức và sự kiện của SignalR hub}
+\label{tab:hub}
+\begin{tabularx}{\textwidth}{@{}P{4.4cm}P{3cm}L@{}}
+\toprule
+\textbf{Tên} & \textbf{Chiều} & \textbf{Ý nghĩa}\\
+\midrule
+\code{JoinRoom} & Client $\to$ server & Vào phòng, nhận toàn bộ trạng thái hiện tại\\
+\code{ReportClock} & Client $\to$ server & Báo RTT và độ lệch đồng hồ để tính khoảng chờ của lệnh\\
+\code{Play}, \code{Pause}, \code{Seek} & Client $\to$ server & Yêu cầu điều khiển phát\\
+\code{ReportFrameTimings} & Client $\to$ server & Gửi số đo khung hình theo lô mỗi giây\\
+\code{SetSyncPolicy}, \code{SetSource} & Client $\to$ server & Host đổi cài đặt phòng\\
+\code{RequestBreak} & Client $\to$ server & Gửi Break Request\\
+\code{PlaybackCommand} & Server $\to$ client & Mốc phát mới kèm số thứ tự\\
+\code{RoomViewers} & Server $\to$ client & Danh sách và trạng thái từng người\\
+\code{RoomWaitChanged} & Server $\to$ client & Đang chờ ai, còn bao lâu\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Các nhóm HTTP API}
+\label{tab:http}
+\begin{tabularx}{\textwidth}{@{}P{7cm}L@{}}
+\toprule
+\textbf{Đường dẫn} & \textbf{Chức năng}\\
+\midrule
+\code{POST /api/rooms}\newline \code{GET /api/rooms/\{inviteCode\}} & Tạo Room, xem thông tin trước khi vào\\
+\code{/api/library/...} & Danh sách file, tải phim lên, phân tích, tạo trước bản nhẹ\\
+\code{/api/playback/\{ticket\}/...} & Tải file gốc hoặc các đoạn fMP4 theo vé phát\\
+\code{/api/rooms/\{roomId\}/skew}\newline \code{/api/rooms/\{roomId\}/telemetry} & Xem tổng hợp Skew và tải timeline (cần quyền quản trị)\\
+\code{/api/instance}\newline \code{/api/admin/session}\newline \code{/api/health} & Cấu hình, phiên quản trị, tình trạng dịch vụ\\
+\code{PUT /v1/playback/\{roomId\}} (nội bộ) & Coordinator gửi trạng thái mong muốn cho media server\\
+\code{POST /v1/analysis}\newline \code{POST /v1/pre-encode} (nội bộ) & Phân tích file và tạo trước Variant\\
+\bottomrule
+\end{tabularx}
+\end{table}

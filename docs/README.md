@@ -45,6 +45,7 @@
   [0004](adr/0004-encode-slots-from-playback-tickets.md) (Encode Slot suy từ playback ticket).
 - Ma trận kịch bản [`docs/scenarios.md`](scenarios.md) thuộc epic "Ma trận kịch bản, tài liệu và báo cáo" ([#24](https://github.com/vantai162/Beko/issues/24)).
 - Báo cáo nghiên cứu tổng hợp [`docs/report.md`](report.md) ([#24](https://github.com/vantai162/Beko/issues/24)): bài toán, cách làm, số đo từng cơ chế so với nhóm đối chứng `Free`, trả lời "hạ chất lượng có giúp Skew không", và giới hạn (`Perceived Skew`, `M1–M5`, giới hạn lab).
+- Báo cáo đồ án bằng LaTeX, kèm PDF: [`docs/report-latex/`](report-latex/README.md).
 - Lab tự động nhiều Viewer [`docs/lab.md`](lab.md) ([#21](https://github.com/vantai162/Beko/issues/21)): cách chạy, kịch bản,
   số đo và giới hạn; số Skew và thời gian hồi phục trong `scenarios.md` lấy từ đây.
 - Blocker đã gặp và cách giải quyết: [`docs/blockers.md`](blockers.md).

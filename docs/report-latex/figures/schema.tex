@@ -1,0 +1,13 @@
+\begin{tikzpicture}[t/.style={draw,rectangle split,rectangle split parts=2,rectangle split part fill={cA!12,white},text width=4.1cm,inner sep=4pt,font=\linespread{1}\ttfamily\fontsize{8.5}{11}\selectfont,anchor=north}]
+\node[t] (r) at (0,0) {\textbf{rooms}
+\nodepart{two}id (PK)\\invite\_code (UNIQUE)\\name\\host\_viewer\_row\_id (FK)\\source\_kind, source\_ref\\anchor\_position\_ms\\anchor\_at\_server\_ms\\playing, last\_alive\_ms\\settings\_json\\created\_at\_ms\\last\_occupied\_at\_ms\\expired\_at\_ms};
+\node[t] (v) at (6.3,0) {\textbf{viewers}
+\nodepart{two}id (PK)\\room\_id, viewer\_id\\token\_hash\\display\_name\\joined\_at\_ms\\join\_seq};
+\node[t,text width=3.2cm] (m) at (11.6,0) {\textbf{media\_analysis}
+\nodepart{two}file\_key (PK)\\path\\analyzed\_at\_ms\\result\_json};
+\node[t] (l) at (6.3,-4.1) {\textbf{telemetry}
+\nodepart{two}id (PK)\\room\_id, viewer\_id\\at\_server\_ms\\kind\\payload\_json};
+\draw[->] ([yshift=-1.4cm]r.north east) -- node[above] {FK Host} ([yshift=-1.4cm]v.north west);
+\draw[->,dashed] ([yshift=-0.9cm]l.north west) -- node[below,align=center] {\texttt{room\_id}\\(không FK)} ([yshift=-5cm]r.north east);
+\node[note] at (11.6,-4.9) {Khoá duy nhất của viewers:\\\texttt{(room\_id, token\_hash)}};
+\end{tikzpicture}

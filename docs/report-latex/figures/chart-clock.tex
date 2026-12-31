@@ -1,0 +1,8 @@
+\begin{tikzpicture}
+\begin{axis}[hbar,height=7.5cm,bar width=7pt,xmax=85,xlabel={Sai số p99 (ms)},enlarge y limits=0.13,
+  symbolic y coords={loopback,LAN,WAN,WAN bất đối xứng,Slow 4G}]
+\addplot[fill=cA,draw=none] coordinates {(0.91,loopback) (1.36,LAN) (2.40,WAN) (17.34,WAN bất đối xứng) (10.86,Slow 4G)};
+\addplot[fill=cB,draw=none] coordinates {(1.38,loopback) (3.26,LAN) (12.99,WAN) (24.95,WAN bất đối xứng) (74.51,Slow 4G)};
+\legend{RTT nhỏ nhất trong 16 mẫu (chọn),Mẫu mới nhất}
+\end{axis}
+\end{tikzpicture}

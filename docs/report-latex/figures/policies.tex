@@ -1,0 +1,15 @@
+\begin{tikzpicture}[b/.style={box,text width=3.7cm}]
+\node[b] (lag) at (5,0) {\textbf{Viewer thành Lagging}};
+\node[b] (w) at (0,-2) {\textbf{Wait for All}\\cả Room dừng, đếm ngược 15 s};
+\node[b] (d) at (5,-2) {\textbf{Degrade then Skip}\\Room không chờ};
+\node[b] (f) at (10,-2) {\textbf{Free}\\không can thiệp (đối chứng)};
+\node[b] (r) at (0,-4.3) {\textbf{Về kịp?}\\kịp: cả Room chạy tiếp};
+\node[b] (h) at (5,-4.3) {\textbf{3 đợt Lagging / 20 s}\\hoặc Lagging tổng 5 s\\$\to$ hạ một mức};
+\node[b] (m) at (5,-6.5) {\textbf{Đã ở mức thấp nhất}\\$\to$ Skip tới vị trí Room};
+\node[b] (u) at (10,-6.5) {\textbf{Ổn định 60 s}\\$\to$ lên lại một mức};
+\draw[->] (lag) -- (w.north); \draw[->] (lag) -- (d); \draw[->] (lag) -- (f.north);
+\draw[->] (w) -- (r); \draw[->] (d) -- (h); \draw[->] (r) -- (h);
+\draw[->] (h) -- (m); \draw[->] (m) -- (u);
+\node[note] at (0,-5.6) {sang phải: hết hạn chờ,\\hoặc lag lại trong 20 s};
+\node[note] at (5,-7.6) {Mọi lần hạ, nhảy hoặc lên mức đều hiện lý do cho chính Viewer đó.};
+\end{tikzpicture}

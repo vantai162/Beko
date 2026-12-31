@@ -1,0 +1,17 @@
+\begin{tikzpicture}
+\node[box,text width=3.3cm] (host) at (0,0) {\textbf{Trình duyệt Host}\\Chrome/Edge desktop};
+\node[box,text width=3.3cm] (viewer) at (0,-2.6) {\textbf{Trình duyệt Viewer}\\4--5 người/Room};
+\node[box,text width=2.6cm] (caddy) at (4.7,-1.3) {\textbf{Caddy}\\file tĩnh, proxy\\HTTPS tuỳ chọn};
+\node[box,text width=4.4cm] (coord) at (11,-1.3) {\textbf{Coordinator}\\\textbf{C\# / ASP.NET Core}\\state Room, playhead, quyền\\đồng hồ chuẩn, Sync Policy\\Encode Slot, telemetry};
+\node[store,text width=2.6cm] (db) at (4.7,-4) {\textbf{SQLite}\\\texttt{beko.db}};
+\node[store,text width=2.6cm] (films) at (4.7,-6) {\textbf{Thư mục phim}\\chỉ đọc};
+\node[box,text width=4.4cm] (media) at (11,-6) {\textbf{Media server (Go)}\\Media Analysis, Remux, Transcode\\tạo đoạn fMP4, cache tạm};
+\node[note] at (0,-4.3) {Hình và tiếng: MP4 gốc\\hoặc đoạn fMP4 qua MSE};
+\node[note] at (0,-5.7) {Chỉ Caddy mở cổng\\ra ngoài};
+\draw[<->] (host.east) -- (caddy);
+\draw[<->] (viewer.east) -- (caddy);
+\draw[<->] (caddy) -- node[above,align=center] {SignalR,\\HTTP} (coord);
+\draw[->] (coord.south west) -- (db.east);
+\draw[<->] (coord) -- node[right] {HTTP nội bộ \texttt{/v1}} (media);
+\draw[->] (films) -- (media);
+\end{tikzpicture}

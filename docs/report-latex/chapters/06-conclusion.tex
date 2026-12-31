@@ -1,0 +1,53 @@
+\chapter{Kết luận}
+\label{ch:conclusion}
+
+\section{Kết quả đạt được}
+\begin{itemize}
+  \item Xây dựng được hệ thống xem chung chạy hoàn chỉnh với ba dịch vụ, triển khai bằng một lệnh Docker Compose và không cần tài khoản.
+  \item Phát đồng bộ file phim cá nhân bằng Direct Play, Remux và Transcode, và đồng bộ được YouTube cùng file video trực tiếp.
+  \item Giữ Skew p99 lúc ổn định ở 50--67~ms với hai chính sách có sửa lệch trong lab năm Viewer cùng Direct Play.
+  \item Thiết kế ba chính sách đồng bộ và so sánh chúng bằng số đo, gồm cả trường hợp nhóm đối chứng Free cho Skew thấp hơn. Do số lượt còn ít và mọi trình duyệt nằm trên một máy, kết quả cho thấy xu hướng chứ chưa đủ để khẳng định chính sách nào tốt hơn trong thực tế.
+  \item Xây dựng công cụ đo Skew trong ứng dụng, lab tự động và bộ kiểm tra mốc thời gian có thể chạy lại.
+  \item Nguyên mẫu WebRTC với vòng điều khiển kín giảm Skew p99 trên mạng hỗn hợp từ 257--277~ms còn 11--14~ms.
+  \item Ghi lại quá trình nghiên cứu, bốn quyết định kiến trúc và các ngưỡng kèm nguồn trong kho mã nguồn~\cite{beko}.
+\end{itemize}
+
+\section{Hạn chế}
+\begin{itemize}
+  \item Chưa đo với nhiều máy thật qua internet và chưa thử nghiệm với người dùng.
+  \item Server Stream chưa có trong ứng dụng.
+  \item Chưa Transcode được phim HDR vì chưa hỗ trợ GPU; máy không giải mã được HDR chỉ có thể nghe tiếng.
+  \item Chưa có giao diện chọn track âm thanh và phụ đề trong phòng.
+  \item Độ trễ của tai nghe Bluetooth phải bù thủ công.
+  \item Với YouTube, hệ thống không điều khiển được chất lượng và quảng cáo, và số đo chỉ ở mức thô.
+\end{itemize}
+
+\section{Hướng phát triển}
+\begin{itemize}
+  \item Đưa vòng điều khiển Server Stream vào ứng dụng và đo lại trên nhiều máy.
+  \item Đo trên máy và mạng thật, ở chế độ có màn hình, và khảo sát người dùng để kiểm chứng mốc 100~ms.
+  \item Hỗ trợ mã hoá bằng GPU và chuyển HDR sang SDR; chạy lại bộ kiểm tra mốc thời gian cho từng bộ mã hoá.
+  \item Bổ sung chọn track âm thanh, phụ đề và danh sách phát.
+  \item Nghiên cứu lại các nguồn đã tạm gác: trình duyệt ảo dùng chung và chia sẻ màn hình.
+  \item Viết tài liệu định hướng nếu muốn phát triển thành dịch vụ cho nhiều nhóm.
+\end{itemize}
+
+\section{Bảng phân công và đánh giá}
+\begin{table}[!htbp]
+\centering\small
+\caption{Bảng phân công công việc thực hiện đồ án}
+\label{tab:work}
+\begin{tabularx}{\textwidth}{@{}P{4cm}LP{2.6cm}@{}}
+\toprule
+\textbf{Thành viên} & \textbf{Công việc chính} & \textbf{Mức độ hoàn thành}\\
+\midrule
+Hoàng Văn Tài\newline MSSV: 23521373 & Kiến trúc nền tảng và ranh giới dịch vụ; đồng bộ đồng hồ, sửa lệch, ba Sync Policy; đo Skew, lab và baseline hồi phục; phát Media File & \todo{\%}\\
+\addlinespace
+Hứa Văn Lý\newline MSSV: 23520906 & Media Analysis; dò khả năng phát và chọn Playback Method; nguyên mẫu Pion và vòng điều khiển Server Stream & \todo{\%}\\
+\addlinespace
+\todo{Họ tên, GitHub curyhao123}\newline MSSV: \todo{MSSV} & Chất lượng, Variant và tạo trước; ngân sách upload; Perceived Skew; bộ file test; Docker và hướng dẫn tự triển khai & \todo{\%}\\
+\addlinespace
+\todo{Họ tên, GitHub tlee2100}\newline MSSV: \todo{MSSV} & Room và hành trình người dùng; Away; Break Request; External URL và YouTube; ma trận kịch bản, tài liệu & \todo{\%}\\
+\bottomrule
+\end{tabularx}
+\end{table}

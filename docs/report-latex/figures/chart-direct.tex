@@ -1,0 +1,12 @@
+\begin{tikzpicture}
+\begin{axis}[hbar,height=9.5cm,bar width=7pt,xmax=145,xlabel={Skew p99 lúc ổn định (ms)},enlarge y limits=0.13,
+  ytick={1,...,5},yticklabels={Phát liên tục,Tua,Tạm dừng / phát tiếp,Vào muộn,Vào lại}]
+\draw[dashed] ({axis cs:100,1}|-{rel axis cs:0,0}) -- ({axis cs:100,1}|-{rel axis cs:0,1});
+\addplot[fill=cC,draw=none] coordinates {(2,1) (17,2) (11,3) (85,4) (128,5)};
+\addplot[fill=cB,draw=none] coordinates {(53,1) (50,2) (58,3) (50,4) (58,5)};
+\addplot[fill=cA,draw=none] coordinates {(57,1) (67,2) (54,3) (58,4) (50,5)};
+\legend{Free (đối chứng),Degrade then Skip,Wait for All}
+\end{axis}
+\end{tikzpicture}
+
+{\fignote Đường đứt: mốc tham khảo 100 ms.}
