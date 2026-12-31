@@ -90,7 +90,8 @@ public sealed record KickViewerOutcome(
     string? HostDisplayName = null,
     string? TargetDisplayName = null,
     RoomUpdate? WaitUpdate = null,
-    RoomBreakState? BreakState = null);
+    RoomBreakState? BreakState = null,
+    IReadOnlyList<ViewerCapabilitySnapshot>? Capabilities = null);
 
 public sealed record BreakActionOutcome(
     bool Succeeded,
@@ -1188,7 +1189,8 @@ public sealed partial class RoomPlaybackService(
                 viewer.Member.DisplayName,
                 targetEntry.Value.DisplayName,
                 waitUpdate,
-                updatedBreak);
+                updatedBreak,
+                CapabilitiesViewLocked(room));
         }
     }
 

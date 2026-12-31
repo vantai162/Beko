@@ -405,6 +405,7 @@ public sealed class RoomHub(
                 }
 
                 await BroadcastViewers(roomId);
+                await Clients.Group(roomId).SendAsync(RoomHubEvents.RoomCapabilitiesChanged, outcome.Capabilities ?? []);
                 await Clients.Group(roomId).SendAsync(
                     RoomHubEvents.RoomNotice,
                     new RoomNotice(

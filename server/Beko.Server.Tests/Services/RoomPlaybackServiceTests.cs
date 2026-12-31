@@ -909,6 +909,8 @@ public sealed class RoomPlaybackServiceTests
         var lan = _playback.Join("g1", _inviteCode, "Lan", null)!;
         var chi = _playback.Join("g2", _inviteCode, "Chi", null)!;
         _playback.Play("h1");
+        _playback.ReportViewerCapabilities("h1", new ViewerCapabilityReportRequest(1, true, PlaybackMethods.DirectPlay, "Direct Play", "Phát được bản gốc.", true));
+        _playback.ReportViewerCapabilities("g1", new ViewerCapabilityReportRequest(1, false, PlaybackMethods.TranscodeAudio, "Transcode âm thanh → FLAC", "Chrome không giải mã được TrueHD", false));
         var ticket = Open("g1", new PlaybackOffer(null, 1)).Ticket!;
         _playback.ReportViewerEvent("g1", StateChanged(ViewerStates.Lagging));
 
@@ -918,6 +920,9 @@ public sealed class RoomPlaybackServiceTests
         var kicked = _playback.KickViewer("h1", lan.ViewerId);
         Assert.Equal(KickViewerResult.Kicked, kicked.Result);
         Assert.Equal(["g1"], kicked.KickedConnectionIds);
+        Assert.NotNull(kicked.Capabilities);
+        Assert.DoesNotContain(kicked.Capabilities, c => c.ViewerId == lan.ViewerId);
+        Assert.Contains(kicked.Capabilities, c => c.ViewerId == host.ViewerId);
         // Đang Wait for All cho Lan thì rút ra để Room phát tiếp, vé phát bị thu hồi và kết nối cũ mất quyền.
         Assert.Equal(PlaybackCommandKind.Play, kicked.WaitUpdate!.Command!.Kind);
         Assert.Null(_playback.FindTicket(ticket));

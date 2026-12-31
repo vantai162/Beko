@@ -96,6 +96,7 @@ export function RoomSourceCard({
         viewers,
         viewerCapabilities: hasChanges ? [] : viewerCapabilities,
         sourceSeq: hasChanges ? undefined : sourceSeq,
+        isDraftPreview: hasChanges,
         skewSummary,
       }),
     [

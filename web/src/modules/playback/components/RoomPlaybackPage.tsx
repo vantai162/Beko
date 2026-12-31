@@ -38,6 +38,7 @@ import { OverloadedNotice } from "~/modules/playback/components/OverloadedNotice
 import { PlaybackControls } from "~/modules/playback/components/PlaybackControls";
 import { AudioSubtitleSelect } from "~/modules/playback/components/AudioSubtitleSelect";
 import { QualitySelect } from "~/modules/playback/components/QualitySelect";
+import { RoomForecastCard } from "~/modules/playback/components/RoomForecastCard";
 import { RoomNoticeBar } from "~/modules/playback/components/RoomNoticeBar";
 import { RoomSettingsCard } from "~/modules/playback/components/RoomSettingsCard";
 import { RoomSourceCard } from "~/modules/playback/components/RoomSourceCard";
@@ -66,6 +67,7 @@ import {
 } from "~/modules/playback/playback.hooks";
 import type { DegradeHandle, ExternalPlayoutHandle, VideoMetadata } from "~/modules/playback/playback.types";
 import { formatQualityCeilingSummary, jumpToLiveAccess } from "~/lib/roomSettings";
+import { buildPerViewerForecast } from "~/lib/scenarios/forecast";
 import { AwayReturnBreadcrumb } from "~/modules/player/components/AwayReturnBreadcrumb";
 import { AwaySettingsCard } from "~/modules/player/components/AwaySettingsCard";
 import { useRoomAwayController, useViewerCapabilities } from "~/modules/player/player.hooks";
@@ -136,6 +138,31 @@ export function RoomPlaybackPage() {
   const roomId = sync.connection.kind === "joined" ? sync.connection.room.roomId : null;
   const ceilingKey = formatQualityCeilingSummary(sync.qualityCeiling);
   const forecastCtx = useRoomForecastContext(roomId, isHost, sync.sourceSeq, sync.viewers.length, ceilingKey);
+  const audienceForecast = useMemo(
+    () =>
+      buildPerViewerForecast({
+        source: sync.sourceSpec.source,
+        deliveryMode: sync.sourceSpec.deliveryMode,
+        playoutPriority: sync.sourceSpec.playoutPriority,
+        mediaSummary: sync.sourceSpec.media,
+        overview: forecastCtx.overview,
+        viewers: sync.viewers,
+        viewerCapabilities: sync.viewerCapabilities,
+        sourceSeq: sync.sourceSeq,
+        skewSummary: forecastCtx.skewSummary,
+      }),
+    [
+      forecastCtx.overview,
+      forecastCtx.skewSummary,
+      sync.sourceSeq,
+      sync.sourceSpec.deliveryMode,
+      sync.sourceSpec.media,
+      sync.sourceSpec.playoutPriority,
+      sync.sourceSpec.source,
+      sync.viewerCapabilities,
+      sync.viewers,
+    ],
+  );
 
   // Track của Source đang mở (#105), từ Media Analysis của server.
   const sourceTracks = useMemo(
@@ -409,6 +436,11 @@ export function RoomPlaybackPage() {
   const lastReportedCapKeyRef = useRef<string | null>(null);
   useEffect(() => {
     if (sync.connection.kind !== "joined" || baselineProbe.kind !== "ready" || trackCapabilities.pending) {
+      return;
+    }
+    // Chưa có Media Analysis thì chưa biết codec/track thật: không báo nhầm originalSupported = true.
+    if (sync.sourceSpec.source === "mediaFile" && !sync.sourceSpec.media) {
+      lastReportedCapKeyRef.current = null;
       return;
     }
     const tracks = playedTracks;
@@ -1022,6 +1054,8 @@ export function RoomPlaybackPage() {
             </Flex>
           </Card>
         </Flex>
+
+        {isHost && !fullscreen && <RoomForecastCard forecast={audienceForecast} />}
 
         <RoomNoticeBar
           latestNotice={sync.latestNotice}
