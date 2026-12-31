@@ -1,0 +1,9 @@
+\begin{tikzpicture}
+\begin{axis}[hbar,width=0.6\textwidth,height=6.5cm,bar width=10pt,xmax=720,xlabel={Skew p99 (ms)},enlarge y limits=0.1,
+  ytick={1,...,6},yticklabels={Free (không sửa),{Tốc độ, seek ở 1000 ms},Chỉ seek ở 100 ms,{Tốc độ, seek 250 ms, nạp trước (chọn)},{Tốc độ, seek 250 ms, dead zone 8 ms},{Tốc độ, seek ở 250 ms}}]
+\draw[dashed] ({axis cs:100,0}|-{rel axis cs:0,0}) -- ({axis cs:100,0}|-{rel axis cs:0,1});
+\addplot[fill=cA,draw=none] coordinates {(642,1) (395,2) (94,3) (80,4) (75,5) (57,6)};
+\end{axis}
+\end{tikzpicture}
+
+{\fignote Đường đứt: mốc tham khảo 100 ms.}

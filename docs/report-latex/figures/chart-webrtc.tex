@@ -1,0 +1,6 @@
+\begin{tikzpicture}
+\begin{axis}[hbar,width=0.6\textwidth,height=5cm,bar width=10pt,xmax=310,xlabel={Skew p99 (ms)},enlarge y limits=0.17,
+  ytick={1,...,4},yticklabels={A. Không điều khiển,B. Một \texttt{jitterBufferTarget} chung,{D. Vòng kín, \texttt{playout-delay}},{C. Vòng kín, \texttt{jitterBufferTarget} (chọn)}}]
+\addplot[fill=cA,draw=none] coordinates {(277,1) (163,2) (17,3) (14,4)};
+\end{axis}
+\end{tikzpicture}

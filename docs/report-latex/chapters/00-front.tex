@@ -1,0 +1,90 @@
+\begin{titlepage}
+\begin{center}
+{\large\bfseries ĐẠI HỌC QUỐC GIA TP. HỒ CHÍ MINH\\
+TRƯỜNG ĐẠI HỌC CÔNG NGHỆ THÔNG TIN\\
+KHOA CÔNG NGHỆ PHẦN MỀM\par}
+\vspace{2.5cm}
+{\large
+Hoàng Văn Tài -- 23521373\\
+Hứa Văn Lý -- 23520906\\
+\todo{Họ tên SV3 -- MSSV}\\
+\todo{Họ tên SV4 -- MSSV}\par}
+\vspace{2cm}
+{\large\bfseries Seminar các vấn đề hiện đại của công nghệ phần mềm -- SE400.R11\par}
+\vspace{1cm}
+{\LARGE\bfseries Nghiên cứu và xây dựng hệ thống xem phim chung tự triển khai với khả năng phát đồng bộ giữa nhiều người xem\par}
+\vspace{2cm}
+{\large\bfseries GIÁO VIÊN HƯỚNG DẪN\\[4pt] Huỳnh Minh Đức\par}
+\vfill
+{\large TP. Hồ Chí Minh, 2026\par}
+\end{center}
+\end{titlepage}
+
+\chapter*{Nhận xét của giảng viên hướng dẫn}
+\newcount\dotline
+\dotline=0
+\loop
+  \noindent\makebox[\textwidth]{\dotfill}\par\vspace{7pt}
+  \advance\dotline by 1
+\ifnum\dotline<15 \repeat
+\begin{flushright}
+\begin{minipage}{0.55\textwidth}
+\centering TP. Hồ Chí Minh, ngày \ldots\ tháng \ldots\ năm \ldots\\[4pt]
+\textbf{GVHD}\\[2.2cm]
+\textbf{Huỳnh Minh Đức}
+\end{minipage}
+\end{flushright}
+
+\chapter*{Lời cảm ơn}
+Trước hết, chúng em xin chân thành cảm ơn Ban Giám hiệu nhà trường và các thầy cô Khoa Công nghệ Phần mềm đã trang bị cho chúng em những kiến thức nền tảng để thực hiện đồ án này.
+
+Chúng em xin gửi lời cảm ơn đặc biệt tới thầy/cô Huỳnh Minh Đức đã hướng dẫn, góp ý về cách đặt vấn đề và cách làm việc khoa học trong suốt quá trình thực hiện. Những góp ý đó giúp chúng em chuyển từ việc ``làm cho chạy được'' sang việc đo đạc và chứng minh kết quả của mình.
+
+Dù đã cố gắng, đồ án chắc chắn còn thiếu sót. Chúng em mong nhận được nhận xét và chỉ bảo của thầy cô để hoàn thiện hơn.
+
+\frontchapter{Tóm tắt}
+Khi một nhóm bạn vừa xem phim từ xa vừa gọi thoại, người xem nhanh hơn phản ứng trước và làm lộ nội dung cho người xem chậm hơn. Báo cáo trình bày Beko, một hệ thống xem phim chung tự triển khai cho nhóm 4--5 người, và nghiên cứu cách giữ cho mọi trình duyệt hiển thị cùng một khung hình tại cùng một thời điểm. Đại lượng đánh giá là Skew, tức chênh lệch vị trí phát của cặp người xem xấu nhất, với mốc tham khảo khoảng 100~ms ở phân vị 99 (p99) suy ra từ tài liệu về phản xạ phát âm và độ trễ thoại.
+
+Phương pháp đề xuất gồm bốn phần: đồng bộ đồng hồ bằng mẫu có RTT nhỏ nhất trong 16 mẫu; lệnh phát hẹn giờ có nạp trước; sửa lệch bằng cách đổi tốc độ phát tối đa $\pm5\%$ kết hợp nhảy vị trí khi lệch từ 250~ms; và ba chính sách xử lý người không theo kịp. Skew được đo ngay trong trình duyệt từ mốc thời gian của từng khung hình.
+
+Trong thí nghiệm năm người xem trên mạng giả lập không đồng đều, phương pháp được chọn giảm Skew p99 từ 642~ms xuống 80~ms. Trong lab chạy trên ứng dụng thật, hai chính sách có sửa lệch giữ p99 lúc ổn định ở 50--67~ms khi mọi người phát file gốc. Việc đổi container và mã hoá lại không làm lệch khung hình nào trong 304 tổ hợp kiểm tra. Một nguyên mẫu phát từ máy chủ bằng WebRTC với vòng điều khiển kín giảm Skew p99 từ 257--277~ms xuống 11--14~ms, đổi lại độ trễ chung khoảng 459--485~ms. Các số đo được lấy bằng nhiều trình duyệt trên một máy; đề tài chưa đo trên nhiều máy thật qua internet và chưa khảo sát người dùng.
+
+\medskip
+\noindent\textbf{Từ khoá:} phát đồng bộ, xem phim chung, đồng bộ đồng hồ, sửa lệch, WebRTC, Media Source Extensions.
+
+\cleardoublepage
+\phantomsection
+\tableofcontents
+\cleardoublepage
+\phantomsection
+\addcontentsline{toc}{chapter}{\listfigurename}
+\listoffigures
+\cleardoublepage
+\phantomsection
+\addcontentsline{toc}{chapter}{\listtablename}
+\listoftables
+
+\frontchapter{Thuật ngữ và từ viết tắt}
+{\small
+\begin{longtable}{@{}P{0.27\textwidth}P{0.68\textwidth}@{}}
+\toprule
+\textbf{Thuật ngữ} & \textbf{Ý nghĩa trong báo cáo}\\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+Room, Viewer, Host & Phòng xem chung; người xem trong phòng; người chủ trì phòng\\
+Synchronized Playout & Mọi Viewer thấy cùng một khung hình cùng lúc\\
+Skew & Chênh lệch vị trí phát giữa hai Viewer tại cùng một thời điểm, ở mức khung hình được hiển thị\\
+Perceived Skew & Độ lệch tại mắt và tai người dùng, gồm cả độ trễ thiết bị\\
+Drift Correction & Quy tắc sửa lệch trong lúc phát\\
+Sync Policy & Chính sách xử lý khi một Viewer không theo kịp phòng\\
+Direct Play, Remux, Transcode & Phát nguyên file; đổi container; giải mã rồi mã hoá lại\\
+Variant & Một phiên bản chất lượng của cùng một phim\\
+Encode Slot & Suất mã hoá đồng thời của máy chủ\\
+p50, p99 & Phân vị 50 (trung vị) và phân vị 99 của một phân bố số đo\\
+RTT & Round-trip time, thời gian đi và về của một gói tin\\
+PTS & Presentation timestamp, mốc hiển thị của khung hình\\
+MSE, fMP4 & Media Source Extensions; fragmented MP4\\
+SFU & Selective Forwarding Unit, máy chủ chuyển tiếp luồng không giải mã\\
+\end{longtable}}

@@ -1,0 +1,139 @@
+\chapter{Cơ sở lý thuyết}
+\label{ch:background}
+
+\section{Phát đồng bộ và độ lệch}
+\subsection{Khái niệm Synchronized Playout và Skew}
+\label{sec:skew-def}
+Trong hệ thống nhiều người xem, mỗi trình duyệt phát video theo đồng hồ riêng. Gọi $p_i(t)$ là vị trí phim mà Viewer~$i$ đang hiển thị tại thời điểm $t$ theo giờ chung. Skew giữa hai Viewer $i$ và $j$ là
+\begin{equation}
+  S_{ij}(t) = \left| p_i(t) - p_j(t) \right|.
+\end{equation}
+Với một Room có tập Viewer $\mathcal{V}$, báo cáo dùng Skew của cặp xấu nhất,
+\begin{equation}
+  S(t) = \max_{i,j \in \mathcal{V}} S_{ij}(t),
+\end{equation}
+vì chỉ cần một người lệch là trải nghiệm của cả nhóm bị ảnh hưởng.
+
+Báo cáo phân biệt hai đại lượng. \emph{Skew} là độ lệch ở mức khung hình, đo được bằng trình duyệt. \emph{Perceived Skew} là độ lệch người dùng thực sự cảm nhận, cộng thêm độ trễ của thiết bị phát như tai nghe Bluetooth. Trình duyệt không đo được đầy đủ độ trễ này nên Beko chỉ cho người dùng bù thủ công và cảnh báo.
+
+\subsection{Ngưỡng cảm nhận khi vừa xem vừa nói chuyện}
+\label{sec:budget}
+Giả sử hai người vừa xem phim vừa gọi thoại. Khi có cảnh bất ngờ, người xem trước phản ứng bằng giọng nói, và tiếng đó đi qua ứng dụng gọi thoại tới tai người kia. Người xem sau chỉ bị lộ nội dung nếu tiếng phản ứng tới trước khi họ thấy cảnh đó. Từ lập luận này, điều kiện để không bị lộ là
+\begin{equation}
+  \label{eq:spoil}
+  S_{\mathrm{perc}} \le \Rmin + \Vmin - \tau,
+\end{equation}
+trong đó $S_{\mathrm{perc}}$ là Perceived Skew, $\Rmin$ là thời gian ngắn nhất để một người bật ra tiếng, $\Vmin$ là độ trễ thấp nhất của cuộc gọi thoại và $\tau \ge 0$ là biên an toàn.
+
+Phản ứng phát âm tự chủ nhanh nhất được ghi nhận khoảng 120~ms~\cite{izdebski1978}. Phép đo hộp đen về độ trễ thoại WebRTC cho giá trị thấp nhất khoảng 115~ms trên mạng LAN~\cite{komperda2016}. Phản xạ giật mình bắt đầu sớm hơn, khoảng 43~ms, nhưng con số này là tín hiệu điện cơ chứ chưa phải âm thanh~\cite{startle}. Người nghe cần hai âm cách nhau 15--20~ms để nói đúng âm nào tới trước~\cite{hirsh1959}; nhóm không dùng khoảng này để nới ngưỡng mà giữ $\tau = 0$. Bảng~\ref{tab:budget} thay các giá trị trên vào~\eqref{eq:spoil}.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Trần Perceived Skew suy ra từ tài liệu, với $\tau=0$}
+\label{tab:budget}
+\begin{tabularx}{\textwidth}{@{}Lrrr@{}}
+\toprule
+\textbf{Kịch bản} & $\Rmin$ (ms) & $\Vmin$ (ms) & \textbf{Trần (ms)}\\
+\midrule
+Phát âm tự chủ, người nhanh nhất & 120 & 115 & 235\\
+Âm thanh do phản xạ giật mình (giả định bi quan) & 43 & 115 & 158\\
+Micro thu tiếng phim từ loa ngoài & 0 & 115 & 115\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Nhóm chọn mốc tham khảo khoảng 100~ms ở p99 cho cặp Viewer xấu nhất. Mốc này thấp hơn cả ba kịch bản trong bảng~\ref{tab:budget}, và cách trần của hai kịch bản phản ứng bằng giọng ít nhất 58~ms; phần dư dành cho chênh lệch độ trễ thiết bị mà trình duyệt không đo được. Đây là mốc để so sánh các phương án, không phải cam kết chất lượng dịch vụ. Khi Skew xuống dưới khoảng 40~ms, tức nhỏ hơn cả phản xạ nhanh nhất, việc giảm thêm không còn lợi ích rõ về chống lộ nội dung qua phản ứng.
+
+Lập luận này có hai điểm yếu. Các giá trị $\Rmin$ đo trong phòng thí nghiệm chứ không phải khi xem phim, và $\Vmin$ lấy từ một nghiên cứu trên WebRTC, không phải số đo của Discord, Google Meet hay Microsoft Teams hiện nay.
+
+\section{Đồng bộ đồng hồ qua mạng}
+\label{sec:clock}
+Để hai máy thực hiện một lệnh cùng lúc, chúng cần một đồng hồ chung. Giao thức NTP~\cite{rfc5905} ước lượng độ lệch đồng hồ từ bốn mốc thời gian: máy khách gửi lúc $t_1$, máy chủ nhận lúc $t_2$, máy chủ trả lời lúc $t_3$, máy khách nhận lúc $t_4$:
+\begin{align}
+  \theta &= \frac{(t_2 - t_1) + (t_3 - t_4)}{2}, \label{eq:offset}\\
+  \mathrm{RTT} &= (t_4 - t_1) - (t_3 - t_2).
+\end{align}
+Công thức~\eqref{eq:offset} chính xác khi đường đi và đường về có độ trễ bằng nhau. Nếu hai chiều khác nhau, sai số tối đa là một nửa RTT và không thể phát hiện chỉ bằng trao đổi hai chiều. Vì thế mẫu có RTT nhỏ nhất thường đáng tin nhất, do ít bị xếp hàng trên mạng nhất. NTP gọi kỹ thuật này là bộ lọc đồng hồ. Jellyfin SyncPlay dùng cùng ý tưởng với 8 mẫu~\cite{jellyfin}.
+
+\section{Phát video trên trình duyệt}
+\subsection{Thẻ video và tốc độ phát}
+Chuẩn HTML~\cite{html} cho phép điều khiển thẻ video bằng \code{play()}, \code{pause()}, \code{currentTime} và \code{playbackRate}. Có hai cách sửa lệch: nhảy thẳng tới vị trí đúng (seek), hoặc đổi nhẹ tốc độ phát để kéo dần về. Seek sửa nhanh nhưng gây giật và cần nạp lại dữ liệu. Đổi tốc độ thì mượt hơn nhưng cần thời gian. Khi \code{preservesPitch} bật, trình duyệt giữ nguyên cao độ của âm thanh.
+
+\subsection{Đo khung hình bằng requestVideoFrameCallback}
+Thuộc tính \code{currentTime} không cho biết chính xác khung hình nào đang trên màn hình. API \code{requestVideoFrameCallback}~\cite{rvfc} gọi lại khi có khung hình mới được đưa đi hiển thị, kèm \code{mediaTime} (mốc thời gian của khung hình trong phim) và \code{expectedDisplayTime} (thời điểm dự kiến hiển thị). Hai giá trị này, sau khi quy về giờ máy chủ, là cơ sở để Beko đo Skew.
+
+\subsection{Media Source Extensions và fragmented MP4}
+Media Source Extensions (MSE)~\cite{mse} cho phép JavaScript nạp từng đoạn dữ liệu vào thẻ video. Định dạng phù hợp là fragmented MP4 (fMP4): một đoạn khởi tạo mô tả codec, theo sau là các đoạn dữ liệu. Nhờ đó máy chủ có thể tạo video tới đâu gửi tới đó, thay vì phải có toàn bộ file.
+
+Mỗi khung hình có mốc hiển thị (PTS). Video có B-frame được giải mã khác thứ tự hiển thị, nên container phải ghi đúng độ dời này. Nếu ghi sai, trình duyệt vẫn báo \code{mediaTime} khớp trong khi hình đã lệch vài khung. Mục~\ref{sec:timestamps} trình bày cách nhóm kiểm tra lỗi này.
+
+\subsection{Codec, container và khả năng phát}
+File phim gồm container (MP4, MKV) chứa các luồng hình (H.264, HEVC, AV1) và tiếng (AAC, AC-3, DTS, TrueHD). Trình duyệt chỉ giải mã một phần trong số đó. Theo phép đo của nhóm, Chrome không phát AC-3, và cả Chrome lẫn Edge đều không phát DTS và TrueHD. MKV không nạp được qua MSE. Vì vậy hệ thống xem phim thường có ba cách phát, tóm tắt trong bảng~\ref{tab:methods}.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Ba cách phát một file phim (Playback Method)}
+\label{tab:methods}
+\begin{tabularx}{\textwidth}{@{}P{2.4cm}LP{3.3cm}P{3.3cm}@{}}
+\toprule
+\textbf{Cách phát} & \textbf{Xử lý ở máy chủ} & \textbf{Chất lượng} & \textbf{Chi phí}\\
+\midrule
+Direct Play & Gửi nguyên file & Giữ nguyên bản gốc & Gần như không tốn CPU\\
+Remux & Đổi container sang fMP4, chép nguyên hình; tiếng chép hoặc đổi sang FLAC/AAC & Hình giữ nguyên bản gốc & Thấp\\
+Transcode hình & Giải mã rồi mã hoá lại & Giảm so với gốc & Cao, cần giới hạn số lượng\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{WebRTC và máy chủ chuyển tiếp}
+WebRTC~\cite{webrtc} truyền âm thanh và hình ảnh độ trễ thấp qua RTP. Ở phía nhận, jitter buffer giữ gói tin một lúc để bù dao động mạng. Độ dài bộ đệm này thay đổi theo từng máy, nên hai người nhận cùng một luồng vẫn hiển thị lệch nhau.
+
+Selective Forwarding Unit (SFU) là máy chủ nhận một luồng rồi chuyển tiếp cho nhiều người mà không giải mã. Nhóm đọc mã nguồn LiveKit và Neko để tham khảo, và dùng thư viện Pion~\cite{pion} để viết nguyên mẫu. Trình duyệt có thuộc tính \code{jitterBufferTarget}~\cite{jbt} cho phép đề nghị độ dài mục tiêu của bộ đệm. Đây là công cụ để làm chậm người nhanh lại cho bằng người chậm nhất.
+
+\section{Các hệ thống liên quan}
+Nhóm đọc mã nguồn của hai hệ thống xem chung phổ biến là Jellyfin SyncPlay~\cite{jellyfin} và Syncplay~\cite{syncplay} trước khi thiết kế. Bảng~\ref{tab:related} so sánh các cơ chế chính.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{So sánh Beko với các hệ thống liên quan}
+\label{tab:related}
+\begin{tabularx}{\textwidth}{@{}P{2.6cm}LLL@{}}
+\toprule
+\textbf{Tiêu chí} & \textbf{Jellyfin SyncPlay} & \textbf{Syncplay} & \textbf{Beko}\\
+\midrule
+Hẹn giờ lệnh phát & Có, $\max(2\times$ ping cao nhất, 500~ms) & Không, thực hiện khi nhận & Có, $\max(2\times$ RTT cao nhất, 500~ms), trần 3~s\\
+\addlinespace
+Đồng bộ đồng hồ & 8 mẫu, chọn RTT nhỏ nhất & Không dựa vào đồng hồ chung & 16 mẫu, chọn RTT nhỏ nhất\\
+\addlinespace
+Sửa lệch khi đang phát & Có nhưng tắt mặc định từ cuối 2023 & Giảm tốc 0,95 khi đi trước 1,5~s; tua khi lệch vài giây & Đổi tốc độ $\pm5\%$, seek khi lệch từ 250~ms\\
+\addlinespace
+Khi có người lag & Cả nhóm chờ, hạn 30~s từ bản 12 & Chưa khảo sát & Ba chính sách, có hạn chờ và hạ chất lượng\\
+\addlinespace
+Đo Skew trong ứng dụng & Không thấy & Không thấy & Có, ghi timeline và phân tích p50/p99\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Tổng quan công nghệ sử dụng}
+Bảng~\ref{tab:tech} tóm tắt công nghệ của từng thành phần.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Công nghệ sử dụng trong hệ thống}
+\label{tab:tech}
+\begin{tabularx}{\textwidth}{@{}P{3cm}LL@{}}
+\toprule
+\textbf{Thành phần} & \textbf{Công nghệ} & \textbf{Vai trò}\\
+\midrule
+Web client & React 19, TypeScript, Vite, Ant Design 6 & Giao diện, logic đồng bộ phía trình duyệt, nạp video qua MSE\\
+Coordinator & C\#, ASP.NET Core (.NET 10), SignalR & Giữ trạng thái Room, đồng hồ chuẩn, quyền và Sync Policy\\
+Lưu trữ & SQLite, Entity Framework Core 10 & Lưu những gì phải sống qua khởi động lại\\
+Media server & Go 1.27, FFmpeg & Phân tích file, Remux, Transcode, tạo đoạn fMP4\\
+Nguyên mẫu WebRTC & Pion WebRTC v4 & Nghiên cứu phát từ máy chủ\\
+Triển khai & Docker Compose, Caddy & Đóng gói, proxy, HTTPS tự động\\
+Kiểm thử & xUnit, go test, Vitest, Chrome headless qua CDP & Test tự động và lab nhiều Viewer\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Coordinator dùng C\# vì SignalR có sẵn quản lý kết nối thời gian thực và nhóm kết nối, đúng với nhu cầu của Room. Media server dùng Go vì phù hợp quản lý nhiều tiến trình FFmpeg đồng thời và có thư viện Pion. SQLite được chọn thay cho một máy chủ cơ sở dữ liệu vì hệ thống chỉ phục vụ nhóm nhỏ và người tự triển khai cần càng ít thành phần càng tốt.

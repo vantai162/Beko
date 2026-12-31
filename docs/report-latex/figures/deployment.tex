@@ -1,0 +1,19 @@
+\begin{tikzpicture}[b/.style={box,text width=2.7cm},s/.style={store,text width=1.9cm}]
+\node[b] (v1) at (0,0) {\textbf{Viewer}\\IP máy chủ, cổng 5173};
+\node[b] (v2) at (0,-2.2) {\textbf{Viewer ở xa}\\\texttt{https://}tên miền};
+\node[b] (web) at (4.4,0) {\textbf{web}\\Caddy, cổng 5173};
+\node[b,dashed] (tls) at (4.4,-2.2) {\textbf{https} (tuỳ chọn)\\Caddy, cổng 80/443};
+\node[b,text width=1.9cm] (srv) at (8.2,-1.1) {\textbf{server}\\coordinator};
+\node[b,text width=1.9cm] (med) at (11.6,-1.1) {\textbf{media}\\Go + FFmpeg};
+\node[s] (cd) at (4.4,-4.4) {\textbf{caddy-data}\\chứng chỉ};
+\node[s] (bd) at (7,-4.4) {\textbf{beko-data}\\\texttt{beko.db}};
+\node[s] (fl) at (9.5,-4.4) {\textbf{phim}\\của Host};
+\node[s] (ca) at (12,-4.4) {\textbf{cache}\\đoạn fMP4};
+\node (cap) at (8.4,1.3) {\textbf{Máy self-host:} \texttt{docker compose up -{}-build -d}};
+\node[draw,dashed,rounded corners=3pt,fit=(cap)(web)(cd)(ca)(med),inner sep=7pt] {};
+\draw[->] (v1) -- (web); \draw[->] (v2) -- (tls);
+\draw[->] (web.east) -- (srv); \draw[->] (tls.east) -- (srv);
+\draw[->] (srv) -- (med); \draw[->] (tls) -- (cd);
+\draw[->] (srv) -- (bd.north); \draw[->] (srv) -- (fl.north);
+\draw[->] (med) -- (fl.north); \draw[->] (med) -- (ca.north);
+\end{tikzpicture}

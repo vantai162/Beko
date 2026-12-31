@@ -1,0 +1,104 @@
+\chapter{Xây dựng và triển khai}
+\label{ch:implementation}
+
+\section{Môi trường và quy trình phát triển}
+Mã nguồn ba dịch vụ nằm trong một kho duy nhất~\cite{beko}. Thay đổi giao thức giữa các dịch vụ được sửa ở cả hai phía trong cùng một lần gộp. Công việc được chia thành epic và issue trên GitHub, mỗi thay đổi đi qua một nhánh riêng và pull request.
+
+\begin{table}[!htbp]
+\centering\small
+\caption{Quy mô mã nguồn tại phiên bản viết báo cáo}
+\label{tab:loc}
+\begin{tabularx}{\textwidth}{@{}LLr@{}}
+\toprule
+\textbf{Phần} & \textbf{Ngôn ngữ} & \textbf{Số dòng (gồm test)}\\
+\midrule
+Coordinator (\code{server/}) & C\# & 16.770\\
+Media server (\code{media/}) & Go & 7.041\\
+Web client (\code{web/src/}) & TypeScript, TSX & 22.336\\
+Script và lab (\code{scripts/}) & Bash, JavaScript & 1.920\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+GitHub Actions chạy ba quy trình tích hợp liên tục riêng cho web, coordinator và media server. Mỗi quy trình kiểm định dạng, phân tích tĩnh, build và chạy test. Các cảnh báo khi build coordinator được coi là lỗi.
+
+\section{Xây dựng coordinator}
+Coordinator chia thành các tầng: Hub và Controller nhận yêu cầu, Service giữ trạng thái trong bộ nhớ và điều phối, Domain chứa luật nghiệp vụ, Repository đọc ghi SQLite, và Client gọi media server.
+\begin{itemize}
+  \item Tầng Domain gồm các hàm thuần nhận thời gian làm tham số, ví dụ \code{Playhead}, \code{WaitForAll}, \code{PlaybackAdmissionPolicy}. Nhờ vậy test cố định được thời gian và không cần cơ sở dữ liệu.
+  \item Trạng thái phòng nằm trong bộ nhớ. Xử lý một lệnh phát không chờ đọc ghi cơ sở dữ liệu hay media server.
+  \item \code{WaitForAllWorker} theo dõi hạn chờ; \code{RoomPersistenceWorker} ghi vị trí theo chu kỳ và dọn phòng hết hạn sau 24 giờ không có người.
+  \item Việc kiểm tra còn suất mã hoá và cấp vé phát nằm trong cùng một khoá, nên hai Viewer không thể cùng lấy suất cuối.
+\end{itemize}
+
+\section{Xây dựng media server}
+Media server chạy bằng Go và gọi FFmpeg như tiến trình con. Bốn gói chính là \code{api} (nhận lệnh từ coordinator), \code{analysis} (phân tích file), \code{stream} (quản lý phòng và cửa sổ đoạn) và \code{encode} (tạo tham số và chạy FFmpeg).
+
+Media Analysis chạy qua ba tầng để tìm tốc độ khung hình thật: đọc thông tin container, đo khoảng cách giữa các mốc PTS, và chạy bộ lọc \code{idet} khi nghi ngờ telecine. Kết quả được lưu theo phiên bản file để không phải phân tích lại.
+
+Bộ cờ FFmpeg được chọn sau thí nghiệm ở mục~\ref{sec:timestamps}, để các bản Remux và Transcode giữ nguyên mốc thời gian của file gốc.
+
+\section{Xây dựng web client}
+Web client tách phần logic khỏi giao diện. Thư mục \code{lib} chứa các hàm TypeScript thuần cho đồng bộ đồng hồ, tính vùng, sửa lệch, hạ chất lượng và đo Skew. Hook của React nối các hàm này với thẻ video và SignalR. Component chỉ hiển thị.
+
+Các giá trị thay đổi theo từng khung hình được giữ ngoài state của React và chỉ đẩy lên giao diện vài lần mỗi giây, để việc vẽ giao diện không làm ảnh hưởng tới phát video. Với Remux và Transcode, trình duyệt nạp trước tối đa 30 giây và giữ lại 10 giây đã xem.
+
+Với YouTube, ứng dụng dùng IFrame Player API~\cite{ytapi}. API này không cho đọc khung hình đang hiển thị và không cho chọn chất lượng, nên Beko sửa lệch bằng bước tốc độ 0,05 và đánh dấu số đo là thô.
+
+\section{Các màn hình chính}
+Các hình trong mục này chụp từ ứng dụng thật, chạy bằng Docker với ba trình duyệt trong cùng một Room và video thử do FFmpeg tạo.
+
+\newcommand{\screen}[4][0.8]{%
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=#1\textwidth]{#2}
+\caption{#3}
+\label{#4}
+\end{figure}}
+
+\subsection{Trang chủ và tạo Room}
+Trang chủ (hình~\ref{fig:home}) cho biết tình trạng dịch vụ, độ trễ tới máy chủ, ô nhập đường dẫn mời và phần bù trễ thiết bị âm thanh.
+\screen{home.png}{Trang chủ}{fig:home}
+
+Khi tạo Room (hình~\ref{fig:create}), người dùng chọn nguồn phim và cách phân phối. Lựa chọn chưa hỗ trợ vẫn hiện nhưng bị khoá kèm lý do. Phần dự báo nêu trước những gì hệ thống đã biết và chưa đo được.
+\screen{create-room.png}{Hộp thoại tạo Room}{fig:create}
+
+\subsection{Màn hình xem phim}
+Màn hình phòng (hình~\ref{fig:room}) đặt video ở trên cùng, bên dưới là chọn chất lượng, thanh tua chung, các nút điều khiển và diễn biến phòng.
+\screen{room.png}{Màn hình Room khi đang phát}{fig:room}
+
+Danh sách thành viên (hình~\ref{fig:members}) hiển thị chất lượng, cách phát và trạng thái đồng bộ của từng người. Host có thêm nút chuyển quyền và mời ra.
+\screen[0.95]{members.png}{Danh sách thành viên và trạng thái đồng bộ}{fig:members}
+
+\subsection{Chọn chất lượng và cài đặt phòng}
+Mỗi người tự chọn chất lượng (hình~\ref{fig:quality}); thay đổi này chỉ ảnh hưởng máy của họ. Cài đặt chung của phòng (hình~\ref{fig:settings}) do Host quản lý.
+\screen{quality-menu.png}{Menu chất lượng của riêng từng Viewer}{fig:quality}
+\screen{room-settings.png}{Cài đặt phòng với Sync Policy, quyền điều khiển và trần chất lượng}{fig:settings}
+
+\subsection{Xin nghỉ}
+Break Request (hình~\ref{fig:break}) giúp một người báo cần nghỉ mà không làm đứt cảnh phim. Phim không tự dừng; người có quyền chọn đoạn phù hợp để dừng.
+\screen{break-request.png}{Một Viewer gửi Break Request}{fig:break}
+
+\subsection{Library}
+Library (hình~\ref{fig:library}) cho phép quản trị viên tải phim lên, xem kết quả Media Analysis và tạo trước các bản nhẹ hơn trước giờ xem.
+\screen{library.png}{Trang Library}{fig:library}
+
+\section{Triển khai bằng Docker}
+Toàn bộ hệ thống chạy trên một máy bằng Docker Compose (hình~\ref{fig:deployment}).
+
+\begin{figure}[!htbp]
+\centering
+\input{figures/deployment}
+\caption{Mô hình triển khai bằng Docker Compose}
+\label{fig:deployment}
+\end{figure}
+
+Người tự triển khai cần Docker và một biến bắt buộc là mật khẩu quản trị. Các bước như sau:
+\begin{enumerate}
+  \item Chép file \code{.env.example} thành \code{.env} và đặt \code{BEKO\_ADMIN\_PASSWORD}.
+  \item Đặt phim vào thư mục \code{media-files}, hoặc tải lên sau từ trang Library.
+  \item Chạy lệnh \code{docker compose up -{}-build -d}.
+  \item Mở \url{http://localhost:5173}, tạo Room và gửi đường dẫn mời.
+\end{enumerate}
+
+Nếu muốn mở cho người ở xa, người triển khai khai báo tên miền và bật profile \code{https}. Khi đó Caddy tự lấy chứng chỉ. Chỉ Caddy mở cổng ra ngoài; coordinator và media server nằm trong mạng nội bộ của Docker.
