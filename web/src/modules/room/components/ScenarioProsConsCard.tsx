@@ -48,10 +48,6 @@ export function ScenarioProsConsCard({
 
   return (
     <Flex vertical gap="small" data-testid="scenario-pros-cons-card">
-      <Typography.Text>
-        <Typography.Text strong>Dự báo cho Room này: </Typography.Text>
-        <span data-testid="pros-cons-row-roomForecast">{roomForecast}</span>
-      </Typography.Text>
       <Collapse
         size="small"
         defaultActiveKey={defaultOpen ? ["prosCons"] : []}
@@ -84,6 +80,10 @@ export function ScenarioProsConsCard({
           },
         ]}
       />
+      <Typography.Text>
+        <Typography.Text strong>Dự báo cho Room này: </Typography.Text>
+        <span data-testid="pros-cons-row-roomForecast">{roomForecast}</span>
+      </Typography.Text>
     </Flex>
   );
 }
